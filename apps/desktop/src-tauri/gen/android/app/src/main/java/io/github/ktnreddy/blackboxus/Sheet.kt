@@ -24,11 +24,23 @@ object Sheet {
   private fun dp(activity: Activity, value: Int): Int =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), activity.resources.displayMetrics).toInt()
 
-  /** Sets the window up as a sheet: full width, at the bottom, dimming the app behind. */
+  /**
+   * Sets the window up as a sheet: full width (at most 600dp, on tablets),
+   * at the bottom, dimming the app behind.
+   */
   fun show(activity: Activity) {
     val window = activity.window
+    // Set the window up first: doing so resets a dialog-style window to
+    // wrap its content, which made the sheet a narrow column when it
+    // happened later, in setContentView.
+    checkNotNull(window.decorView)
     window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-    window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    val metrics = activity.resources.displayMetrics
+    val widest = dp(activity, 600)
+    window.setLayout(
+      if (metrics.widthPixels > widest) widest else ViewGroup.LayoutParams.MATCH_PARENT,
+      ViewGroup.LayoutParams.WRAP_CONTENT,
+    )
     window.setGravity(Gravity.BOTTOM)
     window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     window.setDimAmount(0.55f)

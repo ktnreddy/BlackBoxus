@@ -66,7 +66,9 @@ class BlackBoxusAutofillService : AutofillService() {
     )
     val content = InlineSuggestionUi.newContentBuilder(attribution)
       .setTitle(title)
-      .setStartIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+      // The logo alone, on a clear background: keyboards tint this icon,
+      // and the launcher icon's solid background turned into a filled box.
+      .setStartIcon(Icon.createWithResource(this, R.drawable.ic_autofill_chip))
     if (!subtitle.isNullOrEmpty()) content.setSubtitle(subtitle)
     return InlinePresentation(content.build().slice, spec, false)
   }
