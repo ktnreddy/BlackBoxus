@@ -23,13 +23,17 @@
 mod error;
 mod http;
 
+pub mod devices;
 pub mod emergency;
 pub mod enrolment;
+pub mod files;
 pub mod keys;
+pub mod links;
 pub mod login;
 pub mod password;
 pub mod recovery;
 pub mod signup;
+pub mod updates;
 pub mod vaults;
 
 pub use error::{ClientError, Result};

@@ -515,6 +515,7 @@ fn answer(state: &AppState, request: &Request) -> serde_json::Value {
 /// Whether a login has an address that matches the page.
 fn login_matches(item: &vault_core::Item, page: &str) -> bool {
     item.item_type == ItemType::Login
+        && item.is_active()
         && item
             .fields
             .iter()

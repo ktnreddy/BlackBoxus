@@ -120,6 +120,16 @@ export interface ItemSummary {
   site: string | null;
   /** A change made offline and not yet sent. */
   pending: "new" | "edited" | "conflict" | null;
+  favorite: boolean;
+  tags: string[];
+  /** When the password should be changed by, YYYY-MM-DD. */
+  expires: string | null;
+  /** When it was moved to the trash, if it's there. */
+  trashed_ms: number | null;
+  /** When it was archived, if it is. */
+  archived_ms: number | null;
+  /** How many files are attached. */
+  attachments: number;
 }
 
 export interface FieldView {
@@ -137,6 +147,16 @@ export interface ItemView {
   fields: FieldView[];
   created_ms: number;
   modified_ms: number;
+  favorite: boolean;
+  tags: string[];
+  /** When the password should be changed by, YYYY-MM-DD. */
+  expires: string | null;
+  trashed_ms: number | null;
+  archived_ms: number | null;
+  /** When each old password was replaced, newest first. */
+  password_history: number[];
+  /** Attached files: names and sizes only. */
+  attachments: { name: string; size: number }[];
 }
 
 export interface FieldInput {
@@ -149,6 +169,37 @@ export interface ItemInput {
   type: ItemType;
   title: string;
   fields: FieldInput[];
+  /** Its tags; left as they are when not given. */
+  tags?: string[];
+  /** Change-by date (YYYY-MM-DD), or "" for none; left as it is when not given. */
+  expires?: string | undefined;
+}
+
+export type ItemAction = "favorite" | "unfavorite" | "trash" | "restore" | "archive" | "unarchive";
+
+/** Favourites, trashes, restores or archives an item. */
+export function markItem(vault: string, item: string, action: ItemAction): Promise<void> {
+  return invoke<void>("mark_item", { vault, item, action });
+}
+
+/** Deletes everything in a vault's trash for good. */
+export function emptyTrash(vault: string): Promise<number> {
+  return invoke<number>("empty_trash", { vault });
+}
+
+/** Deletes items that have been in the trash for 30 days. */
+export function purgeOldTrash(): Promise<number> {
+  return invoke<number>("purge_old_trash");
+}
+
+/** One of a login's old passwords, newest first. */
+export function revealOldPassword(vault: string, item: string, index: number, owner?: string): Promise<string> {
+  return invoke<string>("reveal_old_password", { vault, item, index, owner });
+}
+
+/** Copies one of a login's old passwords; cleared after 30 seconds. */
+export function copyOldPassword(vault: string, item: string, index: number, owner?: string): Promise<void> {
+  return invoke<void>("copy_old_password", { vault, item, index, owner });
 }
 
 export interface Synced {
@@ -301,8 +352,10 @@ export interface ImportPreview {
   source: string;
   logins: number;
   notes: number;
+  /** Cards, identities and other items. */
+  others: number;
   skipped: number;
-  /** Different folders, kept as a "Folder" field on each item. */
+  /** Different folders and tags, kept as tags. */
   folders: number;
   /** Custom fields, kept as hidden fields. */
   custom_fields: number;
@@ -322,13 +375,15 @@ export function importChooseFile(): Promise<{
   file_name: string;
   preview: ImportPreview;
   can_delete: boolean;
-  /** A BlackBoxus export: open it with importOpenExport first. */
+  /** A BlackBoxus export or KeePass database: open it with importOpenExport first. */
   needs_password: boolean;
+  /** Which password: the export's, or the KeePass database's master password. */
+  password_for: "blackboxus" | "keepass" | "";
 } | null> {
   return invoke("import_choose_file");
 }
 
-/** Opens a chosen BlackBoxus export with its export password. */
+/** Opens a chosen BlackBoxus export or KeePass database with its password. */
 export function importOpenExport(password: string): Promise<ImportPreview> {
   return invoke<ImportPreview>("import_open_export", { password });
 }
@@ -633,6 +688,10 @@ export interface HealthFinding {
   reused: number;
   /** Times seen in known breaches, if checked and found. */
   leaked: number | null;
+  /** Its change-by date, if that has come or is within 30 days. */
+  due: string | null;
+  /** The change-by date has come. */
+  overdue: boolean;
 }
 
 /** A login whose website offers one-time codes it doesn't have yet. */
@@ -663,4 +722,170 @@ export function passwordHealth(checkLeaks: boolean): Promise<Health> {
 /** Opens an item's website in the browser (http and https only). */
 export function openWebsite(vault: string, item: string): Promise<void> {
   return invoke<void>("open_website", { vault, item });
+}
+
+/** One device signed in to the account. */
+export interface Device {
+  id: string;
+  /** Platform and app version, such as "Android · BlackBoxus 0.3.0"; empty if unknown. */
+  label: string;
+  signed_in_ms: number;
+  last_used_ms: number;
+  /** This device. */
+  current: boolean;
+  /** The trusted contact's read-only access. */
+  read_only: boolean;
+}
+
+/** The account's signed-in devices, most recently used first. Needs a connection. */
+export function listDevices(): Promise<Device[]> {
+  return invoke<Device[]>("list_devices");
+}
+
+/** Signs one other device out; it asks for the master password next time. */
+export function signOutDevice(id: string): Promise<void> {
+  return invoke<void>("sign_out_device", { id });
+}
+
+/** Signs out every device but this one. Returns how many. */
+export function signOutOtherDevices(): Promise<number> {
+  return invoke<number>("sign_out_other_devices");
+}
+
+/** How a device is named in the list: its platform, such as "Windows". */
+export function deviceName(d: Device): string {
+  if (d.read_only) return "Trusted contact (read-only)";
+  const [first = "", rest] = d.label.split(" · ");
+  if (rest) return first;
+  return first || "An older BlackBoxus app";
+}
+
+/** The app and version a device signed in with, such as "BlackBoxus 0.3.0". */
+export function deviceApp(d: Device): string {
+  const parts = d.label.split(" · ");
+  return parts[parts.length - 1] ?? "";
+}
+
+/** "Active now", "Used 3 hours ago", "Used 2 days ago" or a date. */
+export function deviceLastUsed(ms: number, now = Date.now()): string {
+  const hours = Math.floor((now - ms) / 3_600_000);
+  if (hours < 1) return "Active in the last hour";
+  if (hours < 24) return `Used ${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 14) return `Used ${days} ${days === 1 ? "day" : "days"} ago`;
+  return `Last used ${new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
+}
+
+/** A share link just made. Shown once: its key isn't kept anywhere. */
+export interface LinkMade {
+  url: string;
+  expires_ms: number;
+  max_views: number;
+}
+
+/** One of the account's live share links. */
+export interface ShareLink {
+  id: string;
+  created_ms: number;
+  expires_ms: number;
+  views: number;
+  max_views: number;
+}
+
+/**
+ * Makes a share link for some fields of an item, numbered as in the item
+ * pane. Lasts `hours` (1 to 720) or `maxViews` openings (1 to 100).
+ */
+export function createShareLink(
+  vault: string,
+  item: string,
+  fields: number[],
+  hours: number,
+  maxViews: number,
+): Promise<LinkMade> {
+  return invoke<LinkMade>("create_share_link", { vault, item, fields, hours, maxViews });
+}
+
+/** The account's live share links, newest first. */
+export function listShareLinks(): Promise<ShareLink[]> {
+  return invoke<ShareLink[]>("list_share_links");
+}
+
+/** Stops a share link working. */
+export function deleteShareLink(id: string): Promise<void> {
+  return invoke<void>("delete_share_link", { id });
+}
+
+/** Choices for how long a share link lasts, in hours. */
+export const LINK_HOURS: [number, string][] = [
+  [1, "1 hour"],
+  [24, "1 day"],
+  [168, "7 days"],
+  [720, "30 days"],
+];
+
+/** Choices for how many times a share link opens. */
+export const LINK_VIEWS: [number, string][] = [
+  [1, "Once"],
+  [5, "5 times"],
+  [100, "100 times"],
+];
+
+/** Picks a file (up to 5 MB) and attaches it to an item. False if cancelled. */
+export function addAttachment(vault: string, item: string): Promise<boolean> {
+  return invoke<boolean>("add_attachment", { vault, item });
+}
+
+/** Saves an attached file where the user chooses. False if cancelled. */
+export function saveAttachment(vault: string, item: string, index: number, owner?: string): Promise<boolean> {
+  return invoke<boolean>("save_attachment", { vault, item, index, owner });
+}
+
+/** Removes an attached file from the item and the server. */
+export function removeAttachment(vault: string, item: string, index: number): Promise<void> {
+  return invoke<void>("remove_attachment", { vault, item, index });
+}
+
+/** "12 KB", "3.4 MB". */
+export function fileSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} bytes`;
+  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`;
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+/** A newer published version, such as "0.3.1", or null. */
+export function checkForUpdate(): Promise<string | null> {
+  return invoke<string | null>("check_for_update");
+}
+
+/** Opens the website's download page. */
+export function openDownloadPage(): Promise<void> {
+  return invoke<void>("open_download_page");
+}
+
+const UPDATE_KEY = "blackboxus.update-check";
+
+/**
+ * Checks for a newer version at most once a day, remembering the answer on
+ * this device. Never throws: a failed check just finds nothing.
+ */
+export async function dailyUpdateCheck(): Promise<string | null> {
+  let kept: { at: number; version: string | null } | null = null;
+  try {
+    kept = JSON.parse(localStorage.getItem(UPDATE_KEY) ?? "null");
+  } catch {
+    kept = null;
+  }
+  if (kept && Date.now() - kept.at < 86_400_000) return kept.version;
+  try {
+    const version = await checkForUpdate();
+    try {
+      localStorage.setItem(UPDATE_KEY, JSON.stringify({ at: Date.now(), version }));
+    } catch {
+      // Checked again next time.
+    }
+    return version;
+  } catch {
+    return null;
+  }
 }

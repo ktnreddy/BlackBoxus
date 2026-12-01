@@ -49,22 +49,39 @@
     untrack(() => check());
   });
 
-  type Kind = "leaked" | "reused" | "weak" | "two_step";
+  type Kind = "leaked" | "reused" | "weak" | "due" | "two_step";
   const KINDS: { id: Kind; title: string; icon: IconName; tone: "red" | "amber" | "soft" }[] = [
     { id: "leaked", title: "Leaked passwords", icon: "alert", tone: "red" },
     { id: "reused", title: "Reused passwords", icon: "repeat", tone: "amber" },
     { id: "weak", title: "Weak passwords", icon: "lockOpen", tone: "amber" },
+    { id: "due", title: "Due for a change", icon: "clock", tone: "amber" },
     { id: "two_step", title: "Two-step login available", icon: "phone", tone: "soft" },
   ];
   function desc(k: Kind, n: number) {
     if (k === "leaked") return health && !health.leaks_checked ? "Not checked yet" : "Seen in known data breaches";
     if (k === "reused") return n === 0 ? "Every login has its own" : `Same password on ${n} sites`;
     if (k === "two_step") return "Sites where you can add a one-time code";
+    if (k === "due") return "Change-by dates that have come or come soon";
     return "Short or easy to guess";
   }
 
   const has = (f: HealthFinding, k: Kind) =>
-    k === "leaked" ? f.leaked !== null : k === "reused" ? f.reused > 0 : k === "weak" && f.weak;
+    k === "leaked"
+      ? f.leaked !== null
+      : k === "reused"
+        ? f.reused > 0
+        : k === "due"
+          ? f.due !== null
+          : k === "weak" && f.weak;
+  /** Findings that count against the score; reminders not yet due don't. */
+  const problems = $derived(
+    health?.findings.filter((f) => f.weak || f.reused > 0 || f.leaked !== null || f.overdue).length ?? 0,
+  );
+  const dueText = (f: HealthFinding) => {
+    if (!f.due) return "";
+    const day = new Date(`${f.due}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    return f.overdue ? `Was due ${day}` : `Change by ${day}`;
+  };
   const count = (k: Kind) =>
     k === "two_step" ? (health?.two_step.length ?? 0) : (health?.findings.filter((f) => has(f, k)).length ?? 0);
 
@@ -115,7 +132,7 @@
       <span class="sc-verdict">{checking && !health ? "Checking…" : verdict}</span>
       {#if health}
         <span class="sc-detail">
-          {health.findings.length} of {health.logins} logins need attention.{checking
+          {problems} of {health.logins} logins need attention.{checking
             ? " Checking for leaks…"
             : checkedAt
               ? ` Checked today, ${time(checkedAt)}.`
@@ -128,7 +145,7 @@
   {#if error}<p class="m-error" role="alert">{error}</p>{/if}
 
   <div class="sc-group">
-    {#each KINDS as k (k.id)}
+    {#each KINDS.filter((k) => k.id !== "due" || count("due") > 0) as k (k.id)}
       {@const n = count(k.id)}
       <button type="button" class="sc-row" onclick={() => show(k.id)} disabled={n === 0}>
         <span class="sc-icon {k.tone}"><Icon name={k.icon} size={21} weight={1.8} /></span>
@@ -173,6 +190,8 @@
           ? "If one of these sites is breached, attackers will try the same password on the others. Give each one its own."
           : list === "leaked"
             ? "These passwords are in lists attackers use. Change them first."
+            : list === "due"
+              ? "You asked to change these passwords by a date that has come, or comes within 30 days."
             : "These are short or easy to guess. A generated password is much stronger."}
     </p>
     <span class="sl-label">
@@ -201,7 +220,11 @@
             <span class="sc-grow">
               <span class="sc-title">{f.title}</span>
               <span class="sc-desc">
-                {list === "leaked" ? `Seen ${f.leaked?.toLocaleString()} times in breaches` : f.subtitle || f.vault_name}
+                {list === "leaked"
+                  ? `Seen ${f.leaked?.toLocaleString()} times in breaches`
+                  : list === "due"
+                    ? dueText(f)
+                    : f.subtitle || f.vault_name}
               </span>
             </span>
             <button type="button" class="sl-fix" onclick={() => onopen(f.vault, f.item)}>Fix</button>

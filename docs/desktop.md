@@ -217,28 +217,41 @@ replaces Windows Hello with an in-memory key and no user check.
 
 ## Importing
 
-"Import passwords" in the sidebar reads a CSV export from another password
-manager. The format is recognised from its header row: Bitwarden,
-1Password, Chrome, Edge, Brave, Firefox, Safari, LastPass, KeePass,
-KeePassXC, Dashlane, NordPass and Proton Pass exports all work.
+"Import passwords" in the sidebar reads an export from another password
+manager, a KeePass database, or a BlackBoxus export (`.blackboxus`). The
+kind of file is recognised from its contents, not its name:
+
+- **Bitwarden JSON** (unencrypted), **1Password `.1pux`** and **KeePass**
+  (`.kdbx` versions 3.1 and 4, opened with the database's master password,
+  or KeePass's XML export) keep the most: logins, cards, identities and
+  notes, folders and tags (as tags), favourites, archived items, custom
+  fields, password history and, from KeePass, expiry dates. Items in the
+  other app's trash or recycle bin are left out.
+- **CSV** files are recognised from their header row: Bitwarden,
+  1Password, Chrome, Edge, Brave, Firefox, Safari, LastPass, KeePass,
+  KeePassXC, Dashlane, NordPass and Proton Pass exports all work. Rows
+  become logins or secure notes; folders and tags become tags.
+
+How it works:
 
 - The file is chosen in the system's file picker and read in Rust; only
   titles and counts reach the window, shown for checking before anything
-  is saved. Files over 20 MB or 10,000 entries are refused.
-- Rows become logins (title, username, password, website, one-time code
-  secret, notes) or secure notes. Rows with nothing to keep are left out
-  and counted.
+  is saved. Files over 128 MB or 10,000 entries are refused.
+- A KeePass database is decrypted in memory with its own settings
+  (AES-KDF, Argon2d or Argon2id; AES-256 or ChaCha20). Version 4's header
+  and blocks are checked with HMAC-SHA256 before anything is decrypted.
+  Twofish and key files aren't supported; KeePass can export such a
+  database as XML instead. Password-protected Bitwarden exports are refused
+  with a message asking for an unprotected one.
 - Items are written 50 at a time as a chain of log entries, then the vault
   is synced and verified once per batch (`put_new_items` in
   `client-core`). If the server's request limit is reached, the import
   waits and carries on; if another device writes meanwhile, the rest of
   the batch is rebuilt on top of its change.
-- Afterwards the app offers to delete the export file, which holds every
-  password unencrypted.
+- Afterwards the app offers to delete a file that holds passwords
+  unencrypted. Encrypted exports and KeePass databases are never deleted.
 
-Folders and tags become labelled fields ("Folder", "Tags") on each item,
-so they show and can be searched, and Bitwarden's custom fields become
-hidden fields with their names. Attachments are not imported.
+Attachments are not imported.
 
 ## Sharing
 

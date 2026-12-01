@@ -16,7 +16,7 @@ use client_core::enrolment::{fetch_request, offer_request, offer_sent, receive};
 use client_core::keys::KeyDirectory;
 use client_core::login::{Login, Unlocked};
 use client_core::signup::{NewAccount, Signup};
-use client_core::{ClientError, Request, Response};
+use client_core::{ClientError, Method, Request, Response};
 use server_core::api::{
     AccountRecord, Api, EnrolmentTransfer, NewAccount as ServerNewAccount, PendingLogin, Session,
     accept_enrolment, require_fresh_session, session_token_hash, take_enrolment,
@@ -222,6 +222,43 @@ impl Server {
                 let s = self.session(req)?;
                 self.sessions.remove(&s.token_hash);
                 Ok("{}".into())
+            }
+            Route::Sessions => {
+                let s = self.session(req)?;
+                let mut sessions: Vec<wire::SessionJson> = self
+                    .sessions
+                    .values()
+                    .filter(|o| o.account_id == s.account_id)
+                    .map(|o| wire::SessionJson {
+                        id: http::b64(&o.token_hash),
+                        device: String::new(),
+                        created_ms: o.created_ms,
+                        last_used_ms: o.last_used_ms,
+                        current: o.token_hash == s.token_hash,
+                        read_only: o.read_only,
+                    })
+                    .collect();
+                sessions.sort_by_key(|o| core::cmp::Reverse(o.last_used_ms));
+                json(&wire::SessionsResponse { sessions })
+            }
+            Route::SessionEnd(hash) => {
+                let s = self.session(req)?;
+                match self.sessions.get(&hash) {
+                    Some(o) if o.account_id == s.account_id => {
+                        self.sessions.remove(&hash);
+                        Ok("{}".into())
+                    }
+                    _ => Err(ApiError::NotFound),
+                }
+            }
+            Route::SessionsEndOthers => {
+                let s = self.session(req)?;
+                let before = self.sessions.len();
+                self.sessions
+                    .retain(|h, o| o.account_id != s.account_id || *h == s.token_hash);
+                json(&wire::SessionsEndedResponse {
+                    ended: (before - self.sessions.len()) as u64,
+                })
             }
             Route::KeySet => {
                 let s = self.session(req)?;
@@ -658,6 +695,48 @@ impl Server {
                     .collect();
                 json(&http::SharesResponse { shares })
             }
+            Route::Batch => {
+                // As the Worker: each read runs as if sent on its own.
+                self.session(req)?;
+                let asked: wire::BatchRequest = http::parse_json(body.as_bytes())?;
+                if asked.requests.is_empty() || asked.requests.len() > wire::MAX_BATCH {
+                    return Err(ApiError::Core(server_core::Error::MalformedMessage));
+                }
+                let mut responses = Vec::new();
+                for one in asked.requests {
+                    let route = http::route("GET", one.split_once('?').map_or(&*one, |(p, _)| p));
+                    let answer = match route {
+                        Ok(r) if r.batchable() && one.starts_with("/v1/") => self.send(&Request {
+                            method: Method::Get,
+                            path: one,
+                            body: None,
+                            authorization: req.authorization.clone(),
+                        }),
+                        _ => Response {
+                            status: 400,
+                            retry_after: None,
+                            body: br#"{"error":"malformed"}"#.to_vec(),
+                        },
+                    };
+                    responses.push(wire::BatchAnswer {
+                        status: answer.status,
+                        body: String::from_utf8(answer.body).unwrap(),
+                        retry_after: answer.retry_after,
+                    });
+                }
+                Ok(serde_json::to_string(&wire::BatchResponse { responses }).unwrap())
+            }
+            // Share links and files are tested against the Worker
+            // (live_server.rs).
+            Route::Version
+            | Route::LinkCreate
+            | Route::Links
+            | Route::LinkDelete(_)
+            | Route::LinkOpen(_)
+            | Route::FileCreate(_)
+            | Route::FilePiecePut(..)
+            | Route::FilePieceGet(..)
+            | Route::FileDelete(..) => Err(ApiError::NotImplemented),
             Route::NotImplemented => Err(ApiError::NotImplemented),
         }
     }
@@ -1888,4 +1967,127 @@ fn naming_a_vault() {
     sync(&mut server, &mut daves, &accounts[3].1).unwrap();
     assert_eq!(daves.name().unwrap().as_deref(), Some("Home"));
     assert_eq!(titles(&daves), ["Wi-Fi"]);
+}
+
+#[test]
+fn a_batch_answers_reads_as_if_sent_one_by_one() {
+    use client_core::vaults::{list_request, shares_request};
+
+    let mut server = Server::new();
+    let account = sign_up(&mut server, "batch@example.com");
+    let unlocked = sign_in(
+        &mut server,
+        "batch@example.com",
+        PASSWORD,
+        &account.secret_key,
+    )
+    .unwrap();
+    let reads = [list_request(&unlocked), shares_request(&unlocked)];
+    let alone: Vec<Response> = reads.iter().map(|r| server.send(r)).collect();
+
+    let batch = |paths: Vec<String>, authorization: Option<String>| Request {
+        method: Method::Post,
+        path: "/v1/batch".into(),
+        body: Some(serde_json::to_string(&wire::BatchRequest { requests: paths }).unwrap()),
+        authorization,
+    };
+    let auth = reads[0].authorization.clone();
+    let mut paths: Vec<String> = reads.iter().map(|r| r.path.clone()).collect();
+    // A write, and a read that deletes what it reads, are refused.
+    paths.push("/v1/logout".into());
+    paths.push("/v1/enrolment/AAECAwQFBgcICQoLDA0ODw".into());
+    let answer = server.send(&batch(paths, auth.clone()));
+    assert_eq!(answer.status, 200);
+    let got: wire::BatchResponse = serde_json::from_slice(&answer.body).unwrap();
+    assert_eq!(got.responses.len(), 4);
+    for (one, alone) in got.responses.iter().zip(&alone) {
+        assert_eq!(one.status, alone.status);
+        assert_eq!(one.body.as_bytes(), alone.body);
+    }
+    assert_eq!(got.responses[2].status, 400);
+    assert_eq!(got.responses[3].status, 400);
+    // Still signed in: the logout wasn't run.
+    assert_eq!(server.send(&reads[0]).status, 200);
+
+    // Nothing runs without a session, nor for too many reads.
+    assert_eq!(
+        server.send(&batch(vec!["/v1/vaults".into()], None)).status,
+        401
+    );
+    let too_many = vec!["/v1/vaults".to_string(); wire::MAX_BATCH + 1];
+    assert_eq!(server.send(&batch(too_many, auth)).status, 400);
+}
+
+#[test]
+fn devices_are_listed_and_signed_out() {
+    use client_core::devices::{
+        list, list_request, sign_out_others_request, sign_out_request, signed_out,
+    };
+    use client_core::vaults::list_request as vaults_request;
+
+    let mut server = Server::new();
+    let account = sign_up(&mut server, "devices@example.com");
+    let phone = sign_in(
+        &mut server,
+        "devices@example.com",
+        PASSWORD,
+        &account.secret_key,
+    )
+    .unwrap();
+    let laptop = sign_in(
+        &mut server,
+        "devices@example.com",
+        PASSWORD,
+        &account.secret_key,
+    )
+    .unwrap();
+    let tablet = sign_in(
+        &mut server,
+        "devices@example.com",
+        PASSWORD,
+        &account.secret_key,
+    )
+    .unwrap();
+    // Someone else's session is never listed.
+    let other = sign_up(&mut server, "other@example.com");
+    let stranger = sign_in(
+        &mut server,
+        "other@example.com",
+        PASSWORD,
+        &other.secret_key,
+    )
+    .unwrap();
+
+    let devices = list(&server.send(&list_request(&laptop.session))).unwrap();
+    assert_eq!(devices.len(), 3);
+    assert_eq!(devices.iter().filter(|d| d.current).count(), 1);
+
+    // Signing out the phone ends its session.
+    let phone_id = list(&server.send(&list_request(&phone.session)))
+        .unwrap()
+        .into_iter()
+        .find(|d| d.current)
+        .unwrap()
+        .id;
+    let out = sign_out_request(&laptop.session, &phone_id).unwrap();
+    assert_eq!(server.send(&out).status, 200);
+    assert_eq!(server.send(&vaults_request(&phone)).status, 401);
+    // The stranger can't sign out anyone of this account.
+    let laptop_id = devices.iter().find(|d| d.current).unwrap().id.clone();
+    let theirs = sign_out_request(&stranger.session, &laptop_id).unwrap();
+    assert_eq!(server.send(&theirs).status, 404);
+    assert!(sign_out_request(&laptop.session, "not-an-id").is_err());
+
+    // Signing out the others leaves only this one, and nobody else's.
+    let ended = signed_out(&server.send(&sign_out_others_request(&laptop.session))).unwrap();
+    assert_eq!(ended, 1);
+    assert_eq!(server.send(&vaults_request(&tablet)).status, 401);
+    assert_eq!(server.send(&vaults_request(&laptop)).status, 200);
+    assert_eq!(server.send(&vaults_request(&stranger)).status, 200);
+    assert_eq!(
+        list(&server.send(&list_request(&laptop.session)))
+            .unwrap()
+            .len(),
+        1
+    );
 }

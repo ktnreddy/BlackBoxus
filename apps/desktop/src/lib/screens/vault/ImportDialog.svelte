@@ -71,6 +71,7 @@
         preview = chosen.preview;
         canDelete = chosen.can_delete;
         ownExport = chosen.needs_password;
+        keepass = chosen.password_for === "keepass";
         step = chosen.needs_password ? "password" : "preview";
       }
     } catch (e) {
@@ -144,7 +145,11 @@
       () => {},
     );
   });
-  const total = $derived(preview ? Math.max(0, preview.logins + preview.notes - duplicates) : 0);
+  /** The chosen file is a KeePass database, opened with its master password. */
+  let keepass = $state(false);
+  const total = $derived(
+    preview ? Math.max(0, preview.logins + preview.notes + preview.others - duplicates) : 0,
+  );
   const percent = $derived(
     progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 10) : 0,
   );
@@ -169,12 +174,13 @@
 
     {#if step === "choose"}
       <p class="lede">
-        Export your passwords as a CSV file from your current password manager, or choose a
-        BlackBoxus export (.bbx). It's read on this device and encrypted before anything is uploaded.
+        Choose an export from your current password manager, a KeePass database, or a BlackBoxus
+        export (.blackboxus). It's read on this device and encrypted before anything is uploaded.
       </p>
       <p class="small">
-        Works with exports from Bitwarden, 1Password, Chrome, Edge, Brave, Firefox, Safari, LastPass,
-        KeePass, KeePassXC, Dashlane, NordPass and Proton Pass.
+        Best: Bitwarden's JSON export, 1Password's .1pux file or a KeePass .kdbx database, which keep
+        cards, folders, favourites and password history. CSV files from Chrome, Edge, Brave, Firefox,
+        Safari, LastPass, Dashlane, NordPass and Proton Pass work too.
       </p>
       <div class="row actions">
         <button type="button" class="btn ghost" onclick={cancel}>Cancel</button>
@@ -185,10 +191,20 @@
     {:else if step === "password"}
       <form class="pwform" onsubmit={openExport}>
         <p class="lede">
-          <span class="selectable">{fileName}</span> is a BlackBoxus export. Type the export password
-          chosen when it was made.
+          {#if keepass}
+            <span class="selectable">{fileName}</span> is a KeePass database. Type its master password.
+            It opens here and isn't saved.
+          {:else}
+            <span class="selectable">{fileName}</span> is a BlackBoxus export. Type the export password
+            chosen when it was made.
+          {/if}
         </p>
-        <PasswordField id="import-export-password" label="Export password" bind:value={exportPassword} disabled={busy} />
+        <PasswordField
+          id="import-export-password"
+          label={keepass ? "KeePass master password" : "Export password"}
+          bind:value={exportPassword}
+          disabled={busy}
+        />
         <div class="row actions">
           <button type="button" class="btn ghost" onclick={cancel}>Cancel</button>
           <button type="submit" class="btn primary" disabled={busy || !exportPassword}>
@@ -206,8 +222,9 @@
             <span class="small">Contains</span>
             <span
               >{preview.logins} {preview.logins === 1 ? "login" : "logins"}, {preview.notes}
-              {preview.notes === 1 ? "note" : "notes"}{#if preview.skipped}, {preview.skipped} empty
-                {preview.skipped === 1 ? "row" : "rows"} left out{/if}</span
+              {preview.notes === 1 ? "note" : "notes"}{#if preview.others}, {preview.others}
+                {preview.others === 1 ? "card or other item" : "cards and other items"}{/if}{#if preview.skipped}, {preview.skipped}
+                left out (empty or deleted){/if}</span
             >
           </div>
           {#if duplicates > 0}
@@ -221,7 +238,7 @@
               <span class="small">Also kept</span>
               <span
                 >{#if preview.folders}{preview.folders}
-                  {preview.folders === 1 ? "folder" : "folders"}, as a Folder field{/if}{#if preview.folders && preview.custom_fields};
+                  {preview.folders === 1 ? "folder or tag" : "folders and tags"}, as tags{/if}{#if preview.folders && preview.custom_fields};
                 {/if}{#if preview.custom_fields}{preview.custom_fields} custom
                   {preview.custom_fields === 1 ? "field" : "fields"}, hidden{/if}</span
               >

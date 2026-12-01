@@ -105,43 +105,27 @@ pub fn csv(vaults: &[ExportedVault]) -> Result<Zeroizing<Vec<u8>>, AppError> {
         .map_err(|_| AppError::Internal)
 }
 
-/// What an opened export holds, for the import preview. Each item is
-/// tagged with its vault's name, like a folder in other apps' exports.
+/// What an opened export holds, for the import preview. When it holds
+/// several vaults, each item is tagged with its vault's name.
 pub fn preview(vaults: &[ExportedVault]) -> (Vec<Item>, Preview) {
     let mut items = Vec::new();
-    let mut sample = Vec::new();
-    let (mut logins, mut notes) = (0_usize, 0_usize);
     for vault in vaults {
         for item in &vault.items {
-            match item.item_type {
-                ItemType::Login => logins = usize::saturating_add(logins, 1),
-                ItemType::VaultDetails => continue,
-                _ => notes = usize::saturating_add(notes, 1),
-            }
-            if sample.len() < 5 {
-                sample.push(first(item, FieldKind::Title).to_owned());
+            if item.item_type == ItemType::VaultDetails {
+                continue;
             }
             let mut item = item.clone();
             if vaults.len() > 1 && !vault.name.is_empty() {
-                item.fields.push(vault_core::Field::labelled(
-                    FieldKind::CustomText,
-                    "Folder",
-                    &vault.name,
-                ));
+                let mut tags: Vec<String> = item.tags().into_iter().map(str::to_owned).collect();
+                tags.push(vault.name.to_string());
+                item.set_tags(tags.iter().map(String::as_str));
             }
             items.push(item);
         }
     }
-    let preview = Preview {
-        source: "BlackBoxus",
-        logins,
-        notes,
-        skipped: 0,
-        folders: if vaults.len() > 1 { vaults.len() } else { 0 },
-        custom_fields: 0,
-        sample,
-    };
-    (items, preview)
+    let folders = if vaults.len() > 1 { vaults.len() } else { 0 };
+    let parsed = crate::import::parsed("BlackBoxus", items, 0, folders, 0);
+    (parsed.items, parsed.preview)
 }
 
 #[cfg(test)]

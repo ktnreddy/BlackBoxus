@@ -30,7 +30,10 @@ pub const MIN_ENVELOPE_LEN: usize = 410;
 pub const MAX_ENVELOPE_LEN: usize = 32_922;
 
 const FORMAT_VERSION: u16 = 1;
-const SCHEMA_VERSION: u8 = 1;
+/// The newest content schema this version reads and writes (spec 6.3).
+/// Items that use only schema 1's field kinds are still written as
+/// schema 1, so older apps keep reading them.
+const SCHEMA_VERSION: u8 = 2;
 const HEADER_LEN: usize = 42;
 const WRAPPED_KEY_LEN: usize = 72;
 const LABEL_ITEM_KEY: &[u8] = b"BlackBoxus v1 item-key";
@@ -153,6 +156,39 @@ pub enum FieldKind {
     CustomText,
     /// User-defined text hidden by default.
     CustomConcealed,
+
+    // Schema 2 (spec section 6.3).
+    /// A password this login used before. The label is when it was
+    /// replaced, Unix milliseconds as decimal digits.
+    PasswordHistory,
+    /// Marks the item as a favourite. The value is `1`.
+    Favorite,
+    /// A tag, used like a folder. One field per tag.
+    Tag,
+    /// The item is in the trash, since this time (Unix milliseconds).
+    Trashed,
+    /// The item is archived (hidden from lists and autofill), since this
+    /// time (Unix milliseconds).
+    Archived,
+    /// When the password should be changed, as `YYYY-MM-DD`.
+    Expires,
+    /// An attached file: a JSON description with its ID, name, size and
+    /// key. The file itself is stored and encrypted separately.
+    Attachment,
+    /// A passkey's relying party, such as `github.com`.
+    PasskeyRpId,
+    /// A passkey's credential ID, base64url.
+    PasskeyCredentialId,
+    /// The relying party's user handle for a passkey, base64url.
+    PasskeyUserHandle,
+    /// The account name a passkey was made for.
+    PasskeyUserName,
+    /// The name shown for a passkey's account.
+    PasskeyUserDisplayName,
+    /// A passkey's private key: PKCS#8, base64url.
+    PasskeyPrivateKey,
+    /// A passkey's COSE algorithm, as decimal digits (`-7` or `-8`).
+    PasskeyAlgorithm,
 }
 
 impl FieldKind {
@@ -170,7 +206,26 @@ impl FieldKind {
             Self::CardSecurityCode => 10,
             Self::CustomText => 11,
             Self::CustomConcealed => 12,
+            Self::PasswordHistory => 13,
+            Self::Favorite => 14,
+            Self::Tag => 15,
+            Self::Trashed => 16,
+            Self::Archived => 17,
+            Self::Expires => 18,
+            Self::Attachment => 19,
+            Self::PasskeyRpId => 20,
+            Self::PasskeyCredentialId => 21,
+            Self::PasskeyUserHandle => 22,
+            Self::PasskeyUserName => 23,
+            Self::PasskeyUserDisplayName => 24,
+            Self::PasskeyPrivateKey => 25,
+            Self::PasskeyAlgorithm => 26,
         }
+    }
+
+    /// The first schema version with this kind.
+    const fn schema(self) -> u8 {
+        if self.code() <= 12 { 1 } else { 2 }
     }
 
     const fn from_code(code: u8) -> Option<Self> {
@@ -187,6 +242,20 @@ impl FieldKind {
             10 => Some(Self::CardSecurityCode),
             11 => Some(Self::CustomText),
             12 => Some(Self::CustomConcealed),
+            13 => Some(Self::PasswordHistory),
+            14 => Some(Self::Favorite),
+            15 => Some(Self::Tag),
+            16 => Some(Self::Trashed),
+            17 => Some(Self::Archived),
+            18 => Some(Self::Expires),
+            19 => Some(Self::Attachment),
+            20 => Some(Self::PasskeyRpId),
+            21 => Some(Self::PasskeyCredentialId),
+            22 => Some(Self::PasskeyUserHandle),
+            23 => Some(Self::PasskeyUserName),
+            24 => Some(Self::PasskeyUserDisplayName),
+            25 => Some(Self::PasskeyPrivateKey),
+            26 => Some(Self::PasskeyAlgorithm),
             _ => None,
         }
     }
@@ -201,6 +270,8 @@ impl FieldKind {
                 | Self::CardNumber
                 | Self::CardSecurityCode
                 | Self::CustomConcealed
+                | Self::PasswordHistory
+                | Self::PasskeyPrivateKey
         )
     }
 }
@@ -272,7 +343,7 @@ impl Item {
             return Err(Error::ItemTooLarge);
         }
         let mut out = Zeroizing::new(Vec::with_capacity(PADDING_BUCKETS[0]));
-        out.push(SCHEMA_VERSION);
+        out.push(self.schema());
         out.push(self.item_type.code());
         out.extend_from_slice(&self.created_ms.to_be_bytes());
         out.extend_from_slice(&self.modified_ms.to_be_bytes());
@@ -293,6 +364,18 @@ impl Item {
         Ok(out)
     }
 
+    /// The schema version this item needs: the oldest that has all its
+    /// field kinds, so older apps can still read items that don't use
+    /// anything newer.
+    #[must_use]
+    pub fn schema(&self) -> u8 {
+        self.fields
+            .iter()
+            .map(|f| f.kind.schema())
+            .max()
+            .unwrap_or(1)
+    }
+
     /// Parses content produced by [`Item::encode`]. Strict: unknown codes,
     /// over-limit lengths, invalid UTF-8 and trailing bytes are rejected.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
@@ -303,7 +386,7 @@ impl Item {
             // is instead of treating the whole vault as unreadable.
             return Err(Error::NewerItemFormat);
         }
-        if version != SCHEMA_VERSION {
+        if version == 0 {
             return Err(Error::MalformedMessage);
         }
         let item_type = ItemType::from_code(r.u8()?).ok_or(Error::MalformedMessage)?;
@@ -315,7 +398,10 @@ impl Item {
         }
         let mut fields = Vec::with_capacity(count);
         for _ in 0..count {
-            let kind = FieldKind::from_code(r.u8()?).ok_or(Error::MalformedMessage)?;
+            let kind = FieldKind::from_code(r.u8()?)
+                // A kind newer than the item's own schema is damage.
+                .filter(|k| k.schema() <= version)
+                .ok_or(Error::MalformedMessage)?;
             let label_len = usize::from(r.u16()?);
             if label_len > MAX_LABEL_BYTES {
                 return Err(Error::MalformedMessage);
@@ -344,6 +430,231 @@ impl Item {
             modified_ms,
             fields,
         })
+    }
+}
+
+/// Whether `text` is a real calendar date written `YYYY-MM-DD`, between
+/// the years 1970 and 9999.
+#[must_use]
+pub fn is_date(text: &str) -> bool {
+    let mut parts = text.split('-');
+    let (Some(y), Some(m), Some(d), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let number = |part: &str, len: usize| -> Option<u32> {
+        (part.len() == len && part.bytes().all(|c| c.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let (Some(year), Some(month), Some(day)) = (number(y, 4), number(m, 2), number(d, 2)) else {
+        return false;
+    };
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    year >= 1970 && (1..=days).contains(&day)
+}
+
+/// Most old passwords kept per login.
+pub const MAX_PASSWORD_HISTORY: usize = 10;
+
+/// Longest tag, in bytes.
+pub const MAX_TAG_BYTES: usize = 64;
+
+/// How long an item stays in the trash before it is deleted for good.
+pub const TRASH_KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+/// The everyday details of an item kept in its fields (schema 2): the
+/// trash, favourites, tags, archive and password history. Shared by every
+/// app so they all read and change them the same way.
+impl Item {
+    fn first_value(&self, kind: FieldKind) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|f| f.kind == kind)
+            .map(|f| f.value.as_str())
+    }
+
+    fn remove_kind(&mut self, kind: FieldKind) {
+        self.fields.retain(|f| f.kind != kind);
+    }
+
+    fn set_time(&mut self, kind: FieldKind, at_ms: Option<u64>) {
+        self.remove_kind(kind);
+        if let Some(at) = at_ms {
+            self.fields.push(Field::new(kind, &at.to_string()));
+        }
+    }
+
+    /// When the item was moved to the trash, if it is there.
+    #[must_use]
+    pub fn trashed_ms(&self) -> Option<u64> {
+        self.first_value(FieldKind::Trashed)
+            .and_then(|v| v.parse().ok())
+    }
+
+    /// Moves the item to the trash (`Some(now)`) or out of it (`None`).
+    pub fn set_trashed(&mut self, at_ms: Option<u64>) {
+        self.set_time(FieldKind::Trashed, at_ms);
+    }
+
+    /// Whether the item has been in the trash long enough to be deleted
+    /// for good, at `now_ms`.
+    #[must_use]
+    pub fn trash_expired(&self, now_ms: u64) -> bool {
+        self.trashed_ms()
+            .is_some_and(|at| now_ms.saturating_sub(at) >= TRASH_KEEP_MS)
+    }
+
+    /// When the item was archived, if it is.
+    #[must_use]
+    pub fn archived_ms(&self) -> Option<u64> {
+        self.first_value(FieldKind::Archived)
+            .and_then(|v| v.parse().ok())
+    }
+
+    /// Archives the item (`Some(now)`) or brings it back (`None`).
+    pub fn set_archived(&mut self, at_ms: Option<u64>) {
+        self.set_time(FieldKind::Archived, at_ms);
+    }
+
+    /// Whether the item is listed and offered for autofill: not in the
+    /// trash and not archived.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.trashed_ms().is_none() && self.archived_ms().is_none()
+    }
+
+    /// When the password should be changed by, as `YYYY-MM-DD`, if set.
+    /// A value that isn't a real date is ignored.
+    #[must_use]
+    pub fn expires(&self) -> Option<&str> {
+        self.first_value(FieldKind::Expires).filter(|d| is_date(d))
+    }
+
+    /// Sets when the password should be changed by (`YYYY-MM-DD`), or
+    /// clears it. Returns `false`, changing nothing, for anything that
+    /// isn't a real date.
+    pub fn set_expires(&mut self, date: Option<&str>) -> bool {
+        if date.is_some_and(|d| !is_date(d)) {
+            return false;
+        }
+        self.remove_kind(FieldKind::Expires);
+        if let Some(date) = date {
+            self.fields.push(Field::new(FieldKind::Expires, date));
+        }
+        true
+    }
+
+    /// Whether the item is a favourite.
+    #[must_use]
+    pub fn is_favorite(&self) -> bool {
+        self.fields.iter().any(|f| f.kind == FieldKind::Favorite)
+    }
+
+    /// Marks the item as a favourite, or not.
+    pub fn set_favorite(&mut self, favorite: bool) {
+        self.remove_kind(FieldKind::Favorite);
+        if favorite {
+            self.fields.push(Field::new(FieldKind::Favorite, "1"));
+        }
+    }
+
+    /// The item's tags, in order.
+    #[must_use]
+    pub fn tags(&self) -> Vec<&str> {
+        self.fields
+            .iter()
+            .filter(|f| f.kind == FieldKind::Tag)
+            .map(|f| f.value.as_str())
+            .collect()
+    }
+
+    /// Replaces the item's tags. Each is trimmed and shortened to
+    /// [`MAX_TAG_BYTES`]; empty and repeated ones (ignoring case) are
+    /// dropped.
+    pub fn set_tags<'a>(&mut self, tags: impl IntoIterator<Item = &'a str>) {
+        self.remove_kind(FieldKind::Tag);
+        let mut seen: Vec<String> = Vec::new();
+        for tag in tags {
+            let mut tag = tag.trim();
+            while tag.len() > MAX_TAG_BYTES {
+                let mut end = MAX_TAG_BYTES;
+                while !tag.is_char_boundary(end) {
+                    end = end.saturating_sub(1);
+                }
+                tag = tag.get(..end).unwrap_or_default().trim_end();
+            }
+            let folded = tag.to_lowercase();
+            if tag.is_empty() || seen.contains(&folded) {
+                continue;
+            }
+            seen.push(folded);
+            self.fields.push(Field::new(FieldKind::Tag, tag));
+        }
+    }
+
+    /// Old passwords, newest first, with when each was replaced.
+    #[must_use]
+    pub fn password_history(&self) -> Vec<(u64, &str)> {
+        let mut out: Vec<(u64, &str)> = self
+            .fields
+            .iter()
+            .filter(|f| f.kind == FieldKind::PasswordHistory)
+            .map(|f| (f.label.parse().unwrap_or(0), f.value.as_str()))
+            .collect();
+        out.sort_by_key(|entry| core::cmp::Reverse(entry.0));
+        out
+    }
+
+    /// Records that this login's password is about to change from what it
+    /// is now, at `now_ms`: the old one is kept in its history (the
+    /// newest [`MAX_PASSWORD_HISTORY`] are). Call it on the item before
+    /// the change, with the new password; nothing is kept if the password
+    /// didn't change or was empty.
+    pub fn remember_password(&mut self, new_password: &str, now_ms: u64) {
+        let Some(old) = self
+            .first_value(FieldKind::Password)
+            .filter(|old| !old.is_empty() && *old != new_password)
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let old = Zeroizing::new(old);
+        self.fields.push(Field::labelled(
+            FieldKind::PasswordHistory,
+            &now_ms.to_string(),
+            &old,
+        ));
+        let mut times: Vec<u64> = self.password_history().iter().map(|(t, _)| *t).collect();
+        if times.len() > MAX_PASSWORD_HISTORY {
+            times.truncate(MAX_PASSWORD_HISTORY);
+            let oldest_kept = times.last().copied().unwrap_or(0);
+            let mut kept = 0_usize;
+            self.fields.retain(|f| {
+                if f.kind != FieldKind::PasswordHistory {
+                    return true;
+                }
+                let at: u64 = f.label.parse().unwrap_or(0);
+                let keep = at >= oldest_kept && kept < MAX_PASSWORD_HISTORY;
+                if keep {
+                    kept = kept.saturating_add(1);
+                }
+                keep
+            });
+        }
+    }
+
+    /// Clears the password history.
+    pub fn clear_password_history(&mut self) {
+        self.remove_kind(FieldKind::PasswordHistory);
     }
 }
 
@@ -611,7 +922,7 @@ mod tests {
             assert!(Item::decode(&encoded[..len]).is_err(), "len {len}");
         }
         // Unknown schema, type and field kind.
-        for (pos, value) in [(0, 2), (1, 99), (20, 99)] {
+        for (pos, value) in [(0, 0), (1, 99), (20, 99)] {
             let mut bad = encoded.clone();
             bad[pos] = value;
             assert!(Item::decode(&bad).is_err(), "pos {pos}");
@@ -626,6 +937,117 @@ mod tests {
         let mut older = item_bytes();
         older[0] = 0;
         assert!(matches!(Item::decode(&older), Err(Error::MalformedMessage)));
+    }
+
+    #[test]
+    fn schema_1_items_stay_schema_1() {
+        let item = sample();
+        assert_eq!(item.schema(), 1);
+        assert_eq!(item.encode().unwrap()[0], 1);
+        let mut fav = sample();
+        fav.set_favorite(true);
+        assert_eq!(fav.schema(), 2);
+        let bytes = fav.encode().unwrap();
+        assert_eq!(bytes[0], 2);
+        assert_eq!(Item::decode(&bytes).unwrap(), fav);
+    }
+
+    #[test]
+    fn a_schema_2_kind_in_a_schema_1_item_is_damage() {
+        let mut fav = sample();
+        fav.set_favorite(true);
+        let mut bytes = fav.encode().unwrap().to_vec();
+        bytes[0] = 1;
+        assert!(matches!(Item::decode(&bytes), Err(Error::MalformedMessage)));
+    }
+
+    #[test]
+    fn trash_favourites_tags_and_archive() {
+        let mut item = sample();
+        assert!(item.is_active() && !item.is_favorite() && item.tags().is_empty());
+        item.set_trashed(Some(1_000));
+        assert_eq!(item.trashed_ms(), Some(1_000));
+        assert!(!item.is_active());
+        assert!(!item.trash_expired(1_000 + TRASH_KEEP_MS - 1));
+        assert!(item.trash_expired(1_000 + TRASH_KEEP_MS));
+        item.set_trashed(None);
+        assert!(item.is_active());
+        item.set_archived(Some(5));
+        assert!(!item.is_active());
+        item.set_archived(None);
+        item.set_favorite(true);
+        item.set_favorite(true);
+        assert_eq!(
+            item.fields
+                .iter()
+                .filter(|f| f.kind == FieldKind::Favorite)
+                .count(),
+            1
+        );
+        let long = "x".repeat(100);
+        item.set_tags(["  Work ", "work", "", "Bank", long.as_str()]);
+        assert_eq!(
+            item.tags(),
+            vec!["Work", "Bank", &"x".repeat(MAX_TAG_BYTES)]
+        );
+        let decoded = Item::decode(&item.encode().unwrap()).unwrap();
+        assert_eq!(decoded.tags(), item.tags());
+    }
+
+    #[test]
+    fn expiry_dates_must_be_real() {
+        for good in ["2026-12-31", "2028-02-29", "2000-02-29", "1970-01-01"] {
+            assert!(is_date(good), "{good}");
+        }
+        for bad in [
+            "2027-02-29",
+            "1900-02-29",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-04-31",
+            "26-12-31",
+            "2026/12/31",
+            "2026-1-01",
+            "１９７０-01-01",
+            "1969-12-31",
+            "",
+        ] {
+            assert!(!is_date(bad), "{bad}");
+        }
+        let mut item = sample();
+        assert_eq!(item.expires(), None);
+        assert!(item.set_expires(Some("2027-01-15")));
+        assert_eq!(item.expires(), Some("2027-01-15"));
+        assert_eq!(item.schema(), 2);
+        assert!(!item.set_expires(Some("tomorrow")));
+        assert_eq!(item.expires(), Some("2027-01-15"));
+        assert!(item.set_expires(None));
+        assert_eq!(item.expires(), None);
+        assert_eq!(item.schema(), 1);
+    }
+
+    #[test]
+    fn password_history_keeps_the_newest_ten() {
+        let mut item = sample();
+        let first = item.first_value(FieldKind::Password).unwrap().to_owned();
+        item.remember_password(&first, 1);
+        assert!(item.password_history().is_empty(), "unchanged");
+        for i in 0..12_u64 {
+            let next = format!("pw-{i}");
+            item.remember_password(&next, 100 + i);
+            for f in &mut item.fields {
+                if f.kind == FieldKind::Password {
+                    f.value = Zeroizing::new(next.clone());
+                }
+            }
+        }
+        let history = item.password_history();
+        assert_eq!(history.len(), MAX_PASSWORD_HISTORY);
+        assert_eq!(history[0], (111, "pw-10"));
+        assert_eq!(history[9].0, 102);
+        assert!(FieldKind::PasswordHistory.is_concealed());
+        item.clear_password_history();
+        assert!(item.password_history().is_empty());
     }
 
     fn item_bytes() -> Vec<u8> {

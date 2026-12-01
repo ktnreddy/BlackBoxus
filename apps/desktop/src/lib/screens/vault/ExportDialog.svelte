@@ -67,7 +67,7 @@
     </p>
     <div class="seg" role="radiogroup" aria-label="Format">
       <button type="button" aria-pressed={format === "encrypted"} onclick={() => (format = "encrypted")}>
-        Encrypted (.bbx)
+        Encrypted (.blackboxus)
       </button>
       <button type="button" aria-pressed={format === "csv"} onclick={() => (format = "csv")}>Plain CSV</button>
     </div>

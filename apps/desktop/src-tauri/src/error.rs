@@ -121,11 +121,39 @@ pub enum AppError {
     #[error("That emergency access isn't available. Check its status and try again.")]
     EmergencyUnavailable,
     /// The import file could not be read.
-    #[error("That file isn't a password export BlackBoxus can read. Export as CSV and try again.")]
+    #[error(
+        "That file isn't a password export BlackBoxus can read. Try a CSV export from the same app."
+    )]
     ImportUnreadable,
     /// The import file is too large.
-    #[error("That file is too large to import (the limit is 20 MB and 10,000 entries).")]
+    #[error("That file is too large to import (the limit is 128 MB and 10,000 entries).")]
     ImportTooLarge,
+    /// An export locked with a password BlackBoxus can't open, such as
+    /// Bitwarden's password-protected JSON.
+    #[error(
+        "That export is password-protected. Export again without a password (as JSON or CSV), import it, then delete it."
+    )]
+    ImportPasswordProtected,
+    /// The KeePass master password is wrong, or the database needs a key
+    /// file too.
+    #[error(
+        "That password doesn't open this KeePass database. If it also needs a key file, export it from KeePass as XML instead."
+    )]
+    WrongKeePassPassword,
+    /// A file too large to attach.
+    #[error("Files can be up to 5 MB. Choose a smaller file, or a compressed copy.")]
+    AttachmentTooLarge,
+    /// The account's attached files have reached their total.
+    #[error(
+        "Your attached files have reached 50 MB in total. Delete some attachments you no longer need first."
+    )]
+    AttachmentsFull,
+    /// A KeePass database in a format or with settings BlackBoxus can't
+    /// open.
+    #[error(
+        "BlackBoxus can't open this KeePass database's encryption settings. Export it from KeePass as XML or CSV instead."
+    )]
+    KeePassUnsupported,
     /// The camera may not be used.
     #[error(
         "BlackBoxus needs the camera to scan the code. Allow it in your phone's Settings, or paste the setup key instead."
@@ -294,6 +322,11 @@ impl AppError {
             Self::PasswordNeeded => "password_needed",
             Self::ImportUnreadable => "import_unreadable",
             Self::ImportTooLarge => "import_too_large",
+            Self::ImportPasswordProtected => "import_password_protected",
+            Self::WrongKeePassPassword => "wrong_keepass_password",
+            Self::KeePassUnsupported => "keepass_unsupported",
+            Self::AttachmentTooLarge => "attachment_too_large",
+            Self::AttachmentsFull => "attachments_full",
             Self::ImportRunning => "import_running",
             Self::NothingNew => "nothing_new",
             Self::CameraDenied => "camera_denied",

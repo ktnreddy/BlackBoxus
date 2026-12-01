@@ -29,6 +29,39 @@ pub struct Login {
     site: Option<String>,
     /// It already has a one-time code.
     has_code: bool,
+    /// When its password should be changed by, `YYYY-MM-DD`.
+    expires: Option<String>,
+}
+
+/// Logins whose change-by date is this close are listed as due.
+const DUE_SOON_DAYS: u64 = 30;
+
+/// The date `ms` after 1970 in UTC, as `YYYY-MM-DD`.
+#[must_use]
+pub fn date_of(ms: u64) -> String {
+    const fn leap(year: u64) -> bool {
+        (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+    }
+    let mut days = ms / 86_400_000;
+    let mut year = 1970_u64;
+    loop {
+        let length = if leap(year) { 366 } else { 365 };
+        if days < length {
+            break;
+        }
+        days = days.saturating_sub(length);
+        year = year.saturating_add(1);
+    }
+    let february = if leap(year) { 29 } else { 28 };
+    let mut month = 1_u64;
+    for length in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+        if days < length {
+            break;
+        }
+        days = days.saturating_sub(length);
+        month = month.saturating_add(1);
+    }
+    format!("{year:04}-{month:02}-{:02}", days.saturating_add(1))
 }
 
 /// Websites that offer one-time codes, from the 2FA Directory (see
@@ -77,6 +110,11 @@ pub struct Finding {
     pub reused: usize,
     /// How many times it appears in known breaches, if checked and found.
     pub leaked: Option<u64>,
+    /// Its change-by date, if that has come (`overdue`) or is within 30
+    /// days.
+    pub due: Option<String>,
+    /// The change-by date has come.
+    pub overdue: bool,
 }
 
 /// The result of a check.
@@ -105,6 +143,10 @@ pub fn collect(session: &Session) -> Vec<Login> {
             continue;
         };
         for (item_id, item) in items {
+            // Trashed and archived items aren't counted.
+            if !item.is_active() {
+                continue;
+            }
             let Some(password) = item
                 .fields
                 .iter()
@@ -122,15 +164,18 @@ pub fn collect(session: &Session) -> Vec<Login> {
                 password: Zeroizing::new(password.value.as_str().to_owned()),
                 site: summary.site,
                 has_code: summary.has_code,
+                expires: item.expires().map(str::to_owned),
             });
         }
     }
     logins
 }
 
-/// Checks `logins`. `leaks` is asked about each different password, if
-/// given; the real one sends 5 characters of its SHA-1 hash.
-pub fn analyse(logins: &[Login], leaks: Option<&dyn Fn(&str) -> Outcome>) -> Health {
+/// Checks `logins` at `now_ms`. `leaks` is asked about each different
+/// password, if given; the real one sends 5 characters of its SHA-1 hash.
+pub fn analyse(logins: &[Login], leaks: Option<&dyn Fn(&str) -> Outcome>, now_ms: u64) -> Health {
+    let today = date_of(now_ms);
+    let soon = date_of(now_ms.saturating_add(DUE_SOON_DAYS.saturating_mul(86_400_000)));
     // Group by a hash of the password, so equal passwords are counted
     // without keeping a second copy of each.
     let mut groups: HashMap<[u8; 32], usize> = HashMap::new();
@@ -182,7 +227,9 @@ pub fn analyse(logins: &[Login], leaks: Option<&dyn Fn(&str) -> Outcome>) -> Hea
             } else {
                 None
             };
-            (weak || reused > 0 || leaked.is_some()).then(|| Finding {
+            let due = login.expires.clone().filter(|d| *d <= soon);
+            let overdue = due.as_ref().is_some_and(|d| *d <= today);
+            (weak || reused > 0 || leaked.is_some() || due.is_some()).then(|| Finding {
                 vault: login.vault.clone(),
                 vault_name: login.vault_name.clone(),
                 item: login.item.clone(),
@@ -191,12 +238,15 @@ pub fn analyse(logins: &[Login], leaks: Option<&dyn Fn(&str) -> Outcome>) -> Hea
                 weak,
                 reused,
                 leaked,
+                due,
+                overdue,
             })
         })
         .collect();
     findings.sort_by_key(|f| {
         (
             f.leaked.is_none(),
+            !f.overdue,
             f.reused == 0,
             !f.weak,
             f.title.to_lowercase(),
@@ -204,7 +254,12 @@ pub fn analyse(logins: &[Login], leaks: Option<&dyn Fn(&str) -> Outcome>) -> Hea
     });
 
     let total = logins.len();
-    let fine = total.saturating_sub(findings.len());
+    // A change-by date that hasn't come yet is a reminder, not a problem.
+    let problems = findings
+        .iter()
+        .filter(|f| f.weak || f.reused > 0 || f.leaked.is_some() || f.overdue)
+        .count();
+    let fine = total.saturating_sub(problems);
     let score = fine
         .saturating_mul(100)
         .checked_div(total)
@@ -242,7 +297,11 @@ pub fn analyse(logins: &[Login], leaks: Option<&dyn Fn(&str) -> Outcome>) -> Hea
 pub fn run(state: &crate::state::AppState, check_leaks: bool) -> Result<Health, AppError> {
     let logins = state.read_session(|s| Ok(collect(s)))?;
     let real: &dyn Fn(&str) -> Outcome = &crate::breach::check;
-    Ok(analyse(&logins, check_leaks.then_some(real)))
+    Ok(analyse(
+        &logins,
+        check_leaks.then_some(real),
+        crate::commands::now_ms(),
+    ))
 }
 
 #[cfg(test)]
@@ -259,7 +318,39 @@ mod tests {
             password: Zeroizing::new(password.into()),
             site: None,
             has_code: false,
+            expires: None,
         }
+    }
+
+    #[test]
+    fn dates_are_written_as_calendar_days() {
+        assert_eq!(date_of(0), "1970-01-01");
+        assert_eq!(date_of(951_782_400_000), "2000-02-29");
+        assert_eq!(date_of(1_798_761_599_999), "2026-12-31");
+        assert_eq!(date_of(1_798_761_600_000), "2027-01-01");
+    }
+
+    #[test]
+    fn logins_due_for_a_change_are_listed() {
+        // 2027-01-01.
+        let now = 1_798_761_600_000;
+        let mut past = login("Past", "plunder-ostrich-velvet-9");
+        past.expires = Some("2026-12-31".into());
+        let mut today = login("Today", "harbor-quiet-lantern-4");
+        today.expires = Some("2027-01-01".into());
+        let mut soon = login("Soon", "copper-meadow-ripple-7");
+        soon.expires = Some("2027-01-20".into());
+        let mut later = login("Later", "tundra-violet-anchor-2");
+        later.expires = Some("2027-06-01".into());
+        let health = analyse(&[past, today, soon, later], None, now);
+        let due: Vec<(&str, bool)> = health
+            .findings
+            .iter()
+            .map(|f| (f.title.as_str(), f.overdue))
+            .collect();
+        assert_eq!(due, [("Past", true), ("Today", true), ("Soon", false)]);
+        // Only the two whose date has come count against the score.
+        assert_eq!(health.score, 50);
     }
 
     #[test]
@@ -273,7 +364,7 @@ mod tests {
         let mut done = login("GitLab", "Qm7$wE2^rT9&yU4i");
         done.site = Some("gitlab.com".into());
         done.has_code = true;
-        let health = analyse(&[with, done], None);
+        let health = analyse(&[with, done], None, 0);
         assert_eq!(health.two_step.len(), 1);
         assert_eq!(health.two_step[0].site, "github.com");
         assert_eq!(health.score, 100);
@@ -287,7 +378,7 @@ mod tests {
             login("Bank", "password1"),
             login("News", "x8#Lq2!vR9@mT4zW"),
         ];
-        let health = analyse(&logins, None);
+        let health = analyse(&logins, None, 0);
         assert_eq!(health.logins, 4);
         assert!(!health.leaks_checked);
         let titles: Vec<_> = health.findings.iter().map(|f| f.title.as_str()).collect();
@@ -313,7 +404,7 @@ mod tests {
                 Outcome::NotFound
             }
         };
-        let health = analyse(&logins, Some(&check));
+        let health = analyse(&logins, Some(&check), 0);
         assert_eq!(asked.get(), 2);
         assert!(health.leaks_checked);
         assert_eq!(health.findings.len(), 2);
@@ -324,14 +415,14 @@ mod tests {
     fn an_unreachable_service_is_not_reported_as_safe() {
         let logins = [login("A", "x8#Lq2!vR9@mT4zW")];
         let check = |_: &str| Outcome::Unknown;
-        let health = analyse(&logins, Some(&check));
+        let health = analyse(&logins, Some(&check), 0);
         assert!(!health.leaks_checked);
         assert!(health.findings.is_empty());
     }
 
     #[test]
     fn no_logins_scores_full_marks() {
-        let health = analyse(&[], None);
+        let health = analyse(&[], None, 0);
         assert_eq!(health.score, 100);
         assert!(health.findings.is_empty());
     }

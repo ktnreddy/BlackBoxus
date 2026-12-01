@@ -35,8 +35,8 @@ use vault_core::{
 };
 use worker::wasm_bindgen::JsValue;
 use worker::{
-    Context, D1Database, D1PreparedStatement, Date, Env, Request, Response, ScheduleContext,
-    ScheduledEvent, event,
+    Context, D1Database, D1PreparedStatement, Date, Env, Headers, Method, Request, RequestInit,
+    Response, ScheduleContext, ScheduledEvent, event,
 };
 use zeroize::Zeroizing;
 
@@ -47,11 +47,13 @@ use crate::http::{
     Route, WrappedJson, b64, unb64, unb64_array,
 };
 use wire::{
-    EmergencyGrantJson, EmergencyPutRequest, EmergencyReleaseResponse, EmergencyRequestResponse,
-    EmergencyStatusResponse, ItemJson, ItemsResponse, LogAppendRequest, LogAppendResponse,
-    LogResponse, PasswordChangeRequest, RecoveryFinishRequest, RecoveryPutRequest,
-    RecoveryStartRequest, RecoveryStartResponse, SharePostRequest, SharesResponse,
-    VaultKeyPutRequest, VaultKeysResponse, VaultListResponse, VaultSummary,
+    BatchAnswer, BatchRequest, BatchResponse, EmergencyGrantJson, EmergencyPutRequest,
+    EmergencyReleaseResponse, EmergencyRequestResponse, EmergencyStatusResponse, FilePiece,
+    FilePostRequest, ItemJson, ItemsResponse, LinkJson, LinkOpenResponse, LinkPostRequest,
+    LinksResponse, LogAppendRequest, LogAppendResponse, LogResponse, PasswordChangeRequest,
+    RecoveryFinishRequest, RecoveryPutRequest, RecoveryStartRequest, RecoveryStartResponse,
+    SessionJson, SessionsEndedResponse, SessionsResponse, SharePostRequest, SharesResponse,
+    VaultKeyPutRequest, VaultKeysResponse, VaultListResponse, VaultSummary, VersionResponse,
 };
 
 /// Largest OPAQUE message or state accepted from a client or storage.
@@ -65,6 +67,10 @@ const MAX_RULES_BYTES: usize = 1_000_000;
 
 /// Sessions are written back at most this often when used.
 const SESSION_TOUCH_MS: u64 = 3_600_000;
+
+/// Answer text in one batch after which the remaining reads aren't run;
+/// the client sends those again on their own (spec section 12.7).
+const MAX_BATCH_TEXT: usize = 2 << 20;
 
 const MALFORMED: ApiError = ApiError::Core(CoreError::MalformedMessage);
 const UNAUTHENTICATED: ApiError = ApiError::Core(CoreError::Authentication);
@@ -110,7 +116,25 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> worker::Result<Resp
     } else {
         handle(&mut req, &env, now).await
     };
-    let (status, body, retry) = match outcome {
+    let (status, body, retry) = parts(outcome);
+    let mut builder = Response::builder().with_status(status);
+    for (k, v) in http::SECURITY_HEADERS {
+        builder = builder.with_header(k, v)?;
+    }
+    if let Some(s) = retry {
+        builder = builder.with_header("Retry-After", &s.to_string())?;
+    }
+    // Share links are opened by the website, in the recipient's browser.
+    if req.path().starts_with("/v1/links/") && req.path().ends_with("/open") {
+        builder = builder.with_header("Access-Control-Allow-Origin", http::LINK_ORIGIN)?;
+        builder = builder.with_header("Vary", "Origin")?;
+    }
+    Ok(builder.fixed(body.into_bytes()))
+}
+
+/// An answer's status, body and `Retry-After` seconds.
+fn parts(outcome: Answer) -> (u16, String, Option<u64>) {
+    match outcome {
         Ok(body) => (200, body, None),
         Err(e) => {
             let retry = match e {
@@ -119,15 +143,7 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> worker::Result<Resp
             };
             (e.status(), e.body(), retry)
         }
-    };
-    let mut builder = Response::builder().with_status(status);
-    for (k, v) in http::SECURITY_HEADERS {
-        builder = builder.with_header(k, v)?;
     }
-    if let Some(s) = retry {
-        builder = builder.with_header("Retry-After", &s.to_string())?;
-    }
-    Ok(builder.fixed(body.into_bytes()))
 }
 
 #[event(scheduled)]
@@ -139,7 +155,8 @@ async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     }
 }
 
-/// Deletes expired logins, transfers, sessions and rate limit windows.
+/// Deletes expired logins, transfers, sessions, share links and rate limit
+/// windows.
 async fn cleanup(db: &D1Database, now: u64) -> Result<(), ApiError> {
     let statements = vec![
         stmt(db, "DELETE FROM logins WHERE expires_ms <= ?1", &[num(now)])?,
@@ -155,6 +172,20 @@ async fn cleanup(db: &D1Database, now: u64) -> Result<(), ApiError> {
                 num(now.saturating_sub(SESSION_IDLE_MS)),
                 num(now.saturating_sub(SESSION_MAX_MS)),
             ],
+        )?,
+        stmt(db, "DELETE FROM links WHERE expires_ms <= ?1", &[num(now)])?,
+        // Attached files whose upload didn't finish within a day.
+        stmt(
+            db,
+            "DELETE FROM file_pieces WHERE EXISTS (SELECT 1 FROM files f \
+             WHERE f.vault_id = file_pieces.vault_id AND f.file_id = file_pieces.file_id \
+             AND f.stored < f.pieces AND f.created_ms <= ?1)",
+            &[num(now.saturating_sub(86_400_000))],
+        )?,
+        stmt(
+            db,
+            "DELETE FROM files WHERE stored < pieces AND created_ms <= ?1",
+            &[num(now.saturating_sub(86_400_000))],
         )?,
         stmt(
             db,
@@ -312,6 +343,19 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
             Ok(answer)
         }
         Route::EmergencyRelease(owner) => emergency_release(req, &db, api, &owner, now).await,
+        Route::Batch => batch(req, env, &db, api, now).await,
+        Route::Sessions => sessions(req, &db, api, now).await,
+        Route::SessionsEndOthers => end_other_sessions(req, &db, api, env, now).await,
+        Route::SessionEnd(hash) => end_session(req, &db, api, env, &hash, now).await,
+        Route::LinkCreate => link_create(req, &db, api, now).await,
+        Route::Links => links(req, &db, api, now).await,
+        Route::LinkDelete(id) => link_delete(req, &db, api, &id, now).await,
+        Route::LinkOpen(id) => link_open(req, &db, &id, now).await,
+        Route::Version => version(&db, now).await,
+        Route::FileCreate(v) => file_create(req, &db, api, &v, now).await,
+        Route::FilePiecePut(v, f, n) => file_piece_put(req, &db, api, &v, &f, n, now).await,
+        Route::FilePieceGet(v, f, n) => file_piece_get(req, &db, api, &v, &f, n, now).await,
+        Route::FileDelete(v, f) => file_delete(req, &db, api, &v, &f, now).await,
         Route::NotImplemented => Err(ApiError::NotImplemented),
     }
 }
@@ -492,13 +536,16 @@ async fn login_finish(req: &mut Request, db: &D1Database, api: &Api, now: u64) -
         Ok(session) => {
             exec(
                 db,
-                "INSERT INTO sessions (token_hash, account_id, created_ms, last_used_ms) \
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO sessions (token_hash, account_id, created_ms, last_used_ms, device) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
                 &[
                     text(&b64(&session.token_hash)),
                     text(&b64(session.account_id.as_bytes())),
                     num(session.created_ms),
                     num(session.last_used_ms),
+                    text(&http::device_label(
+                        req.headers().get("User-Agent").ok().flatten().as_deref(),
+                    )),
                 ],
             )
             .await?;
@@ -1508,6 +1555,575 @@ async fn shares(req: &Request, db: &D1Database, api: &Api, now: u64) -> Answer {
     })
 }
 
+/// `POST /v1/batch`: runs several reads, each exactly as if sent on its
+/// own with the same session, and answers them together, so a sync takes
+/// one round trip instead of one per vault (spec section 12.7). Each read
+/// is authenticated and counted against the rate limit like any request.
+async fn batch(req: &mut Request, env: &Env, db: &D1Database, api: &Api, now: u64) -> Answer {
+    // A request without a valid session runs nothing.
+    authenticate(req, db, api, now).await?;
+    let asked: BatchRequest = body(req).await?;
+    if asked.requests.is_empty() || asked.requests.len() > wire::MAX_BATCH {
+        return Err(MALFORMED);
+    }
+    let base = req.url().map_err(|_| MALFORMED)?;
+    let authorization = req
+        .headers()
+        .get("Authorization")
+        .ok()
+        .flatten()
+        .ok_or(UNAUTHENTICATED)?;
+    let mut text = 0_usize;
+    let mut responses = Vec::with_capacity(asked.requests.len());
+    for path in &asked.requests {
+        if text >= MAX_BATCH_TEXT {
+            responses.push(BatchAnswer {
+                status: 0,
+                body: String::new(),
+                retry_after: None,
+            });
+            continue;
+        }
+        let outcome = match batched(&base, path, &authorization) {
+            Ok(mut one) => Box::pin(handle(&mut one, env, now)).await,
+            Err(e) => Err(e),
+        };
+        let (status, body, retry_after) = parts(outcome);
+        text = text.saturating_add(body.len());
+        responses.push(BatchAnswer {
+            status,
+            body,
+            retry_after,
+        });
+    }
+    json(&BatchResponse { responses })
+}
+
+/// One read of a batch, as a request of its own to the same server.
+fn batched(base: &worker::Url, path: &str, authorization: &str) -> Result<Request, ApiError> {
+    // A path, never a URL: "//host" would name another server.
+    if !path.starts_with("/v1/") || path.contains('#') {
+        return Err(MALFORMED);
+    }
+    let url = base.join(path).map_err(|_| MALFORMED)?;
+    if url.origin() != base.origin() || !http::route("GET", url.path())?.batchable() {
+        return Err(MALFORMED);
+    }
+    let headers = Headers::new();
+    headers
+        .set("Authorization", authorization)
+        .map_err(|_| MALFORMED)?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get).with_headers(headers);
+    Request::new_with_init(url.as_str(), &init).map_err(|_| MALFORMED)
+}
+
+#[derive(Deserialize)]
+struct DeviceRow {
+    token_hash: String,
+    device: String,
+    created_ms: u64,
+    last_used_ms: u64,
+    read_only: u8,
+}
+
+/// `GET /v1/sessions`: the account's signed-in sessions.
+async fn sessions(req: &Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    let current = b64(&session.token_hash);
+    let rows: Vec<DeviceRow> = all(
+        db,
+        "SELECT token_hash, device, created_ms, last_used_ms, read_only FROM sessions \
+         WHERE account_id = ?1 ORDER BY last_used_ms DESC LIMIT 200",
+        &[text(&b64(session.account_id.as_bytes()))],
+    )
+    .await?;
+    json(&SessionsResponse {
+        sessions: rows
+            .into_iter()
+            .map(|r| SessionJson {
+                current: r.token_hash == current,
+                id: r.token_hash,
+                device: r.device,
+                created_ms: r.created_ms,
+                last_used_ms: r.last_used_ms,
+                read_only: r.read_only != 0,
+            })
+            .collect(),
+    })
+}
+
+#[derive(Deserialize)]
+struct EndedRow {
+    #[allow(dead_code, reason = "only counted")]
+    token_hash: String,
+}
+
+/// `DELETE /v1/sessions/{id}`: signs out one of the account's sessions.
+async fn end_session(
+    req: &Request,
+    db: &D1Database,
+    api: &Api,
+    env: &Env,
+    hash: &[u8; 32],
+    now: u64,
+) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    let ended: Vec<EndedRow> = all(
+        db,
+        "DELETE FROM sessions WHERE token_hash = ?1 AND account_id = ?2 RETURNING token_hash",
+        &[text(&b64(hash)), text(&b64(session.account_id.as_bytes()))],
+    )
+    .await?;
+    if ended.is_empty() {
+        return Err(ApiError::NotFound);
+    }
+    let tag = crate::notify::session_tag(hash);
+    crate::notify::close(env, &session.account_id, crate::notify::Close::Only(&tag)).await;
+    Ok("{}".into())
+}
+
+/// `DELETE /v1/sessions`: signs out every session of the account but this
+/// one, including a trusted contact's read-only session.
+async fn end_other_sessions(
+    req: &Request,
+    db: &D1Database,
+    api: &Api,
+    env: &Env,
+    now: u64,
+) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    let tag = crate::notify::session_tag(&session.token_hash);
+    let ended: Vec<EndedRow> = all(
+        db,
+        "DELETE FROM sessions WHERE account_id = ?1 AND token_hash != ?2 RETURNING token_hash",
+        &[text(&b64(session.account_id.as_bytes())), text(&tag)],
+    )
+    .await?;
+    crate::notify::close(env, &session.account_id, crate::notify::Close::AllBut(&tag)).await;
+    json(&SessionsEndedResponse {
+        ended: u64::try_from(ended.len()).unwrap_or(u64::MAX),
+    })
+}
+
+#[derive(Deserialize)]
+struct CountOnly {
+    n: u64,
+}
+
+/// `POST /v1/links`: stores a new share link, sealed by the client.
+async fn link_create(req: &mut Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    let link: LinkPostRequest = body(req).await?;
+    let id: [u8; 16] = wire::unb64_array(&link.id).ok_or(MALFORMED)?;
+    let sealed = wire::unb64(&link.sealed, http::MAX_LINK_SEALED).ok_or(MALFORMED)?;
+    // A nonce and a tag at least.
+    if sealed.len() < 28
+        || link.expires_ms <= now
+        || link.expires_ms > now.saturating_add(http::MAX_LINK_MS)
+        || !(1..=http::MAX_LINK_VIEWS).contains(&link.max_views)
+    {
+        return Err(MALFORMED);
+    }
+    let account = b64(session.account_id.as_bytes());
+    let live: Option<CountOnly> = first(
+        db,
+        "SELECT COUNT(*) AS n FROM links WHERE account_id = ?1 AND expires_ms > ?2",
+        &[text(&account), num(now)],
+    )
+    .await?;
+    if live.map_or(0, |c| c.n) >= http::MAX_LINKS {
+        return Err(ApiError::Core(CoreError::Conflict));
+    }
+    let added: Vec<CountOnly> = all(
+        db,
+        "INSERT INTO links (id, account_id, sealed, created_ms, expires_ms, max_views) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING RETURNING 1 AS n",
+        &[
+            text(&b64(&id)),
+            text(&account),
+            text(&b64(&sealed)),
+            num(now),
+            num(link.expires_ms),
+            num(u64::from(link.max_views)),
+        ],
+    )
+    .await?;
+    if added.is_empty() {
+        return Err(ApiError::Core(CoreError::Conflict));
+    }
+    Ok("{}".into())
+}
+
+#[derive(Deserialize)]
+struct LinkRow {
+    id: String,
+    created_ms: u64,
+    expires_ms: u64,
+    views: u32,
+    max_views: u32,
+}
+
+/// `GET /v1/links`: the account's live share links, without their contents.
+async fn links(req: &Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    let rows: Vec<LinkRow> = all(
+        db,
+        "SELECT id, created_ms, expires_ms, views, max_views FROM links \
+         WHERE account_id = ?1 AND expires_ms > ?2 AND views < max_views \
+         ORDER BY created_ms DESC LIMIT 200",
+        &[text(&b64(session.account_id.as_bytes())), num(now)],
+    )
+    .await?;
+    json(&LinksResponse {
+        links: rows
+            .into_iter()
+            .map(|r| LinkJson {
+                id: r.id,
+                created_ms: r.created_ms,
+                expires_ms: r.expires_ms,
+                views: r.views,
+                max_views: r.max_views,
+            })
+            .collect(),
+    })
+}
+
+/// `DELETE /v1/links/{id}`: stops one of the account's links working.
+async fn link_delete(req: &Request, db: &D1Database, api: &Api, id: &[u8; 16], now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    let gone: Vec<CountOnly> = all(
+        db,
+        "DELETE FROM links WHERE id = ?1 AND account_id = ?2 RETURNING 1 AS n",
+        &[text(&b64(id)), text(&b64(session.account_id.as_bytes()))],
+    )
+    .await?;
+    if gone.is_empty() {
+        return Err(ApiError::NotFound);
+    }
+    Ok("{}".into())
+}
+
+#[derive(Deserialize)]
+struct OpenedRow {
+    sealed: String,
+    expires_ms: u64,
+    views_left: u32,
+}
+
+/// `POST /v1/links/{id}/open`: anyone with the link. Counts one view, and
+/// deletes the link once its views are used up. Expired and used-up links
+/// answer `not_found`, like ones that never existed.
+async fn link_open(req: &Request, db: &D1Database, id: &[u8; 16], now: u64) -> Answer {
+    let ip = req
+        .headers()
+        .get("CF-Connecting-IP")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    limit(db, &http::LINK_OPEN_PER_IP, ip.as_bytes(), now).await?;
+    let opened: Option<OpenedRow> = first(
+        db,
+        "UPDATE links SET views = views + 1 \
+         WHERE id = ?1 AND expires_ms > ?2 AND views < max_views \
+         RETURNING sealed, expires_ms, max_views - views AS views_left",
+        &[text(&b64(id)), num(now)],
+    )
+    .await?;
+    let opened = opened.ok_or(ApiError::NotFound)?;
+    if opened.views_left == 0 {
+        exec(db, "DELETE FROM links WHERE id = ?1", &[text(&b64(id))]).await?;
+    }
+    json(&LinkOpenResponse {
+        sealed: opened.sealed,
+        expires_ms: opened.expires_ms,
+        views_left: opened.views_left,
+    })
+}
+
+/// How long the latest version is kept before GitHub is asked again.
+const VERSION_KEEP_MS: u64 = 3_600_000;
+/// How soon to try GitHub again after it couldn't be reached.
+const VERSION_RETRY_MS: u64 = 600_000;
+
+#[derive(Deserialize)]
+struct KeptRow {
+    value: String,
+    updated_ms: u64,
+}
+
+#[derive(Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+}
+
+/// The latest published release's version, from GitHub: never a draft or
+/// a pre-release.
+async fn latest_release() -> Option<String> {
+    let headers = Headers::new();
+    headers.set("User-Agent", "BlackBoxus-server").ok()?;
+    headers.set("Accept", "application/vnd.github+json").ok()?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get).with_headers(headers);
+    let request = Request::new_with_init(
+        "https://api.github.com/repos/ktnreddy/BlackBoxus/releases/latest",
+        &init,
+    )
+    .ok()?;
+    let mut response = worker::Fetch::Request(request).send().await.ok()?;
+    if response.status_code() != 200 {
+        return None;
+    }
+    let release: GitHubRelease = response.json().await.ok()?;
+    let version = release.tag_name.strip_prefix('v')?;
+    (!release.draft && !release.prerelease && wire::version_parts(version).is_some())
+        .then(|| version.to_owned())
+}
+
+/// `GET /v1/version`: the latest published version of the apps, so they
+/// can say an update is available without asking GitHub themselves. GitHub
+/// is asked at most once an hour; if it can't be reached, the last answer
+/// is given.
+async fn version(db: &D1Database, now: u64) -> Answer {
+    let kept: Option<KeptRow> = first(
+        db,
+        "SELECT value, updated_ms FROM kept WHERE key = 'latest_version'",
+        &[],
+    )
+    .await?;
+    // An empty value means GitHub couldn't be asked and nothing is known yet.
+    let known = |k: &KeptRow| (!k.value.is_empty()).then(|| k.value.clone());
+    if let Some(k) = &kept
+        && now.saturating_sub(k.updated_ms) < VERSION_KEEP_MS
+    {
+        return json(&VersionResponse { latest: known(k) });
+    }
+    // A failed lookup keeps the last answer and tries again in 10 minutes,
+    // so a GitHub outage doesn't send every request on to GitHub.
+    let (value, updated_ms) = match latest_release().await {
+        Some(v) => (v, now),
+        None => (
+            kept.as_ref().map(|k| k.value.clone()).unwrap_or_default(),
+            now.saturating_sub(VERSION_KEEP_MS - VERSION_RETRY_MS),
+        ),
+    };
+    exec(
+        db,
+        "INSERT INTO kept (key, value, updated_ms) VALUES ('latest_version', ?1, ?2) \
+         ON CONFLICT (key) DO UPDATE SET value = ?1, updated_ms = ?2",
+        &[text(&value), num(updated_ms)],
+    )
+    .await?;
+    json(&VersionResponse {
+        latest: (!value.is_empty()).then_some(value),
+    })
+}
+
+/// Whether `account` may change items in the vault: its owner or an
+/// editor, by the vault's signed log.
+async fn require_write(
+    db: &D1Database,
+    vault_id: &VaultId,
+    account: &AccountId,
+) -> Result<(), ApiError> {
+    let role = load_rules(db, vault_id)
+        .await?
+        .0
+        .and_then(|r| r.role(account));
+    match role {
+        Some(vault_core::log::Role::Owner | vault_core::log::Role::Editor) => Ok(()),
+        _ => Err(ApiError::Core(CoreError::NotAllowed)),
+    }
+}
+
+#[derive(Deserialize)]
+struct FileRow {
+    account_id: String,
+    size: u64,
+    pieces: u64,
+    stored: u64,
+}
+
+#[derive(Deserialize)]
+struct UsageRow {
+    used: Option<u64>,
+}
+
+/// `POST /v1/vaults/{id}/files`: makes room for a file an editor attaches.
+async fn file_create(
+    req: &mut Request,
+    db: &D1Database,
+    api: &Api,
+    vault_id: &VaultId,
+    now: u64,
+) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_write(db, vault_id, &session.account_id).await?;
+    let file: FilePostRequest = body(req).await?;
+    let file_id: [u8; 16] = wire::unb64_array(&file.file_id).ok_or(MALFORMED)?;
+    // At least a nonce and a tag.
+    if file.size < 40 || file.size > http::MAX_FILE_SEALED {
+        return Err(MALFORMED);
+    }
+    let account = b64(session.account_id.as_bytes());
+    let usage: Option<UsageRow> = first(
+        db,
+        "SELECT SUM(size) AS used FROM files WHERE account_id = ?1",
+        &[text(&account)],
+    )
+    .await?;
+    let used = usage.and_then(|u| u.used).unwrap_or(0);
+    if used.saturating_add(file.size) > http::MAX_FILES_PER_ACCOUNT {
+        return Err(ApiError::Core(CoreError::Conflict));
+    }
+    let added: Vec<CountOnly> = all(
+        db,
+        "INSERT INTO files (vault_id, file_id, account_id, size, pieces, created_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING RETURNING 1 AS n",
+        &[
+            text(&b64(vault_id.as_bytes())),
+            text(&b64(&file_id)),
+            text(&account),
+            num(file.size),
+            num(wire::file_pieces(file.size)),
+            num(now),
+        ],
+    )
+    .await?;
+    if added.is_empty() {
+        return Err(ApiError::Core(CoreError::Conflict));
+    }
+    Ok("{}".into())
+}
+
+async fn file_row(
+    db: &D1Database,
+    vault_id: &VaultId,
+    file_id: &[u8; 16],
+) -> Result<FileRow, ApiError> {
+    let row: Option<FileRow> = first(
+        db,
+        "SELECT account_id, size, pieces, stored FROM files WHERE vault_id = ?1 AND file_id = ?2",
+        &[text(&b64(vault_id.as_bytes())), text(&b64(file_id))],
+    )
+    .await?;
+    row.ok_or(ApiError::NotFound)
+}
+
+/// `PUT /v1/vaults/{id}/files/{file}/{n}`: one piece, from its uploader.
+async fn file_piece_put(
+    req: &mut Request,
+    db: &D1Database,
+    api: &Api,
+    vault_id: &VaultId,
+    file_id: &[u8; 16],
+    n: u64,
+    now: u64,
+) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_write(db, vault_id, &session.account_id).await?;
+    let file = file_row(db, vault_id, file_id).await?;
+    if file.account_id != b64(session.account_id.as_bytes()) || n >= file.pieces {
+        return Err(ApiError::Core(CoreError::NotAllowed));
+    }
+    let piece: FilePiece = body(req).await?;
+    let data = wire::unb64(&piece.data, wire::FILE_PIECE_BYTES).ok_or(MALFORMED)?;
+    let full = wire::FILE_PIECE_BYTES as u64;
+    let expected = if n.saturating_add(1) < file.pieces {
+        full
+    } else {
+        file.size.saturating_sub(n.saturating_mul(full))
+    };
+    if u64::try_from(data.len()).unwrap_or(u64::MAX) != expected {
+        return Err(MALFORMED);
+    }
+    let vault = b64(vault_id.as_bytes());
+    let id = b64(file_id);
+    let added: Vec<CountOnly> = all(
+        db,
+        "INSERT INTO file_pieces (vault_id, file_id, n, data) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT DO NOTHING RETURNING 1 AS n",
+        &[text(&vault), text(&id), num(n), text(&b64(&data))],
+    )
+    .await?;
+    if !added.is_empty() {
+        exec(
+            db,
+            "UPDATE files SET stored = stored + 1 WHERE vault_id = ?1 AND file_id = ?2",
+            &[text(&vault), text(&id)],
+        )
+        .await?;
+    }
+    Ok("{}".into())
+}
+
+#[derive(Deserialize)]
+struct PieceRow {
+    data: String,
+}
+
+/// `GET /v1/vaults/{id}/files/{file}/{n}`: one piece of a whole file, for
+/// any member.
+async fn file_piece_get(
+    req: &mut Request,
+    db: &D1Database,
+    api: &Api,
+    vault_id: &VaultId,
+    file_id: &[u8; 16],
+    n: u64,
+    now: u64,
+) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    let vault = b64(vault_id.as_bytes());
+    require_read(db, &vault, &b64(session.account_id.as_bytes())).await?;
+    let file = file_row(db, vault_id, file_id).await?;
+    if file.stored < file.pieces || n >= file.pieces {
+        return Err(ApiError::NotFound);
+    }
+    let piece: Option<PieceRow> = first(
+        db,
+        "SELECT data FROM file_pieces WHERE vault_id = ?1 AND file_id = ?2 AND n = ?3",
+        &[text(&vault), text(&b64(file_id)), num(n)],
+    )
+    .await?;
+    json(&FilePiece {
+        data: piece.ok_or(ApiError::NotFound)?.data,
+    })
+}
+
+/// `DELETE /v1/vaults/{id}/files/{file}`: by an owner or editor, when the
+/// item holding it is deleted or the attachment removed.
+async fn file_delete(
+    req: &Request,
+    db: &D1Database,
+    api: &Api,
+    vault_id: &VaultId,
+    file_id: &[u8; 16],
+    now: u64,
+) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_write(db, vault_id, &session.account_id).await?;
+    let args = [text(&b64(vault_id.as_bytes())), text(&b64(file_id))];
+    let statements = vec![
+        stmt(
+            db,
+            "DELETE FROM file_pieces WHERE vault_id = ?1 AND file_id = ?2",
+            &args,
+        )?,
+        stmt(
+            db,
+            "DELETE FROM files WHERE vault_id = ?1 AND file_id = ?2",
+            &args,
+        )?,
+    ];
+    db.batch(statements).await.map_err(storage)?;
+    Ok("{}".into())
+}
+
 fn page_plus_one(page: usize) -> u64 {
     u64::try_from(page).unwrap_or(u64::MAX).saturating_add(1)
 }
@@ -1571,7 +2187,8 @@ async fn authenticate(
     if session.read_only {
         let path = req.path();
         let reading = req.method() == worker::Method::Get && !path.starts_with("/v1/emergency");
-        if !reading && path != "/v1/logout" {
+        // A batch runs only reads, each checked again on its own.
+        if !reading && path != "/v1/logout" && path != "/v1/batch" {
             return Err(ApiError::Core(CoreError::NotAllowed));
         }
     }

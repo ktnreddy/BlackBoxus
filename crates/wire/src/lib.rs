@@ -446,3 +446,200 @@ pub struct EmergencyReleaseResponse {
     /// A read-only session for the owner's account, valid for a day.
     pub session_token: String,
 }
+
+/// Most reads in one `POST /v1/batch`.
+pub const MAX_BATCH: usize = 64;
+
+/// Body of `POST /v1/batch`: several reads answered in one round trip
+/// (spec section 12.7).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BatchRequest {
+    /// Paths with queries, each of a `GET` endpoint that may be batched.
+    pub requests: Vec<String>,
+}
+
+/// One read's answer in a batch.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BatchAnswer {
+    /// The HTTP status it would have had on its own, or 0 if the server
+    /// didn't run it because the answer grew too large: send it again.
+    pub status: u16,
+    /// Its JSON body, as text.
+    pub body: String,
+    /// Seconds to wait, for `rate_limited`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u64>,
+}
+
+/// Answer to `POST /v1/batch`, in the order of the requests.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BatchResponse {
+    /// One answer per request.
+    pub responses: Vec<BatchAnswer>,
+}
+
+/// One signed-in session of the account, in `GET /v1/sessions`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionJson {
+    /// Identifies the session for `DELETE /v1/sessions/{id}`: base64url
+    /// of the hash the server keeps of its token, never the token.
+    pub id: String,
+    /// What signed in, from its app's User-Agent: the platform and the
+    /// app's version, such as `Android · BlackBoxus 0.3.0`. Empty if unknown.
+    pub device: String,
+    /// When it signed in.
+    pub created_ms: u64,
+    /// When it was last used, to within an hour.
+    pub last_used_ms: u64,
+    /// The session making this request.
+    pub current: bool,
+    /// A trusted contact's read-only session (spec section 11.5).
+    pub read_only: bool,
+}
+
+/// Answer to `GET /v1/sessions`, newest use first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionsResponse {
+    /// The account's sessions.
+    pub sessions: Vec<SessionJson>,
+}
+
+/// Answer to `DELETE /v1/sessions`: how many other sessions were ended.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionsEndedResponse {
+    /// Sessions ended.
+    pub ended: u64,
+}
+
+/// Body of `POST /v1/links`: a new share link (spec section 6.10).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LinkPostRequest {
+    /// Its ID, 16 random bytes chosen by the client, base64url.
+    pub id: String,
+    /// Nonce and AES-256-GCM ciphertext, base64url.
+    pub sealed: String,
+    /// When it stops opening.
+    pub expires_ms: u64,
+    /// How many times it can be opened.
+    pub max_views: u32,
+}
+
+/// Answer to `POST /v1/links/{id}/open`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LinkOpenResponse {
+    /// Nonce and ciphertext, base64url.
+    pub sealed: String,
+    /// When it stops opening.
+    pub expires_ms: u64,
+    /// Openings left after this one.
+    pub views_left: u32,
+}
+
+/// One of the account's share links, in `GET /v1/links`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LinkJson {
+    /// Its ID, base64url.
+    pub id: String,
+    /// When it was made.
+    pub created_ms: u64,
+    /// When it stops opening.
+    pub expires_ms: u64,
+    /// Times opened.
+    pub views: u32,
+    /// Openings allowed.
+    pub max_views: u32,
+}
+
+/// Answer to `GET /v1/links`: the account's live links, newest first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LinksResponse {
+    /// The links.
+    pub links: Vec<LinkJson>,
+}
+
+/// Bytes in each piece of an attached file, but the last (spec section
+/// 6.11).
+pub const FILE_PIECE_BYTES: usize = 256 * 1024;
+
+/// Body of `POST /v1/vaults/{id}/files`: room for a new attached file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FilePostRequest {
+    /// Its ID, 16 random bytes chosen by the client, base64url.
+    pub file_id: String,
+    /// Bytes of the sealed file.
+    pub size: u64,
+}
+
+/// Body of `PUT /v1/vaults/{id}/files/{file}/{n}`, and the answer to
+/// `GET` of the same: one piece of a sealed file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FilePiece {
+    /// The piece, base64url.
+    pub data: String,
+}
+
+/// How many pieces a sealed file of `size` bytes is stored in.
+#[must_use]
+pub const fn file_pieces(size: u64) -> u64 {
+    size.div_ceil(FILE_PIECE_BYTES as u64)
+}
+
+/// Answer to `GET /v1/version`: the latest published version of the apps,
+/// such as `0.3.0`, or `None` if it isn't known right now. Unlike other
+/// answers, unknown fields are allowed, so a later server can say more
+/// without breaking update checks in apps already installed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VersionResponse {
+    /// `major.minor.patch`, digits only.
+    pub latest: Option<String>,
+}
+
+/// Whether `text` is a version written `major.minor.patch`, digits only.
+#[must_use]
+pub fn version_parts(text: &str) -> Option<[u32; 3]> {
+    let mut parts = text.split('.');
+    let mut out = [0_u32; 3];
+    for slot in &mut out {
+        let part = parts.next()?;
+        if part.is_empty() || part.len() > 5 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *slot = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::version_parts;
+
+    #[test]
+    fn versions_are_three_numbers() {
+        assert_eq!(version_parts("0.3.0"), Some([0, 3, 0]));
+        assert_eq!(version_parts("1.12.103"), Some([1, 12, 103]));
+        for bad in [
+            "0.3",
+            "0.3.0.1",
+            "v0.3.0",
+            "0.3.0-beta",
+            "0..1",
+            "",
+            "0.3.x",
+            "999999.0.0",
+        ] {
+            assert_eq!(version_parts(bad), None, "{bad}");
+        }
+    }
+}

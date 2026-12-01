@@ -74,6 +74,7 @@ Limits per email address apply equally to addresses without an account, so they 
 | `GET /v1/enrolment/{session_id}` | → `{sealed}` | Transfer exists and is under 300 seconds old; deleted before answering (10.3). |
 | `POST /v1/recovery/finish` | `{email, auth_token, upload, salt, kdf, wrapped_key_set}` → `{}` | `SHA-256(auth_token)` matches the stored verifier (11.3); then as for `register/finish`, but replaces the login and the method-1 key set for the same key set version, and ends all sessions. The client first calls `recovery/start`. |
 | `POST /v1/recovery/start` | `{email, auth_token}` → `{account_id, wrapped_key_set}` | Same token check; returns the method-4 wrapped key set. Unknown addresses fail like a wrong token. |
+| `GET /v1/version` | → `{latest}` | The newest published version of the apps, such as `"0.3.0"`, or `null` if not known. The server asks GitHub's releases at most once an hour (every 10 minutes after a failure) and keeps the answer, so apps never contact GitHub themselves. Apps ask at most once a day and only say an update is available; they never download or install it. |
 
 `register/start` is answered for any address, so it does not reveal whether one is taken; only `register/finish` fails with `conflict`.
 
@@ -105,6 +106,20 @@ Limits per email address apply equally to addresses without an account, so they 
 | `POST /v1/emergency/{owner_id}/request` | → `{release_at_ms}` | This account is the grant's contact and it is idle. |
 | `POST /v1/emergency/{contact_id}/deny` | → `{}` | This account is the grant's owner, `contact_id` is its contact, and a request is pending. |
 | `GET /v1/emergency/{owner_id}` | → `{grant, wrapped_key_set, session_token}` | This account is the contact, and the waiting period has passed (`too_early` before). Marks the grant released and issues a read-only session for the owner's account, valid for at most a day (11.5). |
+| `POST /v1/links` | `{id, sealed, expires_ms, max_views}` → `{}` | Stores a share link (section 6.10). `sealed` is at most 32 KiB plus 28 bytes; `expires_ms` within 30 days; `max_views` 1 to 100; at most 100 live links per account. `conflict` for an ID already used or too many links. |
+| `GET /v1/links` | → `{links: [{id, created_ms, expires_ms, views, max_views}, ...]}` | The account's live links, newest first, without their contents. |
+| `DELETE /v1/links/{id}` | → `{}` | Stops one of the account's links. `not_found` if it isn't one. |
+| `POST /v1/links/{id}/open` | → `{sealed, expires_ms, views_left}` | No session. Counts a view, deleting the link after its last one. Expired, used-up and unknown links all answer `not_found`. Limited to 60 per IP address per 15 minutes. The answer allows the website (`https://blackboxus.pages.dev`) to read it from a browser. |
+| `POST /v1/vaults/{id}/files` | `{file_id, size}` → `{}` | Room for an attached file (section 6.11) of `size` sealed bytes, at most 5 MiB plus 40. Owners and editors only. `conflict` if the ID is used, or the uploader's files would pass 50 MiB. |
+| `PUT /v1/vaults/{id}/files/{file_id}/{n}` | `{data}` → `{}` | Piece `n`, base64url: exactly 256 KiB, or what's left for the last. Only the file's uploader, while an owner or editor. Sending a piece again changes nothing. |
+| `GET /v1/vaults/{id}/files/{file_id}/{n}` | → `{data}` | Piece `n`, for any member, once every piece is stored; `not_found` before. May be batched. |
+| `DELETE /v1/vaults/{id}/files/{file_id}` | → `{}` | Deletes the file. Owners and editors only. |
+| `GET /v1/sessions` | → `{sessions: [{id, device, created_ms, last_used_ms, current, read_only}, ...]}` | The account's sessions, most recently used first, at most 200. `id` is base64url of the hash the server keeps of the session token. `device` is set at sign-in from a BlackBoxus app's User-Agent (`BlackBoxus/{version} ({platform})`), keeping only the platform and version, such as `Android · BlackBoxus 0.3.0`; anything else is stored as empty. |
+| `DELETE /v1/sessions/{id}` | → `{}` | Ends one of the account's sessions and closes its live connection. `not_found` if no session of this account has that id. |
+| `DELETE /v1/sessions` | → `{ended}` | Ends every session of the account except this one, including a trusted contact's read-only session. |
+| `POST /v1/batch` | `{requests: [path, ...]}` → `{responses: [{status, body, retry_after?}, ...]}` | 1 to 64 paths, each starting with `/v1/`, of these reads only: `GET` of `sessions`, `vaults/{id}/files/{file_id}/{n}`, `keyset`, `accounts/{id}/keys`, `accounts/self/leaves`, `vaults`, `vaults/{id}/log`, `vaults/{id}/items`, `vaults/{id}/keys`, `shares` and `emergency`. Each runs exactly as if sent on its own with this session, including its checks and rate limit, and its answer is its status and JSON body as text, in the order asked. Once the bodies reach 2 MiB the rest are not run and get status `0`; the client sends those on their own. Read-only emergency sessions may batch. |
+
+A sync sends its first reads together in one `POST /v1/batch`: new shares, the vault list, the trusted contact's status, and each known vault's log, keys and items. Further pages, key lookups and vaults it didn't know of follow as needed. Clients fall back to sending reads one by one when the server answers the batch with `not_found` or `not_implemented`, as one from before batches does.
 
 ## 12.8 Vault access
 

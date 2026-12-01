@@ -105,6 +105,24 @@ pub fn emergency_status(
     )?)
 }
 
+/// The request for [`emergency_status`], to send along with others.
+#[must_use]
+pub fn emergency_status_request(unlocked: &Unlocked) -> client_core::Request {
+    status_request(unlocked)
+}
+
+/// Reads the answer to [`emergency_status_request`].
+///
+/// # Errors
+///
+/// Returns a server error.
+pub fn read_emergency_status(
+    unlocked: &Unlocked,
+    answer: &client_core::Response,
+) -> Result<EmergencyStatus, AppError> {
+    Ok(status(unlocked.session.account_id(), answer)?)
+}
+
 /// Removes this account's trusted contact.
 ///
 /// # Errors

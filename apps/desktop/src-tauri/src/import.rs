@@ -1,10 +1,11 @@
-//! Reads CSV exports from other password managers.
+//! Reads exports from other password managers: CSV files here, and the
+//! richer native exports of Bitwarden, 1Password and KeePass through
+//! [`crate::import_apps`] and [`crate::keepass`].
 //!
 //! The format is recognised from the header row, so files from Bitwarden,
 //! 1Password, Chrome, Edge, Firefox, Safari, LastPass, KeePass, KeePassXC,
 //! Dashlane, NordPass, Proton Pass and similar exports all work. Folders
-//! and tags are kept as labelled fields, and Bitwarden's custom fields as
-//! hidden fields. Every value is held in memory that is wiped when dropped,
+//! and tags become tags, and Bitwarden's custom fields hidden fields. Every value is held in memory that is wiped when dropped,
 //! and nothing from the file goes to the window except titles and counts.
 
 use std::collections::BTreeSet;
@@ -14,9 +15,10 @@ use vault_core::{Field, FieldKind, Item, ItemType, MAX_LABEL_BYTES, MAX_VALUE_BY
 use zeroize::Zeroizing;
 
 use crate::error::AppError;
+use crate::import_apps::{cut, host};
 
 /// Largest file accepted.
-pub const MAX_FILE_BYTES: u64 = 20 << 20;
+pub const MAX_FILE_BYTES: u64 = 128 << 20;
 /// Most rows accepted.
 const MAX_ROWS: usize = 10_000;
 
@@ -62,9 +64,11 @@ pub struct Preview {
     pub logins: usize,
     /// Secure notes found.
     pub notes: usize,
+    /// Cards, identities and other items found.
+    pub others: usize,
     /// Rows left out because they were empty or unreadable.
     pub skipped: usize,
-    /// Different folders found, kept as a "Folder" field on each item.
+    /// Different folders and tags found, kept as tags.
     pub folders: usize,
     /// Custom fields found, kept as hidden fields.
     pub custom_fields: usize,
@@ -117,23 +121,6 @@ fn source(headers: &[String]) -> &'static str {
     } else {
         "a CSV file"
     }
-}
-
-/// A host name to use as the title when a row has none.
-fn host(url: &str) -> Option<String> {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let host = rest.split(['/', '?', '#', ':']).next()?.trim();
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    (!host.is_empty()).then(|| host.to_owned())
-}
-
-/// Cuts `v` to at most `max` bytes, at a character boundary.
-fn cut(v: &str, max: usize) -> &str {
-    let mut end = v.len().min(max);
-    while !v.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
-    v.get(..end).unwrap_or_default()
 }
 
 /// Reads Bitwarden's custom fields, one `name: value` per line.
@@ -251,14 +238,19 @@ pub fn parse(bytes: &[u8], now_ms: u64) -> Result<Parsed, AppError> {
         let extra = get(custom).map(|c| custom_fields(&c)).unwrap_or_default();
         custom_count = custom_count.saturating_add(extra.len());
         fields.extend(extra);
+        let mut item_tags: Vec<String> = Vec::new();
         if let Some(f) = get(folder).filter(|f| !NO_FOLDER.contains(&f.to_lowercase().as_str())) {
-            fields.push(Field::labelled(FieldKind::CustomText, "Folder", &f));
-            folders.insert(f.to_string());
+            item_tags.push(f.to_string());
         }
         if let Some(t) = get(tags) {
-            fields.push(Field::labelled(FieldKind::CustomText, "Tags", &t));
+            item_tags.extend(t.split([',', ';']).map(|t| t.trim().to_owned()));
         }
-        items.push(Item {
+        for tag in &item_tags {
+            if !tag.is_empty() {
+                folders.insert(tag.to_lowercase());
+            }
+        }
+        let mut item = Item {
             item_type: if is_note {
                 ItemType::SecureNote
             } else {
@@ -267,33 +259,91 @@ pub fn parse(bytes: &[u8], now_ms: u64) -> Result<Parsed, AppError> {
             created_ms: now_ms,
             modified_ms: now_ms,
             fields,
-        });
+        };
+        item.set_tags(item_tags.iter().map(String::as_str));
+        items.push(item);
     }
     if items.is_empty() {
         return Err(AppError::ImportUnreadable);
     }
+    Ok(parsed(
+        source(&headers),
+        items,
+        skipped,
+        folders.len(),
+        custom_count,
+    ))
+}
 
-    let notes_count = items
-        .iter()
-        .filter(|i| i.item_type == ItemType::SecureNote)
-        .count();
+/// `items` with the preview that describes them.
+pub fn parsed(
+    source: &'static str,
+    items: Vec<Item>,
+    skipped: usize,
+    folders: usize,
+    custom_fields: usize,
+) -> Parsed {
+    let count = |t: ItemType| items.iter().filter(|i| i.item_type == t).count();
+    let (logins, notes) = (count(ItemType::Login), count(ItemType::SecureNote));
     let sample = items
         .iter()
         .take(5)
         .filter_map(|i| i.fields.first().map(|f| f.value.to_string()))
         .collect();
-    Ok(Parsed {
+    Parsed {
         preview: Preview {
-            source: source(&headers),
-            logins: items.len().saturating_sub(notes_count),
-            notes: notes_count,
+            source,
+            logins,
+            notes,
+            others: items.len().saturating_sub(logins).saturating_sub(notes),
             skipped,
-            folders: folders.len(),
-            custom_fields: custom_count,
+            folders,
+            custom_fields,
             sample,
         },
         items,
-    })
+    }
+}
+
+/// What kind of file an import is, from its first bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A BlackBoxus export, opened with its export password.
+    BlackBoxus,
+    /// A KeePass database, opened with its master password.
+    KeePass,
+    /// Anything read without a password.
+    Plain,
+}
+
+/// Says what kind of file `bytes` is.
+#[must_use]
+pub fn kind(bytes: &[u8]) -> Kind {
+    if vault_core::export::is_export(bytes) {
+        Kind::BlackBoxus
+    } else if crate::keepass::is_kdbx(bytes) {
+        Kind::KeePass
+    } else {
+        Kind::Plain
+    }
+}
+
+/// Reads any file that needs no password: a KeePass XML export, a
+/// Bitwarden JSON export, a 1Password `.1pux` file, or a CSV file.
+///
+/// # Errors
+///
+/// As for [`parse`], plus [`AppError::ImportPasswordProtected`].
+pub fn parse_any(bytes: &[u8], now_ms: u64) -> Result<Parsed, AppError> {
+    if crate::import_apps::is_zip(bytes) {
+        crate::import_apps::one_password(bytes, now_ms)
+    } else if crate::keepass::is_xml(bytes) {
+        crate::keepass::from_xml(bytes, None, now_ms)
+    } else if crate::import_apps::is_bitwarden(bytes) {
+        crate::import_apps::bitwarden(bytes, now_ms)
+    } else {
+        parse(bytes, now_ms)
+    }
 }
 
 /// A fingerprint of an item's content: its type, title and fields, in any
@@ -388,10 +438,7 @@ mod tests {
         let p = parse(csv.as_bytes(), 7)?;
         assert_eq!((p.preview.folders, p.preview.custom_fields), (1, 2));
         let vpn = p.items.first().ok_or(AppError::Internal)?;
-        assert_eq!(
-            labelled(vpn, "Folder"),
-            Some(("Work", FieldKind::CustomText))
-        );
+        assert_eq!(vpn.tags(), vec!["Work"]);
         assert_eq!(
             labelled(vpn, "PIN"),
             Some(("4321", FieldKind::CustomConcealed))
@@ -401,7 +448,7 @@ mod tests {
             Some(("eu-west", FieldKind::CustomConcealed))
         );
         let mail = p.items.get(1).ok_or(AppError::Internal)?;
-        assert_eq!(labelled(mail, "Folder"), None);
+        assert!(mail.tags().is_empty());
 
         let lastpass = "url,username,password,totp,extra,name,grouping,fav\n\
                         https://a.example,u,p,,,A,(none),0\n\
@@ -412,10 +459,7 @@ mod tests {
                    Mail,https://mail.example,alex,pw,,false,false,\"home, email\",\n";
         let p = parse(one.as_bytes(), 1)?;
         let mail = p.items.first().ok_or(AppError::Internal)?;
-        assert_eq!(
-            labelled(mail, "Tags"),
-            Some(("home, email", FieldKind::CustomText))
-        );
+        assert_eq!(mail.tags(), vec!["home", "email"]);
         Ok(())
     }
 

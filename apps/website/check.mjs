@@ -1,6 +1,6 @@
 // Checks the built site: every page has the shared header and footer,
 // every internal link and asset exists, and nothing is loaded from another
-// site or run as a script.
+// site or run as a script (except /s, which opens share links).
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 
@@ -10,7 +10,14 @@ assert.ok(pages.length >= 5, "pages are missing");
 for (const page of pages) {
   const html = readFileSync(`dist/${page}`, "utf8");
   assert.ok(!html.includes("<!-- header -->") && !html.includes("<!-- footer -->"), `${page}: partial not filled in`);
-  assert.ok(!/<script/i.test(html), `${page}: has a script`);
+  // One page runs a script: /s opens share links. It loads only its own
+  // file from this site, with no inline code.
+  const scripts = html.match(/<script[^>]*>[^<]*<\/script>|<script/gi) ?? [];
+  if (page === "s.html") {
+    assert.deepEqual(scripts, ['<script src="/s.js" defer></script>'], `${page}: unexpected script`);
+  } else {
+    assert.equal(scripts.length, 0, `${page}: has a script`);
+  }
   assert.ok(!/\son[a-z]+=/i.test(html), `${page}: has an inline event handler`);
   assert.ok(!/style=/i.test(html), `${page}: has an inline style, which the policy blocks`);
   assert.match(html, /<title>[^<]+<\/title>/, `${page}: no title`);

@@ -5,6 +5,8 @@
   import NewPassword from "./NewPassword.svelte";
   import PasswordInput from "./PasswordInput.svelte";
   import TrustedPage from "./TrustedPage.svelte";
+  import DevicesPage from "./DevicesPage.svelte";
+  import LinksPage from "./LinksPage.svelte";
   import ImportPage from "./ImportPage.svelte";
   import ExportPage from "./ExportPage.svelte";
   import { back, opened } from "./nav";
@@ -17,11 +19,13 @@
     copyText,
     emergencyStatus,
     createRecoveryKey,
+    dailyUpdateCheck,
     errorMessage,
     helloDisable,
     helloEnable,
     isAppError,
     mySharingId,
+    openDownloadPage,
     recoveryKeyStatus,
     removeRecoveryKey,
     setSettings,
@@ -149,7 +153,13 @@
     return () => document.removeEventListener("visibilitychange", again);
   });
 
-  type Sub = "password" | "recovery" | "kit" | "trusted" | "import" | "export";
+  // A newer published version, checked at most once a day.
+  let newer = $state<string | null>(null);
+  $effect(() => {
+    dailyUpdateCheck().then((v) => (newer = v));
+  });
+
+  type Sub = "password" | "recovery" | "kit" | "trusted" | "devices" | "links" | "import" | "export";
   let sub = $state<Sub | null>(null);
   let lockSheet = $state(false);
   let signOutSheet = $state(false);
@@ -331,6 +341,15 @@
     </button>
   </div>
 
+  {#if newer}
+    <div class="st-group">
+      <button type="button" class="st-row" onclick={() => openDownloadPage().catch(() => {})}>
+        <span class="st-text"><span class="st-label">BlackBoxus {newer} is available</span><span class="st-sub">Opens the download page. Your vaults stay as they are.</span></span>
+        <Icon name="next" size={18} />
+      </button>
+    </div>
+  {/if}
+
   <p class="st-section">Unlocking</p>
   <div class="st-group">
     {#if status.hello.available || status.hello.setup_needed}
@@ -427,6 +446,14 @@
       <span class="st-text"><span class="st-label">Trusted contact</span><span class="st-sub">Someone who can ask to read your vaults if you can't. You get a waiting period to say no.</span></span>{#if contactSet !== null}<span class="st-value">{contactSet ? "Set" : "Not set"}</span>{/if}
       <Icon name="next" size={18} />
     </button>
+    <button type="button" class="st-row" onclick={() => open("devices")} disabled={offline}>
+      <span class="st-text"><span class="st-label">Signed-in devices</span><span class="st-sub">Where your account is signed in. Sign out any you don't recognise.</span></span>{#if offline}<span class="st-value">Needs a connection</span>{/if}
+      <Icon name="next" size={18} />
+    </button>
+    <button type="button" class="st-row" onclick={() => open("links")} disabled={offline}>
+      <span class="st-text"><span class="st-label">Shared links</span><span class="st-sub">Links you made to share an item. Stop any you no longer need.</span></span>{#if offline}<span class="st-value">Needs a connection</span>{/if}
+      <Icon name="next" size={18} />
+    </button>
     <button type="button" class="st-row" onclick={() => open("kit")}>
       <span class="st-text"><span class="st-label">Emergency Kit</span><span class="st-sub">Your email and Secret Key, needed to sign in on a new device. Keep it on paper.</span></span><span class="st-value">View</span>
       <Icon name="next" size={18} />
@@ -436,7 +463,7 @@
   <p class="st-section">Data</p>
   <div class="st-group">
     <button type="button" class="st-row" onclick={() => open("import")} disabled={offline}>
-      <span class="st-text"><span class="st-label">Import passwords</span><span class="st-sub">From Chrome, another password manager (CSV), or a BlackBoxus export.</span></span>
+      <span class="st-text"><span class="st-label">Import passwords</span><span class="st-sub">From Bitwarden, 1Password, KeePass, Chrome, a CSV file, or a BlackBoxus export.</span></span>
       <Icon name="next" size={18} />
     </button>
     <button type="button" class="st-row" onclick={() => open("export")}>
@@ -558,6 +585,10 @@
   </Page>
 {:else if sub === "trusted"}
   <TrustedPage {onnotice} />
+{:else if sub === "devices"}
+  <DevicesPage {onnotice} />
+{:else if sub === "links"}
+  <LinksPage {onnotice} />
 {:else if sub === "import"}
   <ImportPage {vaults} {onnotice} />
 {:else if sub === "export"}

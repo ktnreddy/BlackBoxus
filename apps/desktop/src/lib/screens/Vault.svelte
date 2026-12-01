@@ -3,15 +3,19 @@
   import Logo from "../components/Logo.svelte";
   import StatusBar from "../components/StatusBar.svelte";
   import {
+    dailyUpdateCheck,
     denyEmergency,
+    emptyTrash,
     errorMessage,
     getItem,
     isAppError,
     listItems,
     localVaults,
     onServerHint,
+    openDownloadPage,
     lock,
     pendingChanges,
+    purgeOldTrash,
     syncVaults,
     type AppStatus,
     type EmergencyKit,
@@ -56,7 +60,11 @@
   let items = $state<ItemSummary[]>([]);
   let selected = $state<string | null>(null);
   let editing = $state<ItemView | "new" | null>(null);
-  let filter = $state<"all" | "login" | "card" | "note">("all");
+  type Filter = "all" | "favorite" | "login" | "card" | "note" | "archive" | "trash" | `#${string}`;
+  let filter = $state<Filter>("all");
+  /** How the list is ordered: recently changed first, or by title. */
+  let sortBy = $state<"recent" | "title">("recent");
+  let confirmEmpty = $state(false);
   let query = $state("");
   let syncing = $state(true);
   let syncError = $state("");
@@ -122,6 +130,12 @@
     }
   }
 
+  // A newer published version, checked at most once a day.
+  let newer = $state<string | null>(null);
+  $effect(() => {
+    dailyUpdateCheck().then((v) => (newer = v));
+  });
+
   // While offline, try again every 30 seconds and when the network comes
   // back, so waiting changes go out by themselves.
   $effect(() => {
@@ -136,14 +150,54 @@
       window.removeEventListener("online", retry);
     };
   });
-  const shownItems = $derived(
-    items.filter(
-      (i) =>
-        (filter === "all" || i.type === filter) &&
-        (query.trim() === "" ||
-          `${i.title} ${i.subtitle}`.toLowerCase().includes(query.trim().toLowerCase())),
+  const activeItems = $derived(items.filter((i) => i.trashed_ms === null && i.archived_ms === null));
+  const archivedCount = $derived(
+    items.filter((i) => i.trashed_ms === null && i.archived_ms !== null).length,
+  );
+  const trashedCount = $derived(items.filter((i) => i.trashed_ms !== null).length);
+  /** Every tag in this vault's active items, A to Z. */
+  const allTags = $derived(
+    [...new Set(activeItems.flatMap((i) => i.tags))].sort((a, b) =>
+      a.localeCompare(b, undefined, { sensitivity: "base" }),
     ),
   );
+
+  function inFilter(i: ItemSummary, f: Filter): boolean {
+    if (f === "trash") return i.trashed_ms !== null;
+    if (i.trashed_ms !== null) return false;
+    if (f === "archive") return i.archived_ms !== null;
+    if (i.archived_ms !== null) return false;
+    if (f === "all") return true;
+    if (f === "favorite") return i.favorite;
+    if (f.startsWith("#")) {
+      const tag = f.slice(1).toLowerCase();
+      return i.tags.some((t) => t.toLowerCase() === tag);
+    }
+    return i.type === f;
+  }
+
+  const shownItems = $derived.by(() => {
+    const words = query.trim().toLowerCase();
+    const shown = items.filter(
+      (i) =>
+        inFilter(i, filter) &&
+        (words === "" ||
+          `${i.title} ${i.subtitle} ${i.tags.join(" ")}`.toLowerCase().includes(words)),
+    );
+    shown.sort((a, b) => {
+      // Favourites first in the full list.
+      if (filter === "all" && a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+      return sortBy === "title"
+        ? a.title.localeCompare(b.title, undefined, { sensitivity: "base" })
+        : b.modified_ms - a.modified_ms;
+    });
+    return shown;
+  });
+
+  // A tag filter goes back to all items once no item has that tag.
+  $effect(() => {
+    if (filter.startsWith("#") && !allTags.some((t) => `#${t}` === filter)) filter = "all";
+  });
 
   async function refreshItems() {
     if (!vaultId) return;
@@ -169,6 +223,14 @@
       conflicts = synced.conflicts;
       if (!vaults.some((v) => v.id === vaultId)) vaultId = vaults[0]?.id ?? null;
       syncedAt = Date.now();
+      if (!offline) {
+        // Items in the trash for over 30 days are deleted for good.
+        try {
+          if ((await purgeOldTrash()) > 0) await syncVaults();
+        } catch {
+          // Tried again after the next sync.
+        }
+      }
       await refreshItems();
     } catch (e) {
       if (isAppError(e) && e.code === "signed_out") {
@@ -274,10 +336,37 @@
     }
   }
 
+  /** After an item was trashed, restored, archived or unarchived. */
+  async function moved() {
+    selected = null;
+    await refreshItems();
+    vaults = vaults.map((v) => (v.id === vaultId ? { ...v, items: activeItems.length } : v));
+    if (offline) await refreshPending();
+    else syncedAt = Date.now();
+  }
+
+  async function clearTrash() {
+    if (!vaultId) return;
+    if (!confirmEmpty) {
+      confirmEmpty = true;
+      return;
+    }
+    confirmEmpty = false;
+    try {
+      const count = await emptyTrash(vaultId);
+      selected = null;
+      await refreshItems();
+      if (offline) await refreshPending();
+      showNotice(count === 1 ? "Deleted 1 item for good." : `Deleted ${count} items for good.`);
+    } catch (e) {
+      notice = errorMessage(e);
+    }
+  }
+
   async function deleted() {
     selected = null;
     await refreshItems();
-    vaults = vaults.map((v) => (v.id === vaultId ? { ...v, items: items.length } : v));
+    vaults = vaults.map((v) => (v.id === vaultId ? { ...v, items: activeItems.length } : v));
     if (offline) {
       await refreshPending();
       showNotice("Deleted on this computer. It syncs when you're back online.");
@@ -350,8 +439,9 @@
     if (drawerOpen) back();
   }
 
-  const FILTERS: [typeof filter, string, IconName][] = [
+  const FILTERS: [Filter, string, IconName][] = [
     ["all", "All items", "grid"],
+    ["favorite", "Favourites", "star"],
     ["login", "Logins", "login"],
     ["card", "Cards", "card"],
     ["note", "Secure notes", "note"],
@@ -501,6 +591,43 @@
         <span class="side-name"><Icon name={icon} size={16} />{text}</span>
       </button>
     {/each}
+    {#each [["archive", "Archive", "archive", archivedCount], ["trash", "Trash", "trash", trashedCount]] as const as [value, text, icon, count] (value)}
+      {#if count > 0 || filter === value}
+        <button
+          type="button"
+          class="side-item plain"
+          class:on={filter === value}
+          aria-pressed={filter === value}
+          onclick={() => {
+            chose();
+            filter = value;
+            sharing = false;
+            confirmEmpty = false;
+          }}
+        >
+          <span class="side-name"><Icon name={icon} size={16} />{text}</span>
+          <span class="small">{count}</span>
+        </button>
+      {/if}
+    {/each}
+    {#if allTags.length > 0}
+      <div class="small group tags-group">Tags</div>
+      {#each allTags as tag (tag)}
+        <button
+          type="button"
+          class="side-item plain"
+          class:on={filter === `#${tag}`}
+          aria-pressed={filter === `#${tag}`}
+          onclick={() => {
+            chose();
+            filter = `#${tag}`;
+            sharing = false;
+          }}
+        >
+          <span class="side-name"><Icon name="tag" size={16} />{tag}</span>
+        </button>
+      {/each}
+    {/if}
     <div class="rule spacer"></div>
     <button
       type="button"
@@ -572,6 +699,16 @@
         <Icon name="shield" size={14} />Verified {syncedAt ? ago(syncedAt, now) : ""}
       {/if}
     </div>
+    {#if newer}
+      <button
+        type="button"
+        class="update-line small"
+        aria-label="BlackBoxus {newer} is available. Open the download page"
+        onclick={() => openDownloadPage().catch(() => {})}
+      >
+        <Icon name="download" size={14} />Update to {newer}
+      </button>
+    {/if}
     <div class="side-foot">
       <button
         type="button"
@@ -645,9 +782,40 @@
       </button>
     </div>
     <div class="small list-count">
-      {shownItems.length}
-      {shownItems.length === 1 ? "item" : "items"}
+      <span>
+        {shownItems.length}
+        {shownItems.length === 1 ? "item" : "items"}
+      </span>
+      <button
+        type="button"
+        class="sort"
+        title="Change the order"
+        onclick={() => (sortBy = sortBy === "recent" ? "title" : "recent")}
+      >
+        {sortBy === "recent" ? "Recently changed" : "A to Z"}
+      </button>
     </div>
+    {#if filter === "trash"}
+      <div class="small list-note">
+        Items here are deleted for good 30 days after they were moved to the trash.
+        {#if vault?.writable && trashedCount > 0}
+          <button
+            type="button"
+            class="btn sm"
+            class:ghost={!confirmEmpty}
+            class:danger={confirmEmpty}
+            onclick={clearTrash}
+            onblur={() => (confirmEmpty = false)}
+          >
+            {confirmEmpty ? `Delete ${trashedCount} for good?` : "Empty the trash"}
+          </button>
+        {/if}
+      </div>
+    {:else if filter === "archive"}
+      <div class="small list-note">
+        Archived items aren't offered for filling or counted in password health.
+      </div>
+    {/if}
     <ul class="items">
       {#each shownItems as i (i.id)}
         <li>
@@ -663,7 +831,11 @@
           >
             <span class="letter" aria-hidden="true">{i.title.slice(0, 1).toUpperCase()}</span>
             <span class="item-text">
-              <span class="item-title">{i.title}</span>
+              <span class="item-title"
+                >{i.title}{#if i.favorite}<span class="star" aria-label="Favourite"
+                    ><Icon name="star" size={13} filled /></span
+                  >{/if}</span
+              >
               <span class="small item-sub">{i.subtitle}</span>
             </span>
             {#if i.pending}
@@ -675,6 +847,11 @@
         </li>
       {/each}
     </ul>
+    {#if !syncing && items.length > 0 && shownItems.length === 0}
+      <p class="small empty">
+        {filter === "trash" ? "The trash is empty." : query.trim() ? "Nothing matches." : "Nothing here."}
+      </p>
+    {/if}
     {#if !syncing && items.length === 0 && vault}
       <p class="small empty">Nothing here yet. Add your first password with the + button.</p>
     {/if}
@@ -700,6 +877,8 @@
           forward();
         }}
         ondeleted={deleted}
+        onmoved={moved}
+        onchanged={refreshItems}
         onnotice={showNotice}
       />
     {:else}
@@ -848,6 +1027,12 @@
   .group {
     padding: 0 14px 6px;
   }
+  .side > * {
+    flex-shrink: 0;
+  }
+  .tags-group {
+    padding-top: 10px;
+  }
   .side-item {
     display: flex;
     align-items: center;
@@ -920,6 +1105,22 @@
   .sync-line.warn {
     color: #ffb4a0;
   }
+  .update-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 6px 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--hair);
+    border-radius: 10px;
+    background: none;
+    color: var(--accent-soft);
+    text-align: left;
+    cursor: pointer;
+  }
+  .update-line:hover {
+    color: var(--text);
+  }
   .side-foot {
     margin-top: auto;
     display: flex;
@@ -964,6 +1165,41 @@
   }
   .list-count {
     padding: 4px 8px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .sort {
+    background: none;
+    border: 0;
+    padding: 2px 0;
+    color: var(--muted);
+    font: inherit;
+    cursor: pointer;
+  }
+  .sort:hover {
+    color: var(--text);
+  }
+  .list-note {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 4px 8px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--hair);
+    border-radius: 14px;
+  }
+  .list-note .danger {
+    background: #3a1414;
+    border: 1px solid #6b2a2a;
+    color: #ffc9c9;
+  }
+  .star {
+    display: inline-flex;
+    margin-left: 6px;
+    color: var(--accent);
+    vertical-align: -1px;
   }
   .items {
     list-style: none;

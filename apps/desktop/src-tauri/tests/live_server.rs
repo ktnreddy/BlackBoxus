@@ -884,3 +884,269 @@ fn changes_made_offline_sync_later_and_clashes_wait_for_the_user() -> Result<(),
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[test]
+#[ignore = "needs a running server"]
+fn listing_and_signing_out_devices() -> Result<(), AppError> {
+    use blackboxus_desktop::http::Transport;
+    use client_core::devices;
+
+    let transport = Https::new();
+    let server = ServerIdentity::new(ORIGIN)?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let email = format!("devices-{nonce}@example.com");
+    let (first, _, secret_key, _) = create_account(&transport, &server, &email, PASSWORD)?;
+    let (second, _) = sign_in(&transport, &server, &email, &secret_key, PASSWORD)?;
+    let (third, _) = sign_in(&transport, &server, &email, &secret_key, PASSWORD)?;
+
+    let listed = devices::list(&transport.send(&devices::list_request(&third.session))?)?;
+    assert_eq!(listed.len(), 3);
+    let here = listed
+        .iter()
+        .find(|d| d.current)
+        .expect("this device is listed");
+    // Labelled from this app's User-Agent: platform and version.
+    assert!(here.label.contains(" · BlackBoxus "), "{}", here.label);
+
+    // Sign out the first, then the rest but this one.
+    let first_id = devices::list(&transport.send(&devices::list_request(&first.session))?)?
+        .into_iter()
+        .find(|d| d.current)
+        .expect("listed")
+        .id;
+    let out = devices::sign_out_request(&third.session, &first_id)?;
+    assert_eq!(transport.send(&out)?.status, 200);
+    assert_eq!(
+        transport
+            .send(&devices::list_request(&first.session))?
+            .status,
+        401
+    );
+    let again = devices::sign_out_request(&third.session, &first_id)?;
+    assert_eq!(transport.send(&again)?.status, 404);
+
+    let ended =
+        devices::signed_out(&transport.send(&devices::sign_out_others_request(&third.session))?)?;
+    assert_eq!(ended, 1);
+    assert_eq!(
+        transport
+            .send(&devices::list_request(&second.session))?
+            .status,
+        401
+    );
+    let left = devices::list(&transport.send(&devices::list_request(&third.session))?)?;
+    assert_eq!(left.len(), 1);
+    assert!(left[0].current);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a running server"]
+fn share_links_open_until_used_up_or_removed() -> Result<(), AppError> {
+    use blackboxus_desktop::http::Transport;
+    use client_core::{Method, Request, links};
+
+    let transport = Https::new();
+    let server = ServerIdentity::new(ORIGIN)?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let email = format!("links-{nonce}@example.com");
+    let (me, _, _, _) = create_account(&transport, &server, &email, PASSWORD)?;
+    let now = u64::try_from(nonce / 1_000_000).unwrap_or_default();
+    let open = |id: &[u8; 16]| Request {
+        method: Method::Post,
+        path: format!("/v1/links/{}/open", wire::b64(id)),
+        body: None,
+        authorization: None,
+    };
+
+    let payload = br#"{"v":1,"title":"Office Wi-Fi","fields":[{"label":"Network","value":"Northwind","hidden":false},{"label":"Password","value":"lantern <b>&amp; orbit","hidden":true}]}"#;
+    let link = vault_core::link::seal_link(payload)?;
+    let made = links::create_request(&me.session, &link, now + 3_600_000, 2)?;
+    assert_eq!(transport.send(&made)?.status, 200);
+    // The same ID can't be stored twice.
+    assert_eq!(transport.send(&made)?.status, 409);
+    if let Ok(path) = std::env::var("BLACKBOXUS_LINK_OUT") {
+        std::fs::write(path, links::url(&link.id, &link.key)).ok();
+        // Left for the browser test to open, once.
+        let spare = vault_core::link::seal_link(payload)?;
+        let request = links::create_request(&me.session, &spare, now + 3_600_000, 1)?;
+        assert_eq!(transport.send(&request)?.status, 200);
+        std::fs::write(
+            std::env::var("BLACKBOXUS_LINK_OUT").unwrap_or_default() + ".browser",
+            links::url(&spare.id, &spare.key),
+        )
+        .ok();
+    }
+
+    let listed = links::list(&transport.send(&links::list_request(&me.session))?)?;
+    assert!(
+        listed
+            .iter()
+            .any(|l| l.id == wire::b64(&link.id) && l.views == 0 && l.max_views == 2)
+    );
+
+    // Two views, then gone; the contents open with the key in the link.
+    for left in [1, 0] {
+        let answer = transport.send(&open(&link.id))?;
+        assert_eq!(answer.status, 200);
+        let opened: wire::LinkOpenResponse =
+            serde_json::from_slice(&answer.body).unwrap_or_else(|_| panic!("bad answer"));
+        assert_eq!(opened.views_left, left);
+        let sealed = wire::unb64(&opened.sealed, 64 * 1024).unwrap_or_default();
+        let plain = vault_core::link::open_link(&link.id, &link.key, &sealed)?;
+        assert_eq!(plain.as_slice(), payload);
+    }
+    assert_eq!(transport.send(&open(&link.id))?.status, 404);
+
+    // Removed by its owner: gone at once.
+    let other = vault_core::link::seal_link(b"{}")?;
+    let request = links::create_request(&me.session, &other, now + 3_600_000, 5)?;
+    assert_eq!(transport.send(&request)?.status, 200);
+    let removed = links::delete_request(&me.session, &wire::b64(&other.id))?;
+    assert_eq!(transport.send(&removed)?.status, 200);
+    assert_eq!(transport.send(&open(&other.id))?.status, 404);
+
+    // Limits: expiry in the past or too far ahead, and too many views.
+    for (expires, views) in [
+        (now - 1, 1),
+        (now + 31 * 86_400_000, 1),
+        (now + 60_000, 101),
+        (now + 60_000, 0),
+    ] {
+        let bad = vault_core::link::seal_link(b"{}")?;
+        let request = links::create_request(&me.session, &bad, expires, views)?;
+        assert_eq!(transport.send(&request)?.status, 400, "{expires} {views}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a running server and BLACKBOXUS_LOG_KEY"]
+fn attached_files_upload_download_and_delete() -> Result<(), AppError> {
+    use blackboxus_desktop::http::Transport;
+    use blackboxus_desktop::vaults::{VaultFiles, Vaults, log_key};
+    use client_core::{Method, Request, files};
+
+    let transport = Https::new();
+    let server = ServerIdentity::new(ORIGIN)?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let email = format!("files-{nonce}@example.com");
+    let dir = std::env::temp_dir().join(format!("blackboxus-files-{nonce}"));
+    let (me, _, _, _) = create_account(&transport, &server, &email, PASSWORD)?;
+    let mut vaults = Vaults::new(VaultFiles::new(dir.clone()), log_key()?);
+    vaults.sync(&transport, &me)?;
+    let id = vault_core::VaultId::from_bytes(
+        wire::unb64_array(
+            &vaults
+                .summaries(&me)
+                .first()
+                .map(|v| v.id.clone())
+                .unwrap_or_default(),
+        )
+        .unwrap_or_default(),
+    );
+
+    // Three pieces: two full, one short.
+    let contents: Vec<u8> = (0..(2 * wire::FILE_PIECE_BYTES + 1000))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let file = vault_core::file::seal_file(&id, &contents)?;
+    let size = file.sealed.len() as u64;
+    let create = files::create_request(&me.session, &id, &file.id, file.sealed.len())?;
+    assert_eq!(transport.send(&create)?.status, 200);
+    assert_eq!(transport.send(&create)?.status, 409, "the same ID twice");
+
+    // Not downloadable until every piece is there.
+    let downloads = files::download_requests(&me.session, &id, &file.id, size)?;
+    assert_eq!(downloads.len(), 3);
+    assert_eq!(transport.send(&downloads[0])?.status, 404);
+    let pieces = files::piece_requests(&me.session, &id, &file.id, &file.sealed)?;
+    // A piece of the wrong size is refused.
+    let mut wrong = pieces[0].clone();
+    wrong.body = Some(
+        serde_json::to_string(&wire::FilePiece {
+            data: wire::b64(&[0; 10]),
+        })
+        .unwrap_or_default(),
+    );
+    assert_eq!(transport.send(&wrong)?.status, 400);
+    for piece in &pieces {
+        assert_eq!(transport.send(piece)?.status, 200);
+    }
+    // Sending a piece again changes nothing.
+    assert_eq!(transport.send(&pieces[1])?.status, 200);
+
+    // Downloaded together, in one batch, and decrypted.
+    let answers = transport.send_many(&downloads)?;
+    let sealed = files::join(&answers, size)?;
+    let opened = vault_core::file::open_file(&id, &file.id, &file.key, &sealed)?;
+    assert_eq!(opened.as_slice(), contents.as_slice());
+
+    // Someone who isn't a member can neither read nor delete it.
+    let (other, _, _, _) = create_account(
+        &transport,
+        &server,
+        &format!("files-other-{nonce}@example.com"),
+        PASSWORD,
+    )?;
+    let theirs = files::download_requests(&other.session, &id, &file.id, size)?;
+    assert_eq!(transport.send(&theirs[0])?.status, 403);
+    let delete = files::delete_request(&other.session, &id, &file.id);
+    assert_eq!(transport.send(&delete)?.status, 403);
+
+    // The owner deletes it: gone.
+    assert_eq!(
+        transport
+            .send(&files::delete_request(&me.session, &id, &file.id))?
+            .status,
+        200
+    );
+    assert_eq!(transport.send(&downloads[0])?.status, 404);
+
+    // Too large, and a piece number past the end.
+    let big = files::create_request(&me.session, &id, &[9; 16], (5 << 20) + 41)?;
+    assert_eq!(transport.send(&big)?.status, 400);
+    let past = Request {
+        method: Method::Get,
+        path: format!(
+            "/v1/vaults/{}/files/{}/3",
+            wire::b64(id.as_bytes()),
+            wire::b64(&file.id)
+        ),
+        body: None,
+        authorization: Some(me.session.authorization()),
+    };
+    assert_eq!(transport.send(&past)?.status, 404);
+    std::fs::remove_dir_all(dir).ok();
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a running server"]
+fn asking_for_the_latest_version() -> Result<(), AppError> {
+    use blackboxus_desktop::http::Transport;
+    let answer = Https::new().send(&client_core::updates::latest_request())?;
+    assert_eq!(answer.status, 200);
+    let latest: wire::VersionResponse =
+        serde_json::from_slice(&answer.body).map_err(|_| AppError::Internal)?;
+    if let Some(v) = &latest.latest {
+        assert!(wire::version_parts(v).is_some(), "{v}");
+    }
+    // Never offers an older or the same version.
+    assert_eq!(
+        client_core::updates::newer_than("999.0.0", &answer)
+            .ok()
+            .flatten(),
+        None
+    );
+    Ok(())
+}

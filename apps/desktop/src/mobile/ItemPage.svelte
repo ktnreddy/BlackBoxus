@@ -4,11 +4,17 @@
   import { tint } from "./tint";
   import {
     copyField,
+    copyOldPassword,
     copyText,
+    addAttachment,
     errorMessage,
+    fileSize,
     getItem,
     openWebsite,
+    removeAttachment,
+    saveAttachment,
     revealField,
+    revealOldPassword,
     totpCode,
     type ItemView,
     type TotpCode,
@@ -57,6 +63,37 @@
   };
 
   let item = $state<ItemView | null>(null);
+
+  // Old passwords: listed by date, each shown only while asked for.
+  let historyOpen = $state(false);
+  let oldShown = $state<Record<number, string>>({});
+  /** Today on this phone, YYYY-MM-DD. */
+  const today = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const day = (ms: number) =>
+    new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  async function toggleOld(index: number) {
+    if (index in oldShown) {
+      const { [index]: _, ...rest } = oldShown;
+      oldShown = rest;
+      return;
+    }
+    try {
+      oldShown = { ...oldShown, [index]: await revealOldPassword(vault, itemId, index) };
+    } catch (e) {
+      onnotice(errorMessage(e));
+    }
+  }
+  async function copyOld(index: number) {
+    try {
+      await copyOldPassword(vault, itemId, index);
+      onnotice("Old password copied. It clears in 30 seconds.");
+    } catch (e) {
+      onnotice(errorMessage(e));
+    }
+  }
   let error = $state("");
   let revealed = $state<Record<number, string>>({});
 
@@ -66,6 +103,45 @@
       (e: unknown) => (error = errorMessage(e)),
     );
   });
+
+  let filing = $state(false);
+  /** The attachment whose Remove was tapped once. */
+  let confirmRemoveFile = $state<number | null>(null);
+
+  async function fileTask(task: () => Promise<void>) {
+    if (filing) return;
+    filing = true;
+    try {
+      await task();
+    } catch (e) {
+      onnotice(errorMessage(e));
+    } finally {
+      filing = false;
+    }
+  }
+  const attach = () =>
+    fileTask(async () => {
+      if (await addAttachment(vault, itemId)) {
+        item = await getItem(vault, itemId);
+        onnotice("File attached.");
+      }
+    });
+  const saveFile = (n: number) =>
+    fileTask(async () => {
+      if (await saveAttachment(vault, itemId, n)) onnotice("File saved.");
+    });
+  function removeFile(n: number) {
+    if (confirmRemoveFile !== n) {
+      confirmRemoveFile = n;
+      return;
+    }
+    fileTask(async () => {
+      await removeAttachment(vault, itemId, n);
+      confirmRemoveFile = null;
+      item = await getItem(vault, itemId);
+      onnotice("Attachment removed.");
+    });
+  }
 
   function label(f: { kind: string; label: string }): string {
     return f.label || LABELS[f.kind] || "Field";
@@ -228,11 +304,26 @@
     <section class="hero">
       <span class="badge">{item.title[0]?.toUpperCase() ?? "?"}</span>
       <div class="htext">
-        <h1>{item.title}</h1>
+        <h1>{#if item.favorite}<span class="fav" aria-label="Favourite">★</span>{/if}{item.title}</h1>
         <span class="meta">{TYPES[item.type] ?? "Item"} · {vaultName}</span>
+        {#if item.tags.length > 0}
+          <span class="tags">{#each item.tags as t (t)}<span class="tag"># {t}</span>{/each}</span>
+        {/if}
       </div>
     </section>
     <main class="imain">
+      {#if item.expires && item.trashed_ms === null}
+        {@const overdue = item.expires <= today()}
+        <p class="state" class:due={overdue}>
+          {overdue ? "This password was due for a change on" : "Change this password by"}
+          {day(new Date(`${item.expires}T00:00:00`).getTime())}.
+        </p>
+      {/if}
+      {#if item.trashed_ms !== null}
+        <p class="state">In the trash since {day(item.trashed_ms)}. It's deleted for good 30 days after that. Restore it from the <b>⋮</b> menu.</p>
+      {:else if item.archived_ms !== null}
+        <p class="state">Archived on {day(item.archived_ms)}: kept and synced, but not listed or offered for autofill.</p>
+      {/if}
       {#if account.length > 0}
         <div class="box">
           {#each account as { f, i } (i)}
@@ -306,6 +397,62 @@
                 <button type="button" class="eye" aria-label={i in revealed ? `Hide ${label(f)}` : `Show ${label(f)}`} onclick={() => toggle(i)}><Icon name="eye" size={20} /></button>
               {/if}
               <button type="button" class="cp" aria-label={`Copy ${label(f)}`} onclick={() => copy(i, f.kind, f.concealed)}><Icon name="copy" size={20} /></button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+
+      {#if item.password_history.length > 0}
+        <div class="box">
+          <button type="button" class="hhead" aria-expanded={historyOpen} onclick={() => (historyOpen = !historyOpen)}>
+            <Icon name="history" size={20} />
+            <span class="htitle">Password history</span>
+            <span class="hcount">{item.password_history.length} old {item.password_history.length === 1 ? "password" : "passwords"}</span>
+          </button>
+          {#if historyOpen}
+            {#each item.password_history as at, index (at + "-" + index)}
+              <div class="frow">
+                <div class="ftext">
+                  <span class="lbl">Used until {day(at)}</span>
+                  {#if index in oldShown}<span class="val mono selectable">{oldShown[index]}</span>{:else}<span class="dots" aria-label="Hidden">••••••••••••</span>{/if}
+                </div>
+                <button type="button" class="eye" aria-label={index in oldShown ? "Hide" : "Show"} onclick={() => toggleOld(index)}><Icon name="eye" size={20} /></button>
+                <button type="button" class="cp" aria-label="Copy old password" onclick={() => copyOld(index)}><Icon name="copy" size={20} /></button>
+              </div>
+            {/each}
+          {/if}
+        </div>
+      {/if}
+
+      {#if item.attachments.length > 0 || (writable && item.trashed_ms === null)}
+        <div class="box">
+          <div class="hhead static">
+            <Icon name="file" size={20} />
+            <span class="htitle">Attached files</span>
+            {#if writable && item.trashed_ms === null}
+              <button type="button" class="attach" disabled={filing} onclick={attach}>{filing ? "Working…" : "Attach"}</button>
+            {/if}
+          </div>
+          {#if item.attachments.length === 0}
+            <p class="fnote">Files up to 5 MB, such as an ID scan. Encrypted like the rest of the item.</p>
+          {/if}
+          {#each item.attachments as file, n (n)}
+            <div class="frow">
+              <div class="ftext">
+                <span class="val fname">{file.name}</span>
+                <span class="lbl">{fileSize(file.size)}</span>
+              </div>
+              <button type="button" class="cp" aria-label={`Save ${file.name}`} disabled={filing} onclick={() => saveFile(n)}><Icon name="save" size={20} /></button>
+              {#if writable && item.trashed_ms === null}
+                <button
+                  type="button"
+                  class="fremove"
+                  class:sure={confirmRemoveFile === n}
+                  disabled={filing}
+                  onclick={() => removeFile(n)}
+                  onblur={() => confirmRemoveFile === n && (confirmRemoveFile = null)}
+                >{confirmRemoveFile === n ? "Tap again" : "Remove"}</button>
+              {/if}
             </div>
           {/each}
         </div>
@@ -647,6 +794,95 @@
   .ccopy {
     background: #1c1c1f;
     color: #f4f4f5;
+  }
+  .fav {
+    color: #ff6a1a;
+    margin-right: 8px;
+    font-size: 0.8em;
+    vertical-align: 0.08em;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .tag {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #1c1c1f;
+    color: #d4d4d8;
+    font-size: 13px;
+  }
+  .state.due {
+    background: rgba(255, 107, 107, 0.12);
+    color: #ffc9c9;
+  }
+  .state {
+    margin: 0;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: rgba(255, 106, 26, 0.1);
+    color: #fdba74;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .hhead {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px;
+    border: 0;
+    background: none;
+    color: #f4f4f5;
+    font: 500 16px "DM Sans Variable", sans-serif;
+    text-align: left;
+  }
+  .htitle {
+    flex: 1;
+  }
+  .hhead.static {
+    box-sizing: border-box;
+    cursor: default;
+  }
+  .attach {
+    margin-left: auto;
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 18px;
+    border: 1px solid #2a2a2e;
+    background: none;
+    color: #ff6a1a;
+    font: 500 14px "DM Sans Variable", sans-serif;
+  }
+  .fnote {
+    margin: 0;
+    padding: 0 16px 16px;
+    font-size: 14px;
+    color: #a1a1aa;
+  }
+  .fname {
+    overflow-wrap: anywhere;
+  }
+  .fremove {
+    flex: none;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 18px;
+    border: 1px solid #2a2a2e;
+    background: none;
+    color: #d4d4d8;
+    font: 500 14px "DM Sans Variable", sans-serif;
+  }
+  .fremove.sure {
+    color: #fca5a5;
+    border-color: #6b2a2a;
+  }
+  .hcount {
+    color: #a1a1aa;
+    font-size: 14px;
+    font-weight: 400;
   }
   .foot {
     margin: 0 6px;

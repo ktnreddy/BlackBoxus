@@ -60,6 +60,10 @@
 
   let type = $state<"login" | "note" | "card">("login");
   let title = $state("");
+  /** Tags, separated by commas. */
+  let tagText = $state("");
+  /** Change-by date for a login's password, YYYY-MM-DD, or empty. */
+  let expires = $state("");
   let values = $state<Record<string, string>>({});
   /** Fields of the existing item that this form has no box for; kept as they are. */
   let extra = $state<{ kind: string; label: string; value: string }[]>([]);
@@ -75,6 +79,8 @@
     loading = true;
     type = item.type === "note" || item.type === "card" ? item.type : "login";
     title = item.title;
+    tagText = item.tags.join(", ");
+    expires = item.expires ?? "";
     const formKinds = new Set(FORMS[type].map((s) => s.kind));
     Promise.all(
       item.fields.map(async (f, i) => ({
@@ -119,6 +125,11 @@
         type: existing && !(existing.type in FORMS) ? existing.type : (type as ItemType),
         title,
         fields,
+        tags: tagText
+          .split(",")
+          .map((t) => t.trim())
+          .filter((t) => t !== ""),
+        expires: type === "login" ? expires : undefined,
       });
       values = {};
       onsaved(id);
@@ -197,6 +208,33 @@
         {/if}
       </div>
     {/each}
+
+    {#if type === "login"}
+      <div>
+        <label class="label" for="item-expires">Change the password by</label>
+        <div class="field">
+          <input id="item-expires" type="date" bind:value={expires} disabled={busy || loading} />
+          {#if expires}
+            <button type="button" class="btn ghost sm" onclick={() => (expires = "")}>Clear</button>
+          {/if}
+        </div>
+        <p class="small hint">Optional. Password health reminds you 30 days before.</p>
+      </div>
+    {/if}
+
+    <div>
+      <label class="label" for="item-tags">Tags</label>
+      <div class="field">
+        <input
+          id="item-tags"
+          bind:value={tagText}
+          placeholder="Work, Bank"
+          autocomplete="off"
+          disabled={busy || loading}
+        />
+      </div>
+      <p class="small hint">Separate tags with commas. They're listed in the sidebar.</p>
+    </div>
   </div>
 
   {#if error}
@@ -232,6 +270,9 @@
     justify-content: space-between;
     gap: 16px;
     flex-wrap: wrap;
+  }
+  .hint {
+    margin: 6px 0 0 16px;
   }
   .title {
     margin: 0;

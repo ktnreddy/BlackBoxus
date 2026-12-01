@@ -89,7 +89,9 @@ fn first(item: &Item, kind: FieldKind) -> Option<&str> {
 /// Whether a login may be offered: on a web page, only when one of its
 /// addresses is the same site; in other apps, any login, picked by hand.
 fn offered(item: &Item, page: Option<&str>) -> bool {
+    // Nothing in the trash or the archive is offered.
     item.item_type == ItemType::Login
+        && item.is_active()
         && match page {
             None => true,
             Some(page) => item
@@ -104,6 +106,7 @@ fn offered(item: &Item, page: Option<&str>) -> bool {
 /// site (or, in apps, the same title) and the same username.
 fn same_login(item: &Item, title: &str, username: &str, page: Option<&str>) -> bool {
     item.item_type == ItemType::Login
+        && item.is_active()
         && first(item, FieldKind::Username).unwrap_or("") == username
         && match page {
             Some(page) => item

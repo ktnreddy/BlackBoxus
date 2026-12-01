@@ -48,6 +48,14 @@ fn kind_info(k: FieldKind) -> (&'static str, bool) {
         .map_or(("text", false), |(n, _, c)| (n, *c))
 }
 
+/// Whether a field kind is edited in the item form and shown in its field
+/// list. The rest are details kept by the app itself (favourite, tags,
+/// trash, archive, password history, attachments, passkeys): shown
+/// elsewhere, and carried over when the item is edited.
+fn in_form(kind: FieldKind) -> bool {
+    KINDS.iter().any(|(_, k, _)| *k == kind)
+}
+
 fn first(item: &Item, kind: FieldKind) -> Option<&str> {
     item.fields
         .iter()
@@ -71,11 +79,23 @@ pub struct ItemSummary {
     pub modified_ms: u64,
     /// It has a one-time code secret.
     pub has_code: bool,
+    /// How many files are attached.
+    pub attachments: usize,
     /// The website's host name, such as "gmail.com", if it has one.
     pub site: Option<String>,
     /// A change made offline and not yet sent: "new", "edited" or
     /// "conflict".
     pub pending: Option<&'static str>,
+    /// A favourite.
+    pub favorite: bool,
+    /// Its tags.
+    pub tags: Vec<String>,
+    /// When the password should be changed by, `YYYY-MM-DD`.
+    pub expires: Option<String>,
+    /// When it was moved to the trash, if it's there.
+    pub trashed_ms: Option<u64>,
+    /// When it was archived, if it is.
+    pub archived_ms: Option<u64>,
 }
 
 /// One field of an item, as shown.
@@ -107,10 +127,25 @@ pub struct ItemView {
     pub created_ms: u64,
     /// Last change, Unix milliseconds.
     pub modified_ms: u64,
+    /// A favourite.
+    pub favorite: bool,
+    /// Its tags.
+    pub tags: Vec<String>,
+    /// When the password should be changed by, `YYYY-MM-DD`.
+    pub expires: Option<String>,
+    /// When it was moved to the trash, if it's there.
+    pub trashed_ms: Option<u64>,
+    /// When it was archived, if it is.
+    pub archived_ms: Option<u64>,
+    /// When old passwords were replaced, newest first. The passwords
+    /// themselves are revealed one at a time.
+    pub password_history: Vec<u64>,
+    /// Attached files: their names and sizes, never their keys.
+    pub attachments: Vec<AttachmentView>,
 }
 
 /// A field as typed into the edit form.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FieldInput {
     /// The field kind.
@@ -123,7 +158,7 @@ pub struct FieldInput {
 }
 
 /// An item as typed into the edit form.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemInput {
     /// The item type.
@@ -133,6 +168,13 @@ pub struct ItemInput {
     pub title: String,
     /// The other fields.
     pub fields: Vec<FieldInput>,
+    /// Its tags; left as they were when not given.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    /// When the password should be changed by, `YYYY-MM-DD`, or empty for
+    /// never; left as it was when not given.
+    #[serde(default)]
+    pub expires: Option<String>,
 }
 
 /// The list entry for an item.
@@ -157,8 +199,14 @@ pub fn summary(id: &ItemId, item: &Item) -> ItemSummary {
         subtitle,
         modified_ms: item.modified_ms,
         has_code: first(item, FieldKind::TotpSecret).is_some(),
+        attachments: attachments(item).len(),
         site: website(item).as_deref().and_then(host),
         pending: None,
+        favorite: item.is_favorite(),
+        tags: item.tags().into_iter().map(str::to_owned).collect(),
+        expires: item.expires().map(str::to_owned),
+        trashed_ms: item.trashed_ms(),
+        archived_ms: item.archived_ms(),
     }
 }
 
@@ -220,7 +268,7 @@ pub fn view(id: &ItemId, item: &Item) -> ItemView {
             // The first title is the heading; any others are shown as fields.
             let heading = f.kind == FieldKind::Title && !title_seen;
             title_seen |= f.kind == FieldKind::Title;
-            !heading
+            !heading && in_form(f.kind)
         })
         .map(|f| {
             let (kind, concealed) = kind_info(f.kind);
@@ -241,6 +289,19 @@ pub fn view(id: &ItemId, item: &Item) -> ItemView {
         fields,
         created_ms: item.created_ms,
         modified_ms: item.modified_ms,
+        favorite: item.is_favorite(),
+        tags: item.tags().into_iter().map(str::to_owned).collect(),
+        expires: item.expires().map(str::to_owned),
+        trashed_ms: item.trashed_ms(),
+        archived_ms: item.archived_ms(),
+        password_history: item.password_history().iter().map(|(at, _)| *at).collect(),
+        attachments: attachments(item)
+            .into_iter()
+            .map(|a| AttachmentView {
+                name: a.name,
+                size: a.size,
+            })
+            .collect(),
     }
 }
 
@@ -248,25 +309,193 @@ pub fn view(id: &ItemId, item: &Item) -> ItemView {
 ///
 /// # Errors
 ///
+/// An attached file, as listed in the item pane (spec section 6.11).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AttachmentView {
+    /// The file's name.
+    pub name: String,
+    /// Its size in bytes.
+    pub size: u64,
+}
+
+/// An attachment field's value: what the file is and how to open it.
+#[derive(Debug, Clone, serde::Serialize, Deserialize, PartialEq, Eq)]
+pub struct Attachment {
+    /// The file's ID on the server, base64url.
+    pub id: String,
+    /// The file's name.
+    pub name: String,
+    /// Its size in bytes, before encryption.
+    pub size: u64,
+    /// Its key, base64url. Never leaves the app's Rust side.
+    pub key: Zeroizing<String>,
+}
+
+impl Attachment {
+    /// The file's ID and key, if they're well formed.
+    #[must_use]
+    pub fn parts(&self) -> Option<([u8; 16], Zeroizing<[u8; 32]>)> {
+        Some((
+            wire::unb64_array(&self.id)?,
+            Zeroizing::new(wire::unb64_array(&self.key)?),
+        ))
+    }
+
+    /// The size of the file once sealed, as stored on the server.
+    #[must_use]
+    pub const fn sealed_size(&self) -> u64 {
+        self.size.saturating_add(40)
+    }
+}
+
+/// The item's attached files, in order; malformed ones are left out.
+#[must_use]
+pub fn attachments(item: &Item) -> Vec<Attachment> {
+    item.fields
+        .iter()
+        .filter(|f| f.kind == FieldKind::Attachment)
+        .filter_map(|f| serde_json::from_str::<Attachment>(&f.value).ok())
+        .filter(|a| a.parts().is_some())
+        .collect()
+}
+
+/// Removes the `index`th attached file from the item, returning it.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if there's no such attachment.
+pub fn remove_attachment(item: &mut Item, index: usize) -> Result<Attachment, AppError> {
+    let position = item
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| {
+            f.kind == FieldKind::Attachment
+                && serde_json::from_str::<Attachment>(&f.value)
+                    .ok()
+                    .is_some_and(|a| a.parts().is_some())
+        })
+        .map(|(i, _)| i)
+        .nth(index)
+        .ok_or(AppError::NotFound)?;
+    let field = item.fields.remove(position);
+    serde_json::from_str(&field.value).map_err(|_| AppError::NotFound)
+}
+
+/// Adds an attached file to the item.
+///
+/// # Errors
+///
+/// Returns [`AppError::InvalidItem`] if the item can't hold another field.
+pub fn add_attachment(item: &mut Item, attachment: &Attachment) -> Result<(), AppError> {
+    if item.fields.len() >= vault_core::MAX_FIELDS {
+        return Err(AppError::InvalidItem);
+    }
+    let value =
+        Zeroizing::new(serde_json::to_string(attachment).map_err(|_| AppError::InvalidItem)?);
+    item.fields.push(Field::new(FieldKind::Attachment, &value));
+    Ok(())
+}
+
+/// The contents of a share link: the item's title and the chosen fields
+/// (numbered as in [`field_at`]), as JSON read by the website:
+/// `{"v":1,"title":…,"fields":[{"label":…,"value":…,"hidden":…}]}`.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] for a field that isn't there, and
+/// [`AppError::InvalidItem`] for a one-time code secret.
+pub fn link_payload(item: &Item, chosen: &[usize]) -> Result<Zeroizing<String>, AppError> {
+    #[derive(serde::Serialize)]
+    struct Shared<'a> {
+        label: &'a str,
+        value: &'a str,
+        hidden: bool,
+    }
+    #[derive(serde::Serialize)]
+    struct Payload<'a> {
+        v: u8,
+        title: &'a str,
+        fields: Vec<Shared<'a>>,
+    }
+    let mut fields = Vec::with_capacity(chosen.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for &index in chosen {
+        if !seen.insert(index) {
+            continue;
+        }
+        let field = field_at(item, index)?;
+        // A one-time code secret would let them make codes for good.
+        if field.kind == FieldKind::TotpSecret {
+            return Err(AppError::InvalidItem);
+        }
+        fields.push(Shared {
+            label: if field.label.is_empty() {
+                shared_label(field.kind)
+            } else {
+                &field.label
+            },
+            value: &field.value,
+            hidden: field.kind.is_concealed(),
+        });
+    }
+    let title = item
+        .fields
+        .iter()
+        .find(|f| f.kind == FieldKind::Title)
+        .map_or("", |f| f.value.as_str());
+    let payload = Payload {
+        v: 1,
+        title,
+        fields,
+    };
+    serde_json::to_string(&payload)
+        .map(Zeroizing::new)
+        .map_err(|_| AppError::InvalidItem)
+}
+
+/// How a field without its own label is named on a share link.
+const fn shared_label(kind: FieldKind) -> &'static str {
+    match kind {
+        FieldKind::Username => "Username",
+        FieldKind::Password => "Password",
+        FieldKind::Url => "Website",
+        FieldKind::Notes => "Notes",
+        FieldKind::CardholderName => "Name on card",
+        FieldKind::CardNumber => "Card number",
+        FieldKind::CardExpiry => "Expiry",
+        FieldKind::CardSecurityCode => "Security code",
+        _ => "Field",
+    }
+}
+
 /// Returns [`AppError::NotFound`] if there is no such field.
 pub fn field_at(item: &Item, index: usize) -> Result<&Field, AppError> {
     let heading = item.fields.iter().position(|f| f.kind == FieldKind::Title);
     item.fields
         .iter()
         .enumerate()
-        .filter(|(i, _)| Some(*i) != heading)
+        .filter(|(i, f)| Some(*i) != heading && in_form(f.kind))
         .map(|(_, f)| f)
         .nth(index)
         .ok_or(AppError::NotFound)
 }
 
-/// Builds an item from the edit form. Empty fields are dropped.
+/// Builds an item from the edit form. Empty fields are dropped. When it
+/// replaces `existing`, the details the form doesn't edit (favourite,
+/// trash, archive, attachments, passkeys) are kept, tags are kept unless
+/// the form gives new ones, and a changed password goes into the history.
 ///
 /// # Errors
 ///
-/// Returns [`AppError::InvalidItem`] for an unknown type or field kind, or
-/// a missing title.
-pub fn build(input: &ItemInput, created_ms: u64, now_ms: u64) -> Result<Item, AppError> {
+/// Returns [`AppError::InvalidItem`] for an unknown type or field kind, a
+/// missing title, or an expiry that isn't a date.
+pub fn build(
+    input: &ItemInput,
+    existing: Option<&Item>,
+    created_ms: u64,
+    now_ms: u64,
+) -> Result<Item, AppError> {
     let item_type = TYPES
         .iter()
         .find(|(n, _)| *n == input.item_type)
@@ -291,12 +520,33 @@ pub fn build(input: &ItemInput, created_ms: u64, now_ms: u64) -> Result<Item, Ap
         }
         fields.push(Field::labelled(kind, f.label.trim(), &f.value));
     }
-    Ok(Item {
+    let mut item = Item {
         item_type,
         created_ms,
         modified_ms: now_ms,
         fields,
-    })
+    };
+    if let Some(old) = existing {
+        let mut kept = old.clone();
+        if let Some(new) = first(&item, FieldKind::Password) {
+            kept.remember_password(new, now_ms);
+        }
+        item.fields.extend(
+            kept.fields
+                .into_iter()
+                .filter(|f| !in_form(f.kind) && (f.kind != FieldKind::Tag || input.tags.is_none())),
+        );
+    }
+    if let Some(tags) = &input.tags {
+        item.set_tags(tags.iter().map(String::as_str));
+    }
+    if let Some(date) = &input.expires {
+        let date = date.trim();
+        if !item.set_expires((!date.is_empty()).then_some(date)) {
+            return Err(AppError::InvalidItem);
+        }
+    }
+    Ok(item)
 }
 
 #[cfg(test)]
@@ -408,8 +658,10 @@ mod tests {
                     value: Zeroizing::new("  ".into()),
                 },
             ],
+            tags: None,
+            expires: None,
         };
-        let item = build(&input, 5, 9)?;
+        let item = build(&input, None, 5, 9)?;
         assert_eq!(item.fields.len(), 2);
         assert_eq!(item.fields.first().map(|f| f.value.as_str()), Some("Mail"));
         assert_eq!(item.created_ms, 5);
@@ -418,8 +670,92 @@ mod tests {
             item_type: "spaceship".into(),
             title: "x".into(),
             fields: vec![],
+            tags: None,
+            expires: None,
         };
-        assert_eq!(build(&bad, 0, 0).err(), Some(AppError::InvalidItem));
+        assert_eq!(build(&bad, None, 0, 0).err(), Some(AppError::InvalidItem));
+        Ok(())
+    }
+
+    #[test]
+    fn share_links_hold_only_the_chosen_fields() -> Result<(), AppError> {
+        let item = login();
+        // Fields are numbered as in the pane: username 0, password 1, URL 2.
+        let payload = link_payload(&item, &[0, 1, 1])?;
+        assert_eq!(
+            payload.as_str(),
+            r#"{"v":1,"title":"Northwind Bank","fields":[{"label":"Username","value":"alex.r@example.com","hidden":false},{"label":"Password","value":"Xq7#vL0o-Wd2!kO1","hidden":true}]}"#
+        );
+        assert!(!link_payload(&item, &[2])?.contains("Xq7#"));
+        assert_eq!(link_payload(&item, &[9]).err(), Some(AppError::NotFound));
+        let mut with_code = login();
+        with_code
+            .fields
+            .push(Field::new(FieldKind::TotpSecret, "JBSWY3DPEHPK3PXP"));
+        assert_eq!(
+            link_payload(&with_code, &[3]).err(),
+            Some(AppError::InvalidItem)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn editing_keeps_what_the_form_doesnt_show() -> Result<(), AppError> {
+        let mut old = login();
+        old.set_favorite(true);
+        old.set_tags(["Bank"]);
+        old.set_trashed(Some(3));
+        old.fields
+            .push(Field::new(FieldKind::PasskeyRpId, "northwind.example"));
+        let input = ItemInput {
+            item_type: "login".into(),
+            title: "Northwind Bank".into(),
+            fields: vec![FieldInput {
+                kind: "password".into(),
+                label: String::new(),
+                value: Zeroizing::new("a-new-password".into()),
+            }],
+            tags: None,
+            expires: None,
+        };
+        let item = build(&input, Some(&old), old.created_ms, 50)?;
+        assert!(item.is_favorite());
+        assert_eq!(item.tags(), vec!["Bank"]);
+        assert_eq!(item.trashed_ms(), Some(3));
+        assert!(item.fields.iter().any(|f| f.kind == FieldKind::PasskeyRpId));
+        assert_eq!(item.password_history(), vec![(50, "Xq7#vL0o-Wd2!kO1")]);
+        // The view and its field numbers leave the kept details out.
+        let shown = view(&ItemId::from_bytes([1; 16]), &item);
+        assert!(shown.fields.iter().all(|f| f.kind == "password"));
+        assert_eq!(shown.password_history, vec![50]);
+        assert_eq!(field_at(&item, 0)?.value.as_str(), "a-new-password");
+        assert_eq!(field_at(&item, 1), Err(AppError::NotFound));
+
+        // New tags from the form replace the old ones.
+        let retag = ItemInput {
+            tags: Some(vec!["Work".into()]),
+            expires: None,
+            ..input
+        };
+        assert_eq!(build(&retag, Some(&old), 0, 60)?.tags(), vec!["Work"]);
+
+        // An expiry is kept, set, cleared, and must be a date.
+        old.set_expires(Some("2027-03-01"));
+        let keep = build(&retag, Some(&old), 0, 70)?;
+        assert_eq!(keep.expires(), Some("2027-03-01"));
+        let mut redate = retag.clone();
+        redate.expires = Some("2027-06-30".into());
+        assert_eq!(
+            build(&redate, Some(&old), 0, 80)?.expires(),
+            Some("2027-06-30")
+        );
+        redate.expires = Some(String::new());
+        assert_eq!(build(&redate, Some(&old), 0, 90)?.expires(), None);
+        redate.expires = Some("next year".into());
+        assert_eq!(
+            build(&redate, Some(&old), 0, 90),
+            Err(AppError::InvalidItem)
+        );
         Ok(())
     }
 }

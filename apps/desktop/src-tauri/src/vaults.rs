@@ -9,13 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
-use client_core::ClientError;
 use client_core::keys::{KeyDirectory, VerifiedKeys};
 use client_core::login::Unlocked;
 use client_core::vaults::{
     VaultReplica, accept_share, create_vault, list_request, receive_list, receive_shares,
     shares_request, written,
 };
+use client_core::{ClientError, Request, Response};
 use serde::{Deserialize, Serialize};
 use vault_core::log::Role;
 use vault_core::transparency::{TreeHead, safety_number};
@@ -32,6 +32,14 @@ use crate::storage::write_atomically;
 /// Most pages a sync follows before giving up on a server that never says
 /// "that's all".
 const MAX_PAGES: usize = 10_000;
+
+/// A vault's first page of log, keys and items, fetched together with the
+/// other vaults' in one round trip before it's synced.
+struct Fetched {
+    log: Response,
+    keys: Response,
+    items: Response,
+}
 
 /// The log key built into this build: `log-key.txt` next to `Cargo.toml`,
 /// written after the server's first deploy. Debug builds can use another
@@ -736,13 +744,25 @@ impl Vaults {
         unlocked: &Unlocked,
         id: VaultId,
     ) -> Result<(), AppError> {
+        self.sync_fetched(transport, unlocked, id, None)
+    }
+
+    /// Syncs vault `id`, starting from `fetched` if its first answers were
+    /// fetched already.
+    fn sync_fetched(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+        id: VaultId,
+        fetched: Option<Fetched>,
+    ) -> Result<(), AppError> {
         let files = self.files.clone();
         let mut replica = self
             .replicas
             .remove(&id)
             .or_else(|| files.load(id, unlocked))
             .unwrap_or_else(|| VaultReplica::new(id));
-        let result = self.sync_replica(transport, unlocked, &mut replica);
+        let result = self.sync_replica(transport, unlocked, &mut replica, fetched);
         if result.is_ok() {
             files.save(&replica, unlocked)?;
         }
@@ -834,7 +854,7 @@ impl Vaults {
             }
             let _ = Self::send_all(transport, &requests)?;
             let mut replica = self.replicas.remove(&id).ok_or(AppError::NotFound)?;
-            let result = self.sync_replica(transport, unlocked, &mut replica);
+            let result = self.sync_replica(transport, unlocked, &mut replica, None);
             if result.is_ok() {
                 self.files.save(&replica, unlocked)?;
             }
@@ -967,33 +987,109 @@ impl Vaults {
         transport: &impl Transport,
         unlocked: &Unlocked,
         replica: &mut VaultReplica,
+        fetched: Option<Fetched>,
     ) -> Result<(), AppError> {
+        // The fetched answers are to the requests this replica makes first,
+        // so they're used in exactly the same order as answers sent for.
+        let (mut log, keys, mut items) = match fetched {
+            Some(f) => (Some(f.log), Some(f.keys), Some(f.items)),
+            None => (None, None, None),
+        };
         let mut more = true;
         for _ in 0..MAX_PAGES {
             if !more {
                 break;
             }
-            more = replica
-                .receive_log(&transport.send(&replica.log_request(unlocked))?)
-                .map_err(vault_error)?;
+            let answer = match log.take() {
+                Some(answer) => answer,
+                None => transport.send(&replica.log_request(unlocked))?,
+            };
+            more = replica.receive_log(&answer).map_err(vault_error)?;
         }
         for author in replica.missing_authors().map_err(vault_error)? {
             let keys = self.lookup(transport, unlocked, &author)?;
             replica.add_author(&keys);
         }
         replica.verify().map_err(vault_error)?;
-        replica
-            .receive_keys(unlocked, &transport.send(&replica.keys_request(unlocked))?)
-            .map_err(vault_error)?;
+        let keys = match keys {
+            Some(answer) => answer,
+            None => transport.send(&replica.keys_request(unlocked))?,
+        };
+        replica.receive_keys(unlocked, &keys).map_err(vault_error)?;
         let mut more = true;
         for _ in 0..MAX_PAGES {
             if !more {
                 break;
             }
-            more = replica
-                .receive_items(&transport.send(&replica.items_request(unlocked))?)
-                .map_err(vault_error)?;
+            let answer = match items.take() {
+                Some(answer) => answer,
+                None => transport.send(&replica.items_request(unlocked))?,
+            };
+            more = replica.receive_items(&answer).map_err(vault_error)?;
         }
+        Ok(())
+    }
+
+    /// The first requests of a sync of each of `ids`: log, keys and items.
+    /// Loads replicas this set doesn't hold yet, so the sync continues
+    /// from the same state the requests were made from.
+    fn first_requests(&mut self, unlocked: &Unlocked, ids: &[VaultId]) -> Vec<Request> {
+        let mut requests = Vec::with_capacity(ids.len().saturating_mul(3));
+        for id in ids {
+            let files = self.files.clone();
+            let replica = self.replicas.entry(*id).or_insert_with(|| {
+                files
+                    .load(*id, unlocked)
+                    .unwrap_or_else(|| VaultReplica::new(*id))
+            });
+            requests.push(replica.log_request(unlocked));
+            requests.push(replica.keys_request(unlocked));
+            requests.push(replica.items_request(unlocked));
+        }
+        requests
+    }
+
+    /// Pairs the answers to [`Self::first_requests`] with their vaults.
+    fn fetched(ids: &[VaultId], answers: Vec<Response>) -> BTreeMap<VaultId, Fetched> {
+        let mut answers = answers.into_iter();
+        ids.iter()
+            .filter_map(|id| {
+                Some((
+                    *id,
+                    Fetched {
+                        log: answers.next()?,
+                        keys: answers.next()?,
+                        items: answers.next()?,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// Syncs `ids`, which the server just listed, fetching the first
+    /// answers of the ones not in `fetched` together, then lists them in
+    /// that order.
+    fn sync_listed(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+        ids: Vec<VaultId>,
+        mut fetched: BTreeMap<VaultId, Fetched>,
+    ) -> Result<(), AppError> {
+        let missing: Vec<VaultId> = ids
+            .iter()
+            .filter(|id| !fetched.contains_key(id))
+            .copied()
+            .collect();
+        if !missing.is_empty() {
+            let requests = self.first_requests(unlocked, &missing);
+            fetched.extend(Self::fetched(&missing, transport.send_many(&requests)?));
+        }
+        for id in &ids {
+            self.sync_fetched(transport, unlocked, *id, fetched.remove(id))?;
+        }
+        self.replicas.retain(|id, _| ids.contains(id));
+        self.order = ids;
         Ok(())
     }
 
@@ -1010,13 +1106,14 @@ impl Vaults {
         transport: &impl Transport,
         unlocked: &Unlocked,
     ) -> Result<(), AppError> {
-        let ids = receive_list(&transport.send(&list_request(unlocked))?).map_err(vault_error)?;
-        for id in &ids {
-            self.sync_one(transport, unlocked, *id)?;
-        }
-        self.replicas.retain(|id, _| ids.contains(id));
-        self.order = ids;
-        Ok(())
+        let known = self.order.clone();
+        let mut requests = vec![list_request(unlocked)];
+        requests.extend(self.first_requests(unlocked, &known));
+        let mut answers = transport.send_many(&requests)?.into_iter();
+        let list = answers.next().ok_or(AppError::Internal)?;
+        let ids = receive_list(&list).map_err(vault_error)?;
+        let fetched = Self::fetched(&known, answers.collect());
+        self.sync_listed(transport, unlocked, ids, fetched)
     }
 
     /// Syncs every vault the account can read. A new account gets its
@@ -1031,13 +1128,44 @@ impl Vaults {
         transport: &impl Transport,
         unlocked: &Unlocked,
     ) -> Result<(), AppError> {
-        self.accept_shares(transport, unlocked)?;
-        let ids = receive_list(&transport.send(&list_request(unlocked))?).map_err(vault_error)?;
-        for id in &ids {
-            self.sync_one(transport, unlocked, *id)?;
-        }
-        self.replicas.retain(|id, _| ids.contains(id));
-        self.order = ids;
+        self.sync_with(transport, unlocked, &[]).map(drop)
+    }
+
+    /// [`Self::sync`], also sending the reads `extra` in the same round
+    /// trip, and returning their answers.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::sync`].
+    pub fn sync_with(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+        extra: &[Request],
+    ) -> Result<Vec<Response>, AppError> {
+        // One round trip for the usual sync: new shares, the vault list,
+        // each known vault's first answers, and the caller's reads.
+        let known = self.order.clone();
+        let mut requests = vec![shares_request(unlocked), list_request(unlocked)];
+        requests.extend_from_slice(extra);
+        requests.extend(self.first_requests(unlocked, &known));
+        let mut answers = transport.send_many(&requests)?.into_iter();
+        let (Some(shares), Some(list)) = (answers.next(), answers.next()) else {
+            return Err(AppError::Internal);
+        };
+        let extra_answers: Vec<Response> = answers.by_ref().take(extra.len()).collect();
+        let mut fetched = Self::fetched(&known, answers.collect());
+
+        let (ids, fetched) = if self.accept_shares(transport, unlocked, &shares)? {
+            // A share was just accepted: its keys and the list may have
+            // changed since they were fetched.
+            fetched.clear();
+            let list = transport.send(&list_request(unlocked))?;
+            (receive_list(&list).map_err(vault_error)?, fetched)
+        } else {
+            (receive_list(&list).map_err(vault_error)?, fetched)
+        };
+        self.sync_listed(transport, unlocked, ids, fetched)?;
 
         // Every account has a vault of its own; a new one gets it here.
         let me = *unlocked.session.account_id();
@@ -1052,7 +1180,8 @@ impl Vaults {
             self.order.retain(|v| *v != id);
             self.order.insert(0, id);
         }
-        self.flush(transport, unlocked)
+        self.flush(transport, unlocked)?;
+        Ok(extra_answers)
     }
 
     /// Self-monitoring (spec section 9.5): checks, at most once a day, that
@@ -1170,14 +1299,16 @@ impl Vaults {
     /// Accepts vault keys others have shared with this account. Each share
     /// must be signed by its sender's keys from key transparency; shares
     /// that fail are skipped, since anyone could send one.
+    /// Accepts new shares from the answer to `shares_request`. Returns
+    /// whether any was accepted.
     fn accept_shares(
         &mut self,
         transport: &impl Transport,
         unlocked: &Unlocked,
-    ) -> Result<(), AppError> {
+        answer: &Response,
+    ) -> Result<bool, AppError> {
         let me = *unlocked.session.account_id();
-        let shares =
-            receive_shares(&transport.send(&shares_request(unlocked))?).map_err(vault_error)?;
+        let shares = receive_shares(answer).map_err(vault_error)?;
         let mut accepted = self.files.load_accepted();
         let before = accepted.len();
         for (info, share) in shares {
@@ -1199,10 +1330,11 @@ impl Vaults {
             written(&transport.send(&request)?).map_err(vault_error)?;
             accepted.insert(tag);
         }
-        if accepted.len() != before {
-            self.files.save_accepted(&accepted)?;
+        if accepted.len() == before {
+            return Ok(false);
         }
-        Ok(())
+        self.files.save_accepted(&accepted)?;
+        Ok(true)
     }
 
     /// Looks someone up for sharing a vault: checks their keys through key
@@ -1455,7 +1587,10 @@ impl Vaults {
                 VaultSummary {
                     id: wire::b64(id.as_bytes()),
                     name,
-                    items: self.items(id).map(|i| i.len()).unwrap_or_default(),
+                    items: self
+                        .items(id)
+                        .map(|i| i.iter().filter(|(_, item)| item.is_active()).count())
+                        .unwrap_or_default(),
                     writable: matches!(role, Some(Role::Owner | Role::Editor)),
                     owner: role == Some(Role::Owner),
                     shared: replica.state().is_some_and(|s| s.members.len() > 1),

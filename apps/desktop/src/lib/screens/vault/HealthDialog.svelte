@@ -14,7 +14,7 @@
     onclose: () => void;
   } = $props();
 
-  type Kind = "leaked" | "reused" | "weak" | "two_step";
+  type Kind = "leaked" | "reused" | "weak" | "due" | "two_step";
   let health = $state<Health | null>(null);
   let checking = $state(false);
   let error = $state("");
@@ -38,7 +38,23 @@
   });
 
   const has = (f: HealthFinding, k: Kind) =>
-    k === "leaked" ? f.leaked !== null && f.leaked > 0 : k === "reused" ? f.reused > 0 : k === "weak" && f.weak;
+    k === "leaked"
+      ? f.leaked !== null && f.leaked > 0
+      : k === "reused"
+        ? f.reused > 0
+        : k === "due"
+          ? f.due !== null
+          : k === "weak" && f.weak;
+  /** "Change by 3 Mar" or "Was due 3 Mar". */
+  function dueText(f: HealthFinding): string {
+    if (!f.due) return "";
+    const day = new Date(`${f.due}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    return f.overdue ? `Was due ${day} · ` : `Change by ${day} · `;
+  }
+  /** Findings that count against the score; reminders not yet due don't. */
+  const problems = $derived(
+    health?.findings.filter((f) => f.weak || f.reused > 0 || f.leaked !== null || f.overdue).length ?? 0,
+  );
   const count = (k: Kind) =>
     k === "two_step" ? (health?.two_step.length ?? 0) : (health?.findings.filter((f) => has(f, k)).length ?? 0);
   /** Rows for the chosen kind, in one shape. */
@@ -47,12 +63,19 @@
       ? (health?.two_step.map((t) => ({ vault: t.vault, item: t.item, title: t.title, sub: t.site, leaked: null })) ?? [])
       : (health?.findings
           .filter((f) => has(f, kind))
-          .map((f) => ({ vault: f.vault, item: f.item, title: f.title, sub: f.subtitle || f.vault_name, leaked: f.leaked })) ?? []),
+          .map((f) => ({
+            vault: f.vault,
+            item: f.item,
+            title: f.title,
+            sub: (kind === "due" ? dueText(f) : "") + (f.subtitle || f.vault_name),
+            leaked: f.leaked,
+          })) ?? []),
   );
   const KINDS: { id: Kind; title: string; why: string }[] = [
     { id: "leaked", title: "Leaked", why: "Seen in known data breaches. Change these first." },
     { id: "reused", title: "Reused", why: "If one site is breached, attackers try the same password on the others." },
     { id: "weak", title: "Weak", why: "Short or easy to guess. A generated password is much stronger." },
+    { id: "due", title: "Due", why: "Logins you asked to change by a date that has come, or comes within 30 days." },
     {
       id: "two_step",
       title: "Two-step available",
@@ -83,7 +106,7 @@
         <span class="verdict">{checking && !health ? "Checking…" : verdict}</span>
         {#if health}
           <span class="small">
-            {health.findings.length} of {health.logins} logins need attention.{checking
+            {problems} of {health.logins} logins need attention.{checking
               ? " Checking for leaks…"
               : health.leaks_checked
                 ? ""
@@ -96,7 +119,7 @@
     {#if error}<p class="note" role="alert"><Icon name="alert" />{error}</p>{/if}
 
     <div class="tabs" role="tablist" aria-label="Kind">
-      {#each KINDS as k (k.id)}
+      {#each KINDS.filter((k) => k.id !== "due" || count("due") > 0 || kind === "due") as k (k.id)}
         <button type="button" role="tab" class="tab" aria-selected={kind === k.id} onclick={() => (kind = k.id)}>
           {k.title}<span class="n" class:bad={k.id === "leaked" && count(k.id) > 0}>{count(k.id)}</span>
         </button>

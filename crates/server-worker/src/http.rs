@@ -86,6 +86,32 @@ pub enum Route {
     EmergencyDeny(AccountId),
     /// `GET /v1/emergency/{owner_id}`
     EmergencyRelease(AccountId),
+    /// `POST /v1/batch`
+    Batch,
+    /// `GET /v1/sessions`
+    Sessions,
+    /// `DELETE /v1/sessions`: every session but this one.
+    SessionsEndOthers,
+    /// `DELETE /v1/sessions/{id}`, by the hash of its token.
+    SessionEnd([u8; 32]),
+    /// `POST /v1/links`
+    LinkCreate,
+    /// `GET /v1/links`
+    Links,
+    /// `DELETE /v1/links/{id}`
+    LinkDelete([u8; 16]),
+    /// `POST /v1/links/{id}/open`: no session; anyone with the link.
+    LinkOpen([u8; 16]),
+    /// `GET /v1/version`: no session.
+    Version,
+    /// `POST /v1/vaults/{id}/files`
+    FileCreate(VaultId),
+    /// `PUT /v1/vaults/{id}/files/{file}/{n}`
+    FilePiecePut(VaultId, [u8; 16], u64),
+    /// `GET /v1/vaults/{id}/files/{file}/{n}`
+    FilePieceGet(VaultId, [u8; 16], u64),
+    /// `DELETE /v1/vaults/{id}/files/{file}`
+    FileDelete(VaultId, [u8; 16]),
     /// An endpoint of spec section 12 that this version does not serve yet.
     NotImplemented,
 }
@@ -123,6 +149,12 @@ pub fn route(method: &str, path: &str) -> Result<Route, ApiError> {
         ("PUT", "/v1/emergency") => Some(Route::EmergencyPut),
         ("DELETE", "/v1/emergency") => Some(Route::EmergencyDelete),
         ("GET", "/v1/emergency") => Some(Route::EmergencyStatus),
+        ("POST", "/v1/batch") => Some(Route::Batch),
+        ("GET", "/v1/sessions") => Some(Route::Sessions),
+        ("DELETE", "/v1/sessions") => Some(Route::SessionsEndOthers),
+        ("POST", "/v1/links") => Some(Route::LinkCreate),
+        ("GET", "/v1/version") => Some(Route::Version),
+        ("GET", "/v1/links") => Some(Route::Links),
         _ => None,
     };
     if let Some(r) = fixed {
@@ -141,6 +173,16 @@ pub fn route(method: &str, path: &str) -> Result<Route, ApiError> {
         ("POST", ["", "v1", "vaults", id, "log"]) => Ok(Route::LogAppend(vault(id)?)),
         ("GET", ["", "v1", "vaults", id, "log"]) => Ok(Route::LogRead(vault(id)?)),
         ("GET", ["", "v1", "vaults", id, "items"]) => Ok(Route::Items(vault(id)?)),
+        ("POST", ["", "v1", "vaults", id, "files"]) => Ok(Route::FileCreate(vault(id)?)),
+        ("PUT", ["", "v1", "vaults", id, "files", file, n]) => {
+            Ok(Route::FilePiecePut(vault(id)?, path_id(file)?, piece(n)?))
+        }
+        ("GET", ["", "v1", "vaults", id, "files", file, n]) => {
+            Ok(Route::FilePieceGet(vault(id)?, path_id(file)?, piece(n)?))
+        }
+        ("DELETE", ["", "v1", "vaults", id, "files", file]) => {
+            Ok(Route::FileDelete(vault(id)?, path_id(file)?))
+        }
         ("PUT", ["", "v1", "vaults", id, "keys"]) => Ok(Route::VaultKeyPut(vault(id)?)),
         ("GET", ["", "v1", "vaults", id, "keys"]) => Ok(Route::VaultKeys(vault(id)?)),
         ("POST", ["", "v1", "emergency", id, "request"]) => {
@@ -149,11 +191,83 @@ pub fn route(method: &str, path: &str) -> Result<Route, ApiError> {
         ("POST", ["", "v1", "emergency", id, "deny"]) => {
             Ok(Route::EmergencyDeny(AccountId::from_bytes(path_id(id)?)))
         }
+        ("DELETE", ["", "v1", "links", id]) => Ok(Route::LinkDelete(
+            wire::unb64_array(id).ok_or(ApiError::NotFound)?,
+        )),
+        ("POST", ["", "v1", "links", id, "open"]) => Ok(Route::LinkOpen(
+            wire::unb64_array(id).ok_or(ApiError::NotFound)?,
+        )),
+        ("DELETE", ["", "v1", "sessions", id]) => Ok(Route::SessionEnd(
+            wire::unb64_array(id).ok_or(ApiError::NotFound)?,
+        )),
         ("GET", ["", "v1", "emergency", id]) => {
             Ok(Route::EmergencyRelease(AccountId::from_bytes(path_id(id)?)))
         }
         _ => Err(ApiError::NotFound),
     }
+}
+
+impl Route {
+    /// Whether a `POST /v1/batch` may include it: reads with a session that
+    /// change nothing (spec section 12.7). Not enrolment downloads, which
+    /// delete what they read, nor releases, which start a session.
+    #[must_use]
+    pub const fn batchable(&self) -> bool {
+        matches!(
+            self,
+            Self::KeySet
+                | Self::AccountKeys(_)
+                | Self::OwnLeaves
+                | Self::Vaults
+                | Self::LogRead(_)
+                | Self::Items(_)
+                | Self::VaultKeys(_)
+                | Self::Shares
+                | Self::EmergencyStatus
+                | Self::Sessions
+                | Self::FilePieceGet(..)
+        )
+    }
+}
+
+/// Most characters kept of a device label.
+const MAX_DEVICE_CHARS: usize = 64;
+
+/// A device label from a BlackBoxus app's User-Agent: its platform and
+/// version, such as `Android · BlackBoxus 0.3.0`. Anything else gives an
+/// empty label, so nothing a client sends is stored beyond that shape.
+#[must_use]
+pub fn device_label(user_agent: Option<&str>) -> String {
+    let Some(agent) = user_agent.map(str::trim) else {
+        return String::new();
+    };
+    let clean = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ' '))
+            .take(24)
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    };
+    // "BlackBoxus/0.3.0 (Android)", from 0.3 on.
+    if let Some(rest) = agent.strip_prefix("BlackBoxus/") {
+        let (version, platform) = match rest.split_once(" (") {
+            Some((v, p)) => (v, p.trim_end_matches(')')),
+            None => (rest, ""),
+        };
+        let (version, platform) = (clean(version), clean(platform));
+        let label = if platform.is_empty() {
+            format!("BlackBoxus {version}")
+        } else {
+            format!("{platform} · BlackBoxus {version}")
+        };
+        return label.chars().take(MAX_DEVICE_CHARS).collect();
+    }
+    // "BlackBoxus-Desktop/0.2.1", from earlier versions on every platform.
+    if let Some(version) = agent.strip_prefix("BlackBoxus-Desktop/") {
+        return format!("BlackBoxus {}", clean(version));
+    }
+    String::new()
 }
 
 /// An error answer (spec section 12.3).
@@ -306,6 +420,14 @@ pub fn path_id(text: &str) -> Result<[u8; 16], ApiError> {
     unb64_array(text).map_err(|_| ApiError::NotFound)
 }
 
+/// A piece number in a path: digits only, no leading zeros.
+fn piece(text: &str) -> Result<u64, ApiError> {
+    if text.is_empty() || text.len() > 3 || (text.len() > 1 && text.starts_with('0')) {
+        return Err(ApiError::NotFound);
+    }
+    text.parse().map_err(|_| ApiError::NotFound)
+}
+
 fn vault(text: &str) -> Result<VaultId, ApiError> {
     path_id(text).map(VaultId::from_bytes)
 }
@@ -382,6 +504,27 @@ pub const LOGIN_FAILURES: Limit = Limit {
     window_ms: MINUTES_15,
 };
 /// Enrolment downloads, per client IP address.
+/// `links/{id}/open`, per IP address.
+pub const LINK_OPEN_PER_IP: Limit = Limit {
+    name: "link-ip",
+    max: 60,
+    window_ms: MINUTES_15,
+};
+/// Largest sealed attached file: 5 MiB, its nonce and tag (spec 6.11).
+pub const MAX_FILE_SEALED: u64 = (5 << 20) + 40;
+/// Attached files' total size per account, counted against the uploader.
+pub const MAX_FILES_PER_ACCOUNT: u64 = 50 << 20;
+/// Live share links an account may have at once.
+pub const MAX_LINKS: u64 = 100;
+/// Longest a share link may last: 30 days.
+pub const MAX_LINK_MS: u64 = 30 * 86_400_000;
+/// Most openings a share link may allow.
+pub const MAX_LINK_VIEWS: u32 = 100;
+/// Largest sealed share link: 32 KiB of payload, its nonce and tag.
+pub const MAX_LINK_SEALED: usize = 32 * 1024 + 28;
+/// The website, the only page allowed to open share links from a browser.
+pub const LINK_ORIGIN: &str = "https://blackboxus.pages.dev";
+/// `enrolment/{id}` downloads, per IP address.
 pub const ENROLMENT_PER_IP: Limit = Limit {
     name: "enrol-ip",
     max: 20,
@@ -477,6 +620,64 @@ mod tests {
         let owner_text = wire::b64(owner.as_bytes());
         assert_eq!(route("PUT", "/v1/emergency"), Ok(Route::EmergencyPut));
         assert_eq!(route("GET", "/v1/emergency"), Ok(Route::EmergencyStatus));
+        assert_eq!(route("POST", "/v1/batch"), Ok(Route::Batch));
+        assert_eq!(route("GET", "/v1/sessions"), Ok(Route::Sessions));
+        assert_eq!(
+            route("DELETE", "/v1/sessions"),
+            Ok(Route::SessionsEndOthers)
+        );
+        assert_eq!(route("POST", "/v1/links"), Ok(Route::LinkCreate));
+        assert_eq!(route("GET", "/v1/version"), Ok(Route::Version));
+        assert_eq!(route("GET", "/v1/links"), Ok(Route::Links));
+        let link = "AAECAwQFBgcICQoLDA0ODw";
+        assert_eq!(
+            route("POST", &format!("/v1/links/{link}/open")),
+            Ok(Route::LinkOpen(core::array::from_fn(|i| i as u8)))
+        );
+        assert_eq!(
+            route("DELETE", &format!("/v1/links/{link}")),
+            Ok(Route::LinkDelete(core::array::from_fn(|i| i as u8)))
+        );
+        let file = "AAECAwQFBgcICQoLDA0ODw";
+        let vault_id = VaultId::from_bytes(core::array::from_fn(|i| i as u8));
+        let file_id: [u8; 16] = core::array::from_fn(|i| i as u8);
+        assert_eq!(
+            route("POST", &format!("/v1/vaults/{file}/files")),
+            Ok(Route::FileCreate(vault_id))
+        );
+        assert_eq!(
+            route("PUT", &format!("/v1/vaults/{file}/files/{file}/20")),
+            Ok(Route::FilePiecePut(vault_id, file_id, 20))
+        );
+        assert_eq!(
+            route("GET", &format!("/v1/vaults/{file}/files/{file}/0")),
+            Ok(Route::FilePieceGet(vault_id, file_id, 0))
+        );
+        assert_eq!(
+            route("DELETE", &format!("/v1/vaults/{file}/files/{file}")),
+            Ok(Route::FileDelete(vault_id, file_id))
+        );
+        for bad in ["01", "-1", "1000", "x", ""] {
+            assert_eq!(
+                route("GET", &format!("/v1/vaults/{file}/files/{file}/{bad}")),
+                Err(ApiError::NotFound),
+                "{bad}"
+            );
+        }
+        // Opening is a POST, so link previews and caches never use it up.
+        assert_eq!(
+            route("GET", &format!("/v1/links/{link}/open")),
+            Err(ApiError::NotFound)
+        );
+        let hash = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        assert_eq!(
+            route("DELETE", &format!("/v1/sessions/{hash}")),
+            Ok(Route::SessionEnd(core::array::from_fn(|i| i as u8)))
+        );
+        assert_eq!(
+            route("DELETE", "/v1/sessions/AAEC"),
+            Err(ApiError::NotFound)
+        );
         assert_eq!(
             route("POST", &format!("/v1/emergency/{owner_text}/request")),
             Ok(Route::EmergencyRequest(owner))
@@ -509,6 +710,60 @@ mod tests {
             ("DELETE", "/v1/enrolment/AAECAwQFBgcICQoLDA0ODw"),
         ] {
             assert_eq!(route(m, p), Err(ApiError::NotFound), "{m} {p}");
+        }
+    }
+
+    #[test]
+    fn device_labels_keep_only_platform_and_version() {
+        assert_eq!(
+            device_label(Some("BlackBoxus/0.3.0 (Android)")),
+            "Android · BlackBoxus 0.3.0"
+        );
+        assert_eq!(
+            device_label(Some("BlackBoxus/0.3.0 (Windows)")),
+            "Windows · BlackBoxus 0.3.0"
+        );
+        assert_eq!(
+            device_label(Some("BlackBoxus-Desktop/0.2.1")),
+            "BlackBoxus 0.2.1"
+        );
+        assert_eq!(device_label(Some("Mozilla/5.0 (X11; Linux)")), "");
+        assert_eq!(device_label(None), "");
+        // Nothing else a client writes is kept.
+        assert_eq!(
+            device_label(Some(
+                "BlackBoxus/1<script> (Alex's <b>phone</b> with a very long name indeed)"
+            )),
+            "Alexs bphoneb with a ver · BlackBoxus 1script"
+        );
+    }
+
+    #[test]
+    fn only_plain_reads_are_batched() {
+        let id = "AAECAwQFBgcICQoLDA0ODw";
+        for (method, path) in [
+            ("GET", "/v1/vaults".to_string()),
+            ("GET", "/v1/shares".to_string()),
+            ("GET", "/v1/keyset".to_string()),
+            ("GET", "/v1/emergency".to_string()),
+            ("GET", "/v1/accounts/self/leaves".to_string()),
+            ("GET", format!("/v1/accounts/{id}/keys")),
+            ("GET", format!("/v1/vaults/{id}/log")),
+            ("GET", format!("/v1/vaults/{id}/items")),
+            ("GET", format!("/v1/vaults/{id}/keys")),
+        ] {
+            assert!(route(method, &path).unwrap().batchable(), "{path}");
+        }
+        for (method, path) in [
+            ("GET", format!("/v1/enrolment/{id}")),
+            ("GET", format!("/v1/emergency/{id}")),
+            ("POST", "/v1/batch".to_string()),
+            ("POST", "/v1/logout".to_string()),
+            ("POST", format!("/v1/vaults/{id}/log")),
+            ("PUT", format!("/v1/vaults/{id}/keys")),
+            ("POST", "/v1/prelogin".to_string()),
+        ] {
+            assert!(!route(method, &path).unwrap().batchable(), "{path}");
         }
     }
 

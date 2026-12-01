@@ -24,6 +24,7 @@
     onsync,
     ondeny,
     onlock,
+    onemptytrash,
   }: {
     vault: VaultSummary | null;
     items: ItemSummary[];
@@ -46,18 +47,57 @@
     /** Items changed both here and elsewhere. */
     conflicts?: number;
     onconflicts: () => void;
+    /** Deletes everything in the trash for good. */
+    onemptytrash: () => Promise<void>;
   } = $props();
 
-  type Filter = "all" | "login" | "card" | "note" | "code";
-  const FILTERS: { id: Filter; label: string }[] = [
+  // What's listed: a type, favourites, a tag (`#name`), or the archive or
+  // trash. Only the first chips are always there; the rest appear once
+  // something is in them.
+  type Filter = string;
+  let filter = $state<Filter>("all");
+  let query = $state("");
+
+  const active = $derived(items.filter((i) => i.trashed_ms === null && i.archived_ms === null));
+  const archived = $derived(items.filter((i) => i.trashed_ms === null && i.archived_ms !== null));
+  const trashed = $derived(items.filter((i) => i.trashed_ms !== null));
+  const tags = $derived(
+    [...new Set(active.flatMap((i) => i.tags))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
+  );
+  const filters = $derived([
     { id: "all", label: "All" },
+    ...(active.some((i) => i.favorite) ? [{ id: "favorite", label: "Favourites" }] : []),
     { id: "login", label: "Logins" },
     { id: "card", label: "Cards" },
     { id: "note", label: "Notes" },
     { id: "code", label: "Codes" },
-  ];
-  let filter = $state<Filter>("all");
-  let query = $state("");
+    ...tags.map((t) => ({ id: `#${t}`, label: `# ${t}` })),
+    ...(archived.length > 0 ? [{ id: "archive", label: `Archive · ${archived.length}` }] : []),
+    ...(trashed.length > 0 ? [{ id: "trash", label: `Trash · ${trashed.length}` }] : []),
+  ]);
+  // A filter whose chip went away (the last favourite, say) falls back to All.
+  $effect(() => {
+    if (!filters.some((f) => f.id === filter)) filter = "all";
+  });
+
+  type Sort = "recent" | "name";
+  let sort = $state<Sort>("recent");
+
+  let confirmEmpty = $state(false);
+  let emptying = $state(false);
+  async function empty() {
+    if (!confirmEmpty) {
+      confirmEmpty = true;
+      return;
+    }
+    emptying = true;
+    try {
+      await onemptytrash();
+    } finally {
+      emptying = false;
+      confirmEmpty = false;
+    }
+  }
 
   const ICON: Partial<Record<ItemType, IconName>> = {
     note: "note",
@@ -65,16 +105,27 @@
     api: "api",
   };
 
-  const shown = $derived(
-    [...items]
-      .filter(
-        (i) =>
-          (filter === "all" || (filter === "code" ? i.has_code : i.type === filter)) &&
-          (query.trim() === "" ||
-            `${i.title} ${i.subtitle}`.toLowerCase().includes(query.trim().toLowerCase())),
-      )
-      .sort((a, b) => b.modified_ms - a.modified_ms),
-  );
+  function inFilter(i: ItemSummary): boolean {
+    if (filter === "all") return true;
+    if (filter === "favorite") return i.favorite;
+    if (filter === "code") return i.has_code;
+    if (filter.startsWith("#")) return i.tags.includes(filter.slice(1));
+    return i.type === filter;
+  }
+
+  const shown = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    const base = filter === "trash" ? trashed : filter === "archive" ? archived : active.filter(inFilter);
+    const found = base.filter(
+      (i) => q === "" || `${i.title} ${i.subtitle} ${i.tags.join(" ")}`.toLowerCase().includes(q),
+    );
+    return found.sort((a, b) =>
+      sort === "name"
+        ? a.title.localeCompare(b.title, undefined, { sensitivity: "base" })
+        : // Favourites first in All; otherwise newest first.
+          (filter === "all" ? Number(b.favorite) - Number(a.favorite) : 0) || b.modified_ms - a.modified_ms,
+    );
+  });
 
   // A long press opens the item's actions.
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
@@ -126,12 +177,12 @@
     <input
       class="q"
       type="search"
-      placeholder={`Search ${items.length} ${items.length === 1 ? "item" : "items"}`}
+      placeholder={`Search ${active.length} ${active.length === 1 ? "item" : "items"}`}
       bind:value={query}
     />
   </label>
   <div class="chips" role="group" aria-label="Show">
-    {#each FILTERS as f (f.id)}
+    {#each filters as f (f.id)}
       <button type="button" class="chip" class:on={filter === f.id} aria-pressed={filter === f.id} onclick={() => (filter = f.id)}>
         {f.label}
       </button>
@@ -191,8 +242,33 @@
     </div>
   {/if}
 
+  {#if filter === "trash"}
+    <div class="note">
+      <span>Items in the trash are deleted for good 30 days after they were moved here. Press and hold one to restore it.</span>
+      {#if writable}
+        <button type="button" class="again" onclick={empty} disabled={emptying}>
+          {emptying ? "Emptying…" : confirmEmpty ? "Tap again: this can't be undone" : "Empty the trash"}
+        </button>
+      {/if}
+    </div>
+  {:else if filter === "archive"}
+    <div class="note">
+      <span>Archived items are kept and synced, but not listed in the vault or offered for autofill.</span>
+    </div>
+  {/if}
+
   {#if shown.length > 0}
-    <p class="label">{query.trim() ? "Matches" : "Recently changed"}</p>
+    <div class="labelrow">
+      <p class="label">{query.trim() ? "Matches" : sort === "name" ? "By name" : "Recently changed"}</p>
+      <button
+        type="button"
+        class="sortby"
+        aria-label={sort === "name" ? "Sort by recently changed" : "Sort by name"}
+        onclick={() => (sort = sort === "name" ? "recent" : "name")}
+      >
+        {sort === "name" ? "Sort: A–Z" : "Sort: Recent"}
+      </button>
+    </div>
     {#each shown as item (item.id)}
       <div
         class="row"
@@ -221,7 +297,7 @@
           {/if}
         </span>
         <span class="text">
-          <span class="title">{item.title}</span>
+          <span class="title">{#if item.favorite}<span class="fav" aria-label="Favourite">★</span>{/if}{item.title}</span>
           <span class="sub">{item.subtitle}{item.has_code ? " · one-time code on" : ""}</span>
         </span>
         {#if item.pending}
@@ -230,7 +306,7 @@
             {item.pending === "new" ? "New" : item.pending === "edited" ? "Edited" : "Conflict"}
           </span>
         {/if}
-        {#if item.type === "login" || item.type === "card"}
+        {#if (item.type === "login" || item.type === "card") && filter !== "trash"}
           <button
             type="button"
             class="copy"
@@ -250,7 +326,11 @@
     {/each}
   {:else if !syncing}
     <div class="empty">
-      {#if items.length === 0}
+      {#if filter === "trash"}
+        <p class="etext">The trash is empty.</p>
+      {:else if filter === "archive"}
+        <p class="etext">Nothing is archived.</p>
+      {:else if active.length === 0}
         <span class="ebadge"><Icon name="vault" size={30} /></span>
         <p class="etext">Nothing in {vault?.name ?? "this vault"} yet.</p>
         {#if writable}<button type="button" class="ebtn" onclick={onadd}>Add your first item</button>{/if}
@@ -261,7 +341,7 @@
   {/if}
 </main>
 
-{#if writable}
+{#if writable && filter !== "trash" && filter !== "archive"}
   <button type="button" class="fab" aria-label="Add an item" onclick={onadd}>
     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
   </button>
@@ -318,6 +398,35 @@
     to {
       transform: rotate(360deg);
     }
+  }
+  .labelrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .sortby {
+    border: 0;
+    background: none;
+    color: #a1a1aa;
+    font: 500 13px "DM Sans Variable", sans-serif;
+    padding: 8px 4px;
+  }
+  .fav {
+    color: #ff6a1a;
+    margin-right: 6px;
+  }
+  .note {
+    margin: 4px 0 8px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: #151517;
+    color: #a1a1aa;
+    font-size: 14px;
+    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
   }
   .lock {
     width: 44px;

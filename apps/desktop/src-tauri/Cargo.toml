@@ -48,6 +48,14 @@ vault-core = { version = "0.2.1", path = "../../../crates/vault-core" }
 wire = { version = "0.2.1", path = "../../../crates/wire" }
 zeroize = { version = "1.9", features = ["serde"] }
 zxcvbn = "3.1.1"
+# Reading KeePass (.kdbx) and 1Password (.1pux) files to import.
+aes = "0.9.4"
+cbc = { version = "0.2.1", features = ["zeroize"] }
+chacha20 = "0.10.2"
+salsa20 = "0.11.0"
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+flate2 = "1.1.11"
+quick-xml = "0.42.0"
 
 # The browser extension, the system clipboard and single-instance launches
 # exist only on desktops.

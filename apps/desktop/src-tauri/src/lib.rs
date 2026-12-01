@@ -29,8 +29,10 @@ mod health;
 mod hello;
 pub mod http;
 mod import;
+mod import_apps;
 mod importer;
 mod items;
+mod keepass;
 mod live;
 mod pending;
 #[cfg(mobile)]
@@ -122,6 +124,22 @@ pub fn run() -> Result<(), StartError> {
             commands::lock,
             commands::sync_vaults,
             commands::local_vaults,
+            commands::reveal_old_password,
+            commands::copy_old_password,
+            commands::mark_item,
+            commands::empty_trash,
+            commands::list_devices,
+            commands::check_for_update,
+            commands::open_download_page,
+            commands::add_attachment,
+            commands::save_attachment,
+            commands::remove_attachment,
+            commands::create_share_link,
+            commands::list_share_links,
+            commands::delete_share_link,
+            commands::sign_out_device,
+            commands::sign_out_other_devices,
+            commands::purge_old_trash,
             commands::export_vaults,
             commands::import_open_export,
             commands::list_items,

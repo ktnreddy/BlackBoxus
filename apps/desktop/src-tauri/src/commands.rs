@@ -243,7 +243,7 @@ fn item_id(text: &str) -> Result<ItemId, AppError> {
         .ok_or(AppError::NotFound)
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -281,11 +281,13 @@ pub(crate) async fn sync_vaults(app: AppHandle) -> Result<Synced, AppError> {
         let _gate = state.sync_gate();
         let (id, unlocked, mut synced) =
             state.read_session(|s| Ok((s.id, s.unlocked.clone(), s.vaults.for_sync())))?;
-        let offline = match synced.sync(&state.transport, &unlocked) {
-            Ok(()) => false,
+        // The trusted contact's status is read in the same round trip.
+        let extra = [crate::trusted::emergency_status_request(&unlocked)];
+        let (offline, status) = match synced.sync_with(&state.transport, &unlocked, &extra) {
+            Ok(answers) => (false, answers.into_iter().next()),
             Err(AppError::Offline) => {
                 synced.load_local(&unlocked);
-                true
+                (true, None)
             }
             Err(e) => return Err(e),
         };
@@ -300,15 +302,13 @@ pub(crate) async fn sync_vaults(app: AppHandle) -> Result<Synced, AppError> {
         };
         // A pending request from the trusted contact is shown on every
         // sync, so the owner can deny it in time (spec section 11.6).
-        let emergency_request = if offline {
-            None
-        } else {
-            match crate::trusted::emergency_status(&state.transport, &unlocked) {
-                Ok(status) => crate::trusted::EmergencyView::from(&status)
+        let emergency_request = match status {
+            None => None,
+            Some(answer) => {
+                let status = crate::trusted::read_emergency_status(&unlocked, &answer)?;
+                crate::trusted::EmergencyView::from(&status)
                     .contact
-                    .filter(|c| c.stage == "requested"),
-                Err(AppError::Offline) => None,
-                Err(e) => return Err(e),
+                    .filter(|c| c.stage == "requested")
             }
         };
         state.set_offline(offline);
@@ -458,6 +458,441 @@ pub(crate) fn copy_field(
     state.clipboard.copy(value)
 }
 
+/// An old password of a login (its history, newest first), shown.
+#[tauri::command]
+pub(crate) fn reveal_old_password(
+    state: State<'_, AppState>,
+    vault: String,
+    item: String,
+    index: usize,
+    owner: Option<String>,
+) -> Result<Zeroizing<String>, AppError> {
+    let (id, item_id) = (vault_id(&vault)?, item_id(&item)?);
+    state.read_session(|s| {
+        let item = vaults_of(s, owner.as_deref())?.item(&id, &item_id)?;
+        let history = item.password_history();
+        let (_, value) = history.get(index).ok_or(AppError::NotFound)?;
+        Ok(Zeroizing::new((*value).to_owned()))
+    })
+}
+
+/// Copies an old password of a login, like [`copy_field`].
+#[tauri::command]
+pub(crate) fn copy_old_password(
+    state: State<'_, AppState>,
+    vault: String,
+    item: String,
+    index: usize,
+    owner: Option<String>,
+) -> Result<(), AppError> {
+    let value = reveal_old_password(state.clone(), vault, item, index, owner)?;
+    state.clipboard.copy(value)
+}
+
+/// Saves `item`, sending it now or, offline, keeping it until online.
+fn store(
+    state: &AppState,
+    s: &mut crate::state::Session,
+    offline: bool,
+    id: vault_core::VaultId,
+    existing: Option<vault_core::ItemId>,
+    item: &vault_core::Item,
+) -> Result<vault_core::ItemId, AppError> {
+    if offline {
+        return s.vaults.put_offline(&s.unlocked, id, existing, item);
+    }
+    match s
+        .vaults
+        .put(&state.transport, &s.unlocked, id, existing, item)
+    {
+        // The connection dropped: keep it here instead.
+        Err(AppError::Offline) => s.vaults.put_offline(&s.unlocked, id, existing, item),
+        other => other,
+    }
+}
+
+/// Deletes an item for good, sending it now or keeping it until online.
+fn erase(
+    state: &AppState,
+    s: &mut crate::state::Session,
+    offline: bool,
+    id: vault_core::VaultId,
+    item_id: &vault_core::ItemId,
+) -> Result<(), AppError> {
+    if offline {
+        return s.vaults.delete_offline(&s.unlocked, id, item_id);
+    }
+    let files = s
+        .vaults
+        .item(&id, item_id)
+        .map(|item| items::attachments(&item))
+        .unwrap_or_default();
+    match s.vaults.delete(&state.transport, &s.unlocked, id, item_id) {
+        Err(AppError::Offline) => s.vaults.delete_offline(&s.unlocked, id, item_id),
+        Ok(()) => {
+            // Its files go too. Best effort: a file left behind can't be
+            // opened without the deleted item, and counts until removed.
+            for file in files {
+                if let Some((file_id, _)) = file.parts() {
+                    let request =
+                        client_core::files::delete_request(&s.unlocked.session, &id, &file_id);
+                    let _ = crate::http::Transport::send(&state.transport, &request);
+                }
+            }
+            Ok(())
+        }
+        other => other,
+    }
+}
+
+/// Reads a chosen file to attach: at most 5 MiB.
+fn read_attachment(reader: impl std::io::Read) -> Result<Zeroizing<Vec<u8>>, AppError> {
+    use std::io::Read as _;
+    let max = vault_core::file::MAX_FILE_BYTES;
+    let mut bytes = Zeroizing::new(Vec::new());
+    reader
+        .take(u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| AppError::Storage)?;
+    if bytes.len() > max {
+        return Err(AppError::AttachmentTooLarge);
+    }
+    Ok(bytes)
+}
+
+/// The name and contents of a file chosen to attach.
+#[cfg(desktop)]
+fn read_chosen_attachment(
+    _app: &AppHandle,
+    chosen: tauri_plugin_dialog::FilePath,
+) -> Result<(String, Zeroizing<Vec<u8>>), AppError> {
+    let path = chosen.into_path().map_err(|_| AppError::Storage)?;
+    let file = std::fs::File::open(&path).map_err(|_| AppError::Storage)?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok((name, read_attachment(file)?))
+}
+
+#[cfg(mobile)]
+fn read_chosen_attachment(
+    app: &AppHandle,
+    chosen: tauri_plugin_dialog::FilePath,
+) -> Result<(String, Zeroizing<Vec<u8>>), AppError> {
+    use tauri_plugin_fs::{FsExt, OpenOptions};
+    // A content URI: its last part usually ends with the file's name.
+    let uri = chosen.to_string();
+    let last = uri.rsplit(['/', ':']).next().unwrap_or_default();
+    let name = percent_decode(last);
+    let file = app
+        .fs()
+        .open(chosen, OpenOptions::new().read(true).clone())
+        .map_err(|_| AppError::Storage)?;
+    Ok((name, read_attachment(file)?))
+}
+
+/// Decodes `%2F`-style escapes, as in the last part of a content URI.
+#[cfg(any(mobile, test))]
+fn percent_decode(text: &str) -> String {
+    let mut out = Vec::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        let hex = bytes
+            .get(i.saturating_add(1)..i.saturating_add(3))
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (b, hex) {
+            (b'%', Some(v)) => {
+                out.push(v);
+                i = i.saturating_add(3);
+            }
+            _ => {
+                out.push(b);
+                i = i.saturating_add(1);
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A file name that is safe to show and save: no folders, no control
+/// characters, at most 200 bytes.
+fn clean_file_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let clean: String = base.chars().filter(|c| !c.is_control()).collect();
+    let clean = crate::import_apps::cut(clean.trim(), 200);
+    if clean.is_empty() || clean == "." || clean == ".." {
+        "Attachment".to_owned()
+    } else {
+        clean.to_owned()
+    }
+}
+
+/// Picks a file and attaches it to an item: encrypted here, uploaded, then
+/// added to the item. Returns `false` if the picker was cancelled.
+#[tauri::command]
+pub(crate) async fn add_attachment(
+    app: AppHandle,
+    vault: String,
+    item: String,
+) -> Result<bool, AppError> {
+    let (id, item_id) = (vault_id(&vault)?, item_id(&item)?);
+    app.state::<AppState>().require_online()?;
+    let picker = app.clone();
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let state = picker.state::<AppState>();
+        let _screen = state.away.system_screen();
+        picker
+            .dialog()
+            .file()
+            .set_title("Choose a file to attach")
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|_| AppError::Internal)?;
+    let Some(chosen) = chosen else {
+        return Ok(false);
+    };
+    let reader = app.clone();
+    blocking(app, move |state| {
+        state.require_online()?;
+        let (name, bytes) = read_chosen_attachment(&reader, chosen)?;
+        let size = u64::try_from(bytes.len()).map_err(|_| AppError::AttachmentTooLarge)?;
+        let sealed = vault_core::file::seal_file(&id, &bytes).map_err(|e| match e {
+            vault_core::Error::ItemTooLarge => AppError::AttachmentTooLarge,
+            other => AppError::from(other),
+        })?;
+        drop(bytes);
+        state.with_session(|s| {
+            let mut changed = s.vaults.item(&id, &item_id)?;
+            let session = &s.unlocked.session;
+            let create =
+                client_core::files::create_request(session, &id, &sealed.id, sealed.sealed.len())?;
+            let answer = crate::http::Transport::send(&state.transport, &create)?;
+            if answer.status == 409 {
+                return Err(AppError::AttachmentsFull);
+            }
+            client_core::vaults::written(&answer)?;
+            let upload = || -> Result<(), AppError> {
+                for piece in
+                    client_core::files::piece_requests(session, &id, &sealed.id, &sealed.sealed)?
+                {
+                    client_core::vaults::written(&crate::http::Transport::send(
+                        &state.transport,
+                        &piece,
+                    )?)?;
+                }
+                Ok(())
+            };
+            let attachment = items::Attachment {
+                id: wire::b64(&sealed.id),
+                name: clean_file_name(&name),
+                size,
+                key: Zeroizing::new(wire::b64(sealed.key.as_ref())),
+            };
+            let added = upload().and_then(|()| {
+                items::add_attachment(&mut changed, &attachment)?;
+                changed.modified_ms = now_ms();
+                s.vaults
+                    .put(&state.transport, &s.unlocked, id, Some(item_id), &changed)
+                    .map(drop)
+            });
+            if added.is_err() {
+                // Nothing points at it: take it back off the server.
+                let undo = client_core::files::delete_request(&s.unlocked.session, &id, &sealed.id);
+                let _ = crate::http::Transport::send(&state.transport, &undo);
+            }
+            added.map(|()| true)
+        })
+    })
+    .await
+}
+
+/// Downloads, decrypts and saves an attached file where the user chooses.
+/// Returns `false` if the save dialog was cancelled.
+#[tauri::command]
+pub(crate) async fn save_attachment(
+    app: AppHandle,
+    vault: String,
+    item: String,
+    index: usize,
+    owner: Option<String>,
+) -> Result<bool, AppError> {
+    let (id, item_id) = (vault_id(&vault)?, item_id(&item)?);
+    let fetcher = app.clone();
+    let (name, bytes) = blocking(fetcher, move |state| {
+        state.require_online()?;
+        state.read_session(|s| {
+            // A trusted contact reads the owner's files with the owner's
+            // read-only session.
+            let (item, session) = match owner.as_deref() {
+                None => (s.vaults.item(&id, &item_id)?, &s.unlocked.session),
+                Some(owner) => {
+                    let owner = crate::sharing_id::decode(owner)?;
+                    let access = s
+                        .emergency
+                        .as_mut()
+                        .filter(|e| e.owner == owner)
+                        .ok_or(AppError::EmergencyUnavailable)?;
+                    (access.vaults.item(&id, &item_id)?, &access.unlocked.session)
+                }
+            };
+            let file = items::attachments(&item)
+                .into_iter()
+                .nth(index)
+                .ok_or(AppError::NotFound)?;
+            let (file_id, key) = file.parts().ok_or(AppError::NotFound)?;
+            let requests =
+                client_core::files::download_requests(session, &id, &file_id, file.sealed_size())?;
+            let answers = crate::http::Transport::send_many(&state.transport, &requests)?;
+            let sealed = client_core::files::join(&answers, file.sealed_size())?;
+            let plain = vault_core::file::open_file(&id, &file_id, &key, &sealed)
+                .map_err(AppError::from)?;
+            Ok((file.name, plain))
+        })
+    })
+    .await?;
+    let picker = app.clone();
+    let suggested = clean_file_name(&name);
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let state = picker.state::<AppState>();
+        let _screen = state.away.system_screen();
+        picker
+            .dialog()
+            .file()
+            .set_title("Save the attached file")
+            .set_file_name(&suggested)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|_| AppError::Internal)?;
+    let Some(chosen) = chosen else {
+        return Ok(false);
+    };
+    write_chosen(&app, chosen, &bytes)?;
+    Ok(true)
+}
+
+/// Removes an attached file from an item, and from the server.
+#[tauri::command]
+pub(crate) async fn remove_attachment(
+    app: AppHandle,
+    vault: String,
+    item: String,
+    index: usize,
+) -> Result<(), AppError> {
+    let (id, item_id) = (vault_id(&vault)?, item_id(&item)?);
+    blocking(app, move |state| {
+        state.require_online()?;
+        state.with_session(|s| {
+            let mut changed = s.vaults.item(&id, &item_id)?;
+            let file = items::remove_attachment(&mut changed, index)?;
+            changed.modified_ms = now_ms();
+            s.vaults
+                .put(&state.transport, &s.unlocked, id, Some(item_id), &changed)?;
+            if let Some((file_id, _)) = file.parts() {
+                let request =
+                    client_core::files::delete_request(&s.unlocked.session, &id, &file_id);
+                let _ = crate::http::Transport::send(&state.transport, &request);
+            }
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// Favourites, trashes, restores or archives an item: `favorite`,
+/// `unfavorite`, `trash`, `restore`, `archive` or `unarchive`. Trashed
+/// items are deleted for good after 30 days ([`purge_old_trash`]).
+#[tauri::command]
+pub(crate) async fn mark_item(
+    app: AppHandle,
+    vault: String,
+    item: String,
+    action: String,
+) -> Result<(), AppError> {
+    let (id, item_id) = (vault_id(&vault)?, item_id(&item)?);
+    blocking(app, move |state| {
+        let offline = state.is_offline();
+        state.with_session(|s| {
+            let mut changed = s.vaults.item(&id, &item_id)?;
+            let now = now_ms();
+            match action.as_str() {
+                "favorite" => changed.set_favorite(true),
+                "unfavorite" => changed.set_favorite(false),
+                "trash" => changed.set_trashed(Some(now)),
+                "restore" => changed.set_trashed(None),
+                "archive" => changed.set_archived(Some(now)),
+                "unarchive" => changed.set_archived(None),
+                _ => return Err(AppError::InvalidSetting),
+            }
+            changed.modified_ms = now;
+            store(state, s, offline, id, Some(item_id), &changed).map(|_| ())
+        })
+    })
+    .await
+}
+
+/// Deletes everything in a vault's trash for good. Returns how many.
+#[tauri::command]
+pub(crate) async fn empty_trash(app: AppHandle, vault: String) -> Result<usize, AppError> {
+    let id = vault_id(&vault)?;
+    blocking(app, move |state| {
+        let offline = state.is_offline();
+        state.with_session(|s| {
+            let trashed: Vec<vault_core::ItemId> = s
+                .vaults
+                .items(&id)?
+                .into_iter()
+                .filter(|(_, item)| item.trashed_ms().is_some())
+                .map(|(item_id, _)| item_id)
+                .collect();
+            for item_id in &trashed {
+                erase(state, s, offline, id, item_id)?;
+            }
+            Ok(trashed.len())
+        })
+    })
+    .await
+}
+
+/// Deletes items that have been in the trash for 30 days, in every vault
+/// this account can change. Runs after a sync; does nothing offline.
+#[tauri::command]
+pub(crate) async fn purge_old_trash(app: AppHandle) -> Result<usize, AppError> {
+    blocking(app, move |state| {
+        if state.is_offline() {
+            return Ok(0);
+        }
+        state.with_session(|s| {
+            let now = now_ms();
+            let mut old = Vec::new();
+            for vault in s
+                .vaults
+                .summaries(&s.unlocked)
+                .iter()
+                .filter(|v| v.writable)
+            {
+                let id = vault_id(&vault.id)?;
+                for (item_id, item) in s.vaults.items(&id)? {
+                    if item.trash_expired(now) {
+                        old.push((id, item_id));
+                    }
+                }
+            }
+            for (id, item_id) in &old {
+                erase(state, s, false, *id, item_id)?;
+            }
+            Ok(old.len())
+        })
+    })
+    .await
+}
+
 /// Adds an item (no `item`) or saves changes to one. Returns its ID.
 /// Offline, the change is kept on this device and sent once online.
 #[tauri::command]
@@ -472,22 +907,13 @@ pub(crate) async fn save_item(
     blocking(app, move |state| {
         let offline = state.is_offline();
         let saved = state.with_session(|s| {
-            let created_ms = match &existing {
-                Some(item_id) => s.vaults.item(&id, item_id)?.created_ms,
-                None => now_ms(),
-            };
-            let built = items::build(&input, created_ms, now_ms())?;
-            if offline {
-                return s.vaults.put_offline(&s.unlocked, id, existing, &built);
-            }
-            match s
-                .vaults
-                .put(&state.transport, &s.unlocked, id, existing, &built)
-            {
-                // The connection dropped: keep it here instead.
-                Err(AppError::Offline) => s.vaults.put_offline(&s.unlocked, id, existing, &built),
-                other => other,
-            }
+            let old = existing
+                .as_ref()
+                .map(|item_id| s.vaults.item(&id, item_id))
+                .transpose()?;
+            let created_ms = old.as_ref().map_or_else(now_ms, |o| o.created_ms);
+            let built = items::build(&input, old.as_ref(), created_ms, now_ms())?;
+            store(state, s, offline, id, existing, &built)
         });
         Ok(wire::b64(saved?.as_bytes()))
     })
@@ -504,15 +930,7 @@ pub(crate) async fn delete_item(
     let (id, item_id) = (vault_id(&vault)?, item_id(&item)?);
     blocking(app, move |state| {
         let offline = state.is_offline();
-        state.with_session(|s| {
-            if offline {
-                return s.vaults.delete_offline(&s.unlocked, id, &item_id);
-            }
-            match s.vaults.delete(&state.transport, &s.unlocked, id, &item_id) {
-                Err(AppError::Offline) => s.vaults.delete_offline(&s.unlocked, id, &item_id),
-                other => other,
-            }
-        })
+        state.with_session(|s| erase(state, s, offline, id, &item_id))
     })
     .await
 }
@@ -722,8 +1140,12 @@ pub(crate) struct ImportChosen {
     /// phone come through the system's document picker, which only lets
     /// the app read them.
     can_delete: bool,
-    /// A BlackBoxus export: give its password to [`import_open_export`].
+    /// A BlackBoxus export or KeePass database: give its password to
+    /// [`import_open_export`].
     needs_password: bool,
+    /// Which password: `blackboxus` (the export password) or `keepass`
+    /// (the database's master password). Empty when none is needed.
+    password_for: &'static str,
 }
 
 /// Opens the chosen BlackBoxus export with its password, so its items
@@ -738,13 +1160,19 @@ pub(crate) async fn import_open_export(
             let pending = s.pending_import.as_ref().ok_or(AppError::NotFound)?;
             pending.sealed.clone().ok_or(AppError::NotFound)
         })?;
-        let password = vault_core::MasterPassword::new(&password).map_err(AppError::from)?;
-        let vaults = vault_core::export::open_export(&password, &sealed).map_err(|e| match e {
-            vault_core::Error::Decryption => AppError::WrongExportPassword,
-            vault_core::Error::NewerItemFormat => AppError::NeedsUpdate,
-            _ => AppError::ImportUnreadable,
-        })?;
-        let (items, preview) = crate::export::preview(&vaults);
+        let (items, preview) = if crate::keepass::is_kdbx(&sealed) {
+            let parsed = crate::keepass::from_kdbx(&sealed, &password, now_ms())?;
+            (parsed.items, parsed.preview)
+        } else {
+            let password = vault_core::MasterPassword::new(&password).map_err(AppError::from)?;
+            let vaults =
+                vault_core::export::open_export(&password, &sealed).map_err(|e| match e {
+                    vault_core::Error::Decryption => AppError::WrongExportPassword,
+                    vault_core::Error::NewerItemFormat => AppError::NeedsUpdate,
+                    _ => AppError::ImportUnreadable,
+                })?;
+            crate::export::preview(&vaults)
+        };
         state.with_session(|s| {
             let pending = s.pending_import.as_mut().ok_or(AppError::NotFound)?;
             pending.items = items;
@@ -831,10 +1259,12 @@ pub(crate) async fn export_vaults(
                 left_out = left_out.saturating_add(summary.newer);
                 vaults.push(vault_core::export::ExportedVault {
                     name: summary.name,
+                    // The trash isn't exported; archived items are.
                     items: s
                         .vaults
                         .items(&id)?
                         .into_iter()
+                        .filter(|(_, item)| item.trashed_ms().is_none())
                         .map(|(_, item)| item)
                         .collect(),
                 });
@@ -863,7 +1293,7 @@ pub(crate) async fn export_vaults(
         .take(10)
         .collect();
     let name = if encrypted {
-        format!("BlackBoxus export {day}.bbx")
+        format!("BlackBoxus export {day}.blackboxus")
     } else {
         format!("BlackBoxus export {day} UNENCRYPTED.csv")
     };
@@ -879,7 +1309,7 @@ pub(crate) async fn export_vaults(
             .set_file_name(&name);
         #[cfg(desktop)]
         let dialog = if encrypted {
-            dialog.add_filter("BlackBoxus export", &["bbx"])
+            dialog.add_filter("BlackBoxus export", &["blackboxus"])
         } else {
             dialog.add_filter("CSV", &["csv"])
         };
@@ -999,12 +1429,20 @@ pub(crate) async fn import_choose_file(app: AppHandle) -> Result<Option<ImportCh
         // The system's file picker pauses the app.
         let state = picker.state::<AppState>();
         let _screen = state.away.system_screen();
-        let dialog = picker.dialog().file().set_title("Choose a password export");
+        let dialog = picker
+            .dialog()
+            .file()
+            .set_title("Choose a password export or KeePass database");
         // Android matches by file type, and exports are labelled
         // inconsistently there, so phones show every file.
         #[cfg(desktop)]
+        // Exports from before 0.3 were named .bbx; they're recognised by
+        // their contents, so they still open.
         let dialog = dialog
-            .add_filter("Password exports", &["bbx", "csv"])
+            .add_filter(
+                "Password exports",
+                &["blackboxus", "bbx", "csv", "json", "1pux", "kdbx", "xml"],
+            )
             .add_filter("All files", &["*"]);
         dialog.blocking_pick_file()
     })
@@ -1019,12 +1457,16 @@ pub(crate) async fn import_choose_file(app: AppHandle) -> Result<Option<ImportCh
             return Ok(None);
         };
         let can_delete = file.path.is_some();
-        // A BlackBoxus export: its password is asked for next.
-        if vault_core::export::is_export(&file.bytes) {
+        // A BlackBoxus export or a KeePass database: its password is
+        // asked for next.
+        let kind = crate::import::kind(&file.bytes);
+        if kind != crate::import::Kind::Plain {
             let (_, preview) = crate::export::preview(&[]);
             state.with_session(|s| {
                 s.pending_import = Some(crate::importer::PendingImport {
-                    path: file.path,
+                    // An encrypted export or a KeePass database is kept:
+                    // the app never deletes it.
+                    path: None,
                     items: Vec::new(),
                     preview: preview.clone(),
                     sealed: Some(file.bytes),
@@ -1036,9 +1478,14 @@ pub(crate) async fn import_choose_file(app: AppHandle) -> Result<Option<ImportCh
                 preview,
                 can_delete,
                 needs_password: true,
+                password_for: if kind == crate::import::Kind::KeePass {
+                    "keepass"
+                } else {
+                    "blackboxus"
+                },
             }));
         }
-        let parsed = crate::import::parse(&file.bytes, now_ms())?;
+        let parsed = crate::import::parse_any(&file.bytes, now_ms())?;
         let preview = parsed.preview.clone();
         state.with_session(|s| {
             s.pending_import = Some(crate::importer::PendingImport {
@@ -1054,6 +1501,7 @@ pub(crate) async fn import_choose_file(app: AppHandle) -> Result<Option<ImportCh
             preview,
             can_delete,
             needs_password: false,
+            password_for: "",
         }))
     })
     .await
@@ -1571,6 +2019,213 @@ pub(crate) async fn remove_trusted_contact(
     .await
 }
 
+/// A share link just made: shown once, then only its ID is kept.
+#[derive(Debug, Serialize)]
+pub(crate) struct LinkMade {
+    url: Zeroizing<String>,
+    expires_ms: u64,
+    max_views: u32,
+}
+
+/// Hours a share link may last: 1 hour to 30 days.
+const LINK_HOURS: core::ops::RangeInclusive<u32> = 1..=720;
+
+/// Makes a share link for some fields of an item (spec section 6.10). The
+/// fields are numbered as in the item pane. One-time code secrets can't be
+/// shared this way.
+#[tauri::command]
+pub(crate) async fn create_share_link(
+    app: AppHandle,
+    vault: String,
+    item: String,
+    fields: Vec<usize>,
+    hours: u32,
+    max_views: u32,
+) -> Result<LinkMade, AppError> {
+    let (id, item_id) = (vault_id(&vault)?, item_id(&item)?);
+    if !LINK_HOURS.contains(&hours) || !(1..=100).contains(&max_views) || fields.is_empty() {
+        return Err(AppError::InvalidItem);
+    }
+    blocking(app, move |state| {
+        state.require_online()?;
+        let payload = state.read_session(|s| {
+            let item = s.vaults.item(&id, &item_id)?;
+            crate::items::link_payload(&item, &fields)
+        })?;
+        let sealed = vault_core::link::seal_link(payload.as_bytes()).map_err(AppError::from)?;
+        let expires_ms = now_ms().saturating_add(u64::from(hours).saturating_mul(3_600_000));
+        let request = state.read_session(|s| {
+            Ok(client_core::links::create_request(
+                &s.unlocked.session,
+                &sealed,
+                expires_ms,
+                max_views,
+            )?)
+        })?;
+        let answer = crate::http::Transport::send(&state.transport, &request)?;
+        client_core::vaults::written(&answer)?;
+        Ok(LinkMade {
+            url: Zeroizing::new(client_core::links::url(&sealed.id, &sealed.key)),
+            expires_ms,
+            max_views,
+        })
+    })
+    .await
+}
+
+/// One live share link, for the list in Settings.
+#[derive(Debug, Serialize)]
+pub(crate) struct LinkView {
+    id: String,
+    created_ms: u64,
+    expires_ms: u64,
+    views: u32,
+    max_views: u32,
+}
+
+/// The account's live share links, newest first.
+#[tauri::command]
+pub(crate) async fn list_share_links(app: AppHandle) -> Result<Vec<LinkView>, AppError> {
+    blocking(app, move |state| {
+        state.require_online()?;
+        let request =
+            state.read_session(|s| Ok(client_core::links::list_request(&s.unlocked.session)))?;
+        let links =
+            client_core::links::list(&crate::http::Transport::send(&state.transport, &request)?)?;
+        Ok(links
+            .into_iter()
+            .map(|l| LinkView {
+                id: l.id,
+                created_ms: l.created_ms,
+                expires_ms: l.expires_ms,
+                views: l.views,
+                max_views: l.max_views,
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Stops a share link working.
+#[tauri::command]
+pub(crate) async fn delete_share_link(app: AppHandle, id: String) -> Result<(), AppError> {
+    blocking(app, move |state| {
+        state.require_online()?;
+        let request = state.read_session(|s| {
+            Ok(client_core::links::delete_request(
+                &s.unlocked.session,
+                &id,
+            )?)
+        })?;
+        Ok(client_core::vaults::written(
+            &crate::http::Transport::send(&state.transport, &request)?,
+        )?)
+    })
+    .await
+}
+
+/// A newer version of BlackBoxus, if one has been published, such as
+/// `0.3.1`; nothing if this is the latest or the server can't be reached.
+#[tauri::command]
+pub(crate) async fn check_for_update(app: AppHandle) -> Result<Option<String>, AppError> {
+    blocking(app, move |state| {
+        let answer = match crate::http::Transport::send(
+            &state.transport,
+            &client_core::updates::latest_request(),
+        ) {
+            Ok(answer) => answer,
+            Err(AppError::Offline) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        Ok(client_core::updates::newer_than(env!("CARGO_PKG_VERSION"), &answer).unwrap_or(None))
+    })
+    .await
+}
+
+/// Opens the website's download page, and nothing else: the address is
+/// fixed here, never taken from the window.
+#[tauri::command]
+pub(crate) fn open_download_page(app: AppHandle) -> Result<(), AppError> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url("https://blackboxus.pages.dev/download", None::<&str>)
+        .map_err(|_| AppError::Internal)
+}
+
+/// One signed-in device, for Settings.
+#[derive(Debug, Serialize)]
+pub(crate) struct DeviceView {
+    id: String,
+    /// Platform and app version, such as `Android · BlackBoxus 0.3.0`.
+    label: String,
+    signed_in_ms: u64,
+    last_used_ms: u64,
+    /// This device.
+    current: bool,
+    /// The trusted contact's read-only access.
+    read_only: bool,
+}
+
+/// The account's signed-in devices, most recently used first.
+#[tauri::command]
+pub(crate) async fn list_devices(app: AppHandle) -> Result<Vec<DeviceView>, AppError> {
+    blocking(app, move |state| {
+        state.require_online()?;
+        let request =
+            state.read_session(|s| Ok(client_core::devices::list_request(&s.unlocked.session)))?;
+        let devices =
+            client_core::devices::list(&crate::http::Transport::send(&state.transport, &request)?)?;
+        Ok(devices
+            .into_iter()
+            .map(|d| DeviceView {
+                id: d.id,
+                label: d.label,
+                signed_in_ms: d.signed_in_ms,
+                last_used_ms: d.last_used_ms,
+                current: d.current,
+                read_only: d.read_only,
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Signs one of the account's other devices out. It asks for the master
+/// password next time.
+#[tauri::command]
+pub(crate) async fn sign_out_device(app: AppHandle, id: String) -> Result<(), AppError> {
+    blocking(app, move |state| {
+        state.require_online()?;
+        let request = state.read_session(|s| {
+            Ok(client_core::devices::sign_out_request(
+                &s.unlocked.session,
+                &id,
+            )?)
+        })?;
+        Ok(client_core::vaults::written(
+            &crate::http::Transport::send(&state.transport, &request)?,
+        )?)
+    })
+    .await
+}
+
+/// Signs out every device but this one. Returns how many.
+#[tauri::command]
+pub(crate) async fn sign_out_other_devices(app: AppHandle) -> Result<u64, AppError> {
+    blocking(app, move |state| {
+        state.require_online()?;
+        let request = state.read_session(|s| {
+            Ok(client_core::devices::sign_out_others_request(
+                &s.unlocked.session,
+            ))
+        })?;
+        Ok(client_core::devices::signed_out(
+            &crate::http::Transport::send(&state.transport, &request)?,
+        )?)
+    })
+    .await
+}
+
 /// Denies the trusted contact's pending request.
 #[tauri::command]
 pub(crate) async fn deny_emergency(
@@ -1831,4 +2486,27 @@ pub(crate) fn answer_browser_pairing(app: AppHandle, allow: bool) {
 pub(crate) fn forget_browser(app: AppHandle, id: String) -> Result<BrowserStatus, AppError> {
     app.state::<crate::browser::Bridge>().forget(&id)?;
     Ok(browser_view(&app))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attached_file_names_are_safe_to_save() {
+        assert_eq!(clean_file_name("passport.pdf"), "passport.pdf");
+        assert_eq!(clean_file_name("../../etc/passwd"), "passwd");
+        assert_eq!(clean_file_name("C:\\Users\\me\\scan.png"), "scan.png");
+        assert_eq!(clean_file_name("bad\u{0}\u{1b}name.txt"), "badname.txt");
+        assert_eq!(clean_file_name(".."), "Attachment");
+        assert_eq!(clean_file_name("  "), "Attachment");
+        assert!(clean_file_name(&"x".repeat(500)).len() <= 200);
+    }
+
+    #[test]
+    fn content_uri_names_are_decoded() {
+        assert_eq!(percent_decode("ID%20scan%20%E2%9C%93.pdf"), "ID scan ✓.pdf");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("a%zzb"), "a%zzb");
+    }
 }

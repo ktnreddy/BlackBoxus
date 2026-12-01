@@ -8,6 +8,7 @@
   import SecurityTab from "./SecurityTab.svelte";
   import SettingsTab from "./SettingsTab.svelte";
   import SharePage from "./SharePage.svelte";
+  import ShareLinkPage from "./ShareLinkPage.svelte";
   import NameVault from "./NameVault.svelte";
   import ConflictPage from "./ConflictPage.svelte";
   import { back, opened } from "./nav";
@@ -16,6 +17,10 @@
   import {
     copyField,
     deleteItem,
+    markItem,
+    emptyTrash,
+    purgeOldTrash,
+    type ItemAction,
     errorMessage,
     getItem,
     openWebsite,
@@ -64,7 +69,8 @@
     | { kind: "edit"; item: ItemView | null; type: "login" | "note" | "card" }
     | { kind: "share" }
     | { kind: "name"; mode: "new" | "rename" }
-    | { kind: "conflicts" };
+    | { kind: "conflicts" }
+    | { kind: "link"; id: string };
   let pages = $state<Shown[]>([]);
   const page = $derived(pages.at(-1) ?? null);
 
@@ -159,6 +165,11 @@
       if (!vaults.some((v) => v.id === vaultId)) vaultId = vaults[0]?.id ?? null;
       syncedAt = Date.now();
       await refreshItems();
+      // Items in the trash for 30 days are deleted for good.
+      purgeOldTrash().then(
+        (n) => (n > 0 ? refreshItems() : undefined),
+        () => {},
+      );
     } catch (e) {
       if (isAppError(e) && e.code === "signed_out") {
         onchange(
@@ -267,9 +278,18 @@
     if (wasNew) show({ kind: "item", id });
   }
 
+  /** Items listed in the vault: not in the trash or the archive. */
+  const listed = (all: ItemSummary[]) => all.filter((i) => i.trashed_ms === null && i.archived_ms === null).length;
+
+  async function changed() {
+    await refreshItems();
+    vaults = vaults.map((v) => (v.id === vaultId ? { ...v, items: listed(items) } : v));
+    if (offline) await refreshPending();
+  }
+
   async function deleted() {
     await refreshItems();
-    vaults = vaults.map((v) => (v.id === vaultId ? { ...v, items: items.length } : v));
+    vaults = vaults.map((v) => (v.id === vaultId ? { ...v, items: listed(items) } : v));
     if (offline) await refreshPending();
     notify(offline ? "Deleted on this phone. It syncs when you're back online." : "Deleted.");
   }
@@ -327,6 +347,34 @@
       );
     } catch (e) {
       notify(errorMessage(e));
+    }
+  }
+
+  const MARKED: Record<ItemAction, string> = {
+    favorite: "Added to favourites",
+    unfavorite: "Removed from favourites",
+    trash: "Moved to the trash. It's deleted for good after 30 days",
+    restore: "Restored",
+    archive: "Archived. It's kept, but not listed or offered for autofill",
+    unarchive: "Back in the vault",
+  };
+  let marking = $state(false);
+  async function mark(item: ItemSummary, action: ItemAction) {
+    if (!vault || marking) return;
+    marking = true;
+    try {
+      await markItem(vault.id, item.id, action);
+      if (sheet) back();
+      // Leaving the list: close the item's page too, if it's open.
+      if ((action === "trash" || action === "archive") && page?.kind === "item" && page.id === item.id) {
+        setTimeout(back, 0);
+      }
+      await changed();
+      notify(MARKED[action]);
+    } catch (e) {
+      notify(errorMessage(e));
+    } finally {
+      marking = false;
     }
   }
 
@@ -402,6 +450,16 @@
       onsync={sync}
       ondeny={deny}
       onlock={lockNow}
+      onemptytrash={async () => {
+        if (!vault) return;
+        try {
+          const n = await emptyTrash(vault.id);
+          await changed();
+          notify(n === 1 ? "1 item deleted for good" : `${n} items deleted for good`);
+        } catch (e) {
+          notify(errorMessage(e));
+        }
+      }}
     />
   {:else if tab === "generator"}
     <GeneratorTab onnotice={notify} />
@@ -481,6 +539,9 @@
       onsaved={(id, v) => saved(id, v, page?.kind === "edit" && page.item === null)}
     />
   {/key}
+{/if}
+{#if page?.kind === "link" && vault}
+  <ShareLinkPage vault={vault.id} itemId={page.id} onnotice={notify} />
 {/if}
 {#if page?.kind === "share" && vault}
   <SharePage {vault} onnotice={notify} onchanged={sync} />
@@ -575,12 +636,31 @@
         <span class="aic accent"><Icon name="copy" size={22} weight={1.8} /></span>Copy card number
       </button>
     {/if}
-    {#if writable}
+    {#if writable && it.trashed_ms !== null}
+      <button type="button" class="act" onclick={() => mark(it, "restore")} disabled={marking}>
+        <span class="aic accent"><Icon name="restore" size={22} weight={1.8} /></span>Restore
+      </button>
+      <button type="button" class="act danger" onclick={() => removeFromSheet(it)} disabled={removing}>
+        <span class="aic"><Icon name="trash" size={22} weight={1.8} /></span>{confirmRemove ? "Tap again: this can't be undone" : "Delete for good"}
+      </button>
+    {:else if writable}
+      <button type="button" class="act" onclick={() => mark(it, it.favorite ? "unfavorite" : "favorite")} disabled={marking}>
+        <span class="aic" class:accent={it.favorite}><Icon name="star" size={22} weight={1.8} /></span>{it.favorite ? "Remove from favourites" : "Add to favourites"}
+      </button>
       <button type="button" class="act" onclick={() => editFromSheet(it)}>
         <span class="aic"><Icon name="edit" size={22} weight={1.8} /></span>Edit
       </button>
-      <button type="button" class="act danger" onclick={() => removeFromSheet(it)} disabled={removing}>
-        <span class="aic"><Icon name="trash" size={22} weight={1.8} /></span>{confirmRemove ? "Tap again to delete for good" : "Delete"}
+      <button type="button" class="act" disabled={offline} onclick={() => {
+        back();
+        setTimeout(() => show({ kind: "link", id: it.id }), 0);
+      }}>
+        <span class="aic"><Icon name="link" size={22} weight={1.8} /></span>Share by link{#if offline}<span class="act-note">Needs a connection</span>{/if}
+      </button>
+      <button type="button" class="act" onclick={() => mark(it, it.archived_ms !== null ? "unarchive" : "archive")} disabled={marking}>
+        <span class="aic"><Icon name="archive" size={22} weight={1.8} /></span>{it.archived_ms !== null ? "Take out of the archive" : "Archive"}
+      </button>
+      <button type="button" class="act danger" onclick={() => mark(it, "trash")} disabled={marking}>
+        <span class="aic"><Icon name="trash" size={22} weight={1.8} /></span>Move to trash
       </button>
     {/if}
   </Sheet>

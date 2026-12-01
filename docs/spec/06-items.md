@@ -52,12 +52,33 @@ A vault's **details** item holds its name, as the title, and an optional descrip
 | 11 | Custom text | No |
 | 12 | Custom concealed text | Yes |
 
+Schema version 2 adds these kinds. They hold details the app keeps for itself rather than fields the person types into a form: a client MUST keep them when the item is edited, and MUST NOT show them as ordinary fields.
+
+| Code | Kind | Concealed | Value |
+| --- | --- | --- | --- |
+| 13 | Password history | Yes | A password the login used before; the label is when it was replaced, Unix milliseconds in decimal. Clients keep the newest 10. |
+| 14 | Favourite | No | `1` |
+| 15 | Tag | No | A tag, used like a folder, at most 64 bytes; one field per tag, no two equal ignoring case |
+| 16 | Trashed | No | When the item was moved to the trash, Unix milliseconds in decimal. Clients delete it for good 30 days later. |
+| 17 | Archived | No | When it was archived, Unix milliseconds in decimal |
+| 18 | Expires | No | When the password should be changed, `YYYY-MM-DD` |
+| 19 | Attachment | No | A JSON description of an attached file, `{"id","name","size","key"}` (section 6.11); the file is stored separately |
+| 20 | Passkey relying party | No | Such as `github.com` |
+| 21 | Passkey credential ID | No | base64url |
+| 22 | Passkey user handle | No | base64url |
+| 23 | Passkey user name | No | |
+| 24 | Passkey display name | No | |
+| 25 | Passkey private key | Yes | PKCS#8, base64url |
+| 26 | Passkey algorithm | No | The COSE algorithm in decimal: `-7` (ES256) or `-8` (EdDSA) |
+
+Trashed and archived items MUST NOT be offered for autofill, counted in password health, or listed with the vault's other items; they are listed in the trash and archive.
+
 "Concealed" is a display hint: clients hide these values until the user chooses to reveal or copy them.
 
 ### Encoding
 
 ```
-content = u8(1)                       schema version
+content = u8(schema)                  schema version: 1 or 2
         ‖ u8(item_type)
         ‖ u64be(created_ms) ‖ u64be(modified_ms)   Unix time in milliseconds
         ‖ u16be(field_count)
@@ -70,7 +91,7 @@ field   = u8(kind) ‖ u16be(len(label)) ‖ label ‖ u32be(len(value)) ‖ val
 - Limits: at most 256 fields, labels at most 256 bytes, values at most 16 384 bytes.
 - The order of fields is preserved and meaningful (it is the display order).
 
-A parser MUST reject: an unknown schema version, item type or field kind; invalid UTF-8; lengths over the limits; and any bytes left over after the last field.
+A client MUST write the lowest schema version that has every kind the item uses, so items that use only schema 1's kinds stay readable by older clients. A parser MUST reject: schema version 0; a field kind newer than the item's schema version; an unknown item type or field kind; invalid UTF-8; lengths over the limits; and any bytes left over after the last field.
 
 Rejecting unknown types and kinds, instead of skipping them, prevents a silent loss of data: a client that dropped a field it did not understand would delete it the next time it saved the item. New types and kinds arrive with a new schema version.
 
@@ -146,6 +167,8 @@ To unlock without the server, a client MAY also keep the account's salt and KDF 
 
 A user can export the vaults they can read to one encrypted file, to keep as a backup or to import into another account. The file is opened with an *export password* the user chooses when exporting, not with their master password or Secret Key, so it can be opened anywhere, including after losing the account.
 
+The file is named with the extension `.blackboxus`. Clients recognise it by its first bytes, not its name, so files saved by 0.2 with the extension `.bbx` open the same way.
+
 ```
 file    = "BBXEXP" ‖ 0x00 ‖ 0x01
         ‖ u32be(memory_kib) ‖ u32be(iterations) ‖ u32be(parallelism)
@@ -161,3 +184,69 @@ content = u16be(vault_count)
 - Limits: 1 000 vaults, 100 000 items, names of at most 1 024 bytes. Parsers MUST reject anything else, as in 6.3.
 - Exporting MUST ask for the master password again, and SHOULD warn that anyone with the file and its password can read everything in it.
 - A plain CSV export, if offered, MUST be marked as unencrypted and confirmed separately.
+
+## 6.10 Share links
+
+A share link gives someone without BlackBoxus some fields of one item,
+until it expires (1 hour to 30 days) or has been opened as many times as
+allowed (1 to 100).
+
+The app writes the chosen fields as JSON,
+`{"v":1,"title":…,"fields":[{"label":…,"value":…,"hidden":…}]}`, and
+seals it with a fresh random 256-bit key:
+
+```text
+id     = 16 random bytes
+sealed = nonce (12 random bytes) || AES-256-GCM(key, nonce, payload, aad)
+aad    = "BlackBoxus link v1" || id
+link   = https://blackboxus.pages.dev/s#{base64url(id)}.{base64url(key)}
+```
+
+AES-256-GCM is used here, unlike everywhere else, because browsers can
+decrypt it with WebCrypto. The ID is bound to the ciphertext, so a server
+can't serve one link's contents under another's ID.
+
+- The server stores the ID, the sealed payload (at most 32 KiB of payload),
+  the expiry and the view limit (`POST /v1/links`), never the key. Everything
+  after `#` stays in the browser.
+- The website's `/s` page reads the ID and key, removes them from the
+  address bar, and fetches the payload only when the person presses a
+  button (`POST /v1/links/{id}/open`), so link previews in chat apps don't
+  use up views. It decrypts with WebCrypto and shows every value as text.
+- Each opening counts one view; the link is deleted after its last one, and
+  by the daily cleanup once it expires. Expired, used-up and removed links
+  all answer `not_found`.
+- One-time code secrets can't be shared this way: they would make codes
+  for good.
+- The owner can list their live links (dates and view counts only) and stop
+  any of them (`GET /v1/links`, `DELETE /v1/links/{id}`).
+
+## 6.11 Attached files
+
+An item can hold files of up to 5 MiB each. Each is encrypted on the
+device with its own random 256-bit key:
+
+```text
+file_id = 16 random bytes
+sealed  = nonce (24 bytes) || XChaCha20-Poly1305(key, nonce, file, aad)
+aad     = "BlackBoxus file v1" || vault_id || file_id
+```
+
+- The item gets an attachment field (kind 19) whose value is
+  `{"id": base64url(file_id), "name": …, "size": bytes before encryption,
+  "key": base64url(key)}`. Only someone who can open the item can open
+  the file, and sharing the vault shares its files. Apps never show the
+  key, and never send it to their window.
+- The sealed file is stored on the server in pieces of 256 KiB
+  (`POST /v1/vaults/{id}/files`, then `PUT …/files/{file_id}/{n}` for each
+  piece), and read back piece by piece, in one batch
+  (`GET …/files/{file_id}/{n}`). Each piece must be exactly the size its
+  place in the file requires.
+- Owners and editors may add and delete files; any member may read them,
+  once every piece is stored. Each account's files count against it, up to
+  50 MiB in all; uploads left unfinished for a day are deleted.
+- Removing an attachment, or deleting its item for good, deletes the file.
+  Moving an item to the trash keeps it, so it can be restored. A file left
+  behind (for example, an item deleted for good while offline) can't be
+  opened without the deleted item's key.
+- Attachments aren't imported, exported or shared by link.

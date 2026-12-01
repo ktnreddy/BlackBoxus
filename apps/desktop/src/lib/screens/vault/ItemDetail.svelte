@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "../../components/Icon.svelte";
+  import ShareLinkDialog from "./ShareLinkDialog.svelte";
   import TotpField from "./TotpField.svelte";
   import {
     copyField,
@@ -7,8 +8,16 @@
     copyText,
     deleteItem,
     errorMessage,
+    addAttachment,
+    fileSize,
     getItem,
+    markItem,
+    removeAttachment,
+    saveAttachment,
     revealField,
+    revealOldPassword,
+    copyOldPassword,
+    type ItemAction,
     type ItemView,
   } from "../../api";
 
@@ -19,6 +28,8 @@
     writable,
     onedit,
     ondeleted,
+    onmoved = () => {},
+    onchanged = () => {},
     onnotice,
     owner = undefined,
   }: {
@@ -29,7 +40,12 @@
     itemId: string;
     writable: boolean;
     onedit: (item: ItemView) => void;
+    /** Called after the item is deleted for good. */
     ondeleted: () => void;
+    /** Called after the item is trashed, restored, archived or unarchived. */
+    onmoved?: () => void;
+    /** Called after a change that keeps the item shown (a favourite). */
+    onchanged?: () => void;
     onnotice: (text: string) => void;
   } = $props();
 
@@ -80,6 +96,8 @@
     item = null;
     error = "";
     revealed = {};
+    oldShown = {};
+    historyOpen = false;
     confirmDelete = false;
     getItem(v, id, owner).then(
       (i) => (item = i),
@@ -124,6 +142,139 @@
     } catch (e) {
       onnotice(errorMessage(e));
     }
+  }
+
+  const MARKED: Record<ItemAction, string> = {
+    favorite: "Added to favourites.",
+    unfavorite: "Removed from favourites.",
+    trash: "Moved to the trash. It's deleted for good after 30 days.",
+    restore: "Restored.",
+    archive: "Archived. It won't be offered for filling.",
+    unarchive: "Moved back to your items.",
+  };
+  let marking = $state(false);
+  let sharing = $state(false);
+  let filing = $state(false);
+  /** The attachment whose Remove was pressed once. */
+  let confirmRemoveFile = $state<number | null>(null);
+
+  async function reload() {
+    try {
+      item = await getItem(vault, itemId, owner);
+    } catch (e) {
+      onnotice(errorMessage(e));
+    }
+  }
+
+  async function attach() {
+    if (filing) return;
+    filing = true;
+    try {
+      if (await addAttachment(vault, itemId)) {
+        onnotice("File attached.");
+        await reload();
+        onchanged();
+      }
+    } catch (e) {
+      onnotice(errorMessage(e));
+    } finally {
+      filing = false;
+    }
+  }
+
+  async function saveFile(index: number) {
+    if (filing) return;
+    filing = true;
+    try {
+      if (await saveAttachment(vault, itemId, index, owner)) onnotice("File saved.");
+    } catch (e) {
+      onnotice(errorMessage(e));
+    } finally {
+      filing = false;
+    }
+  }
+
+  async function removeFile(index: number) {
+    if (confirmRemoveFile !== index) {
+      confirmRemoveFile = index;
+      return;
+    }
+    filing = true;
+    try {
+      await removeAttachment(vault, itemId, index);
+      confirmRemoveFile = null;
+      onnotice("Attachment removed.");
+      await reload();
+      onchanged();
+    } catch (e) {
+      onnotice(errorMessage(e));
+    } finally {
+      filing = false;
+    }
+  }
+
+  async function mark(action: ItemAction) {
+    if (!item || marking) return;
+    marking = true;
+    try {
+      await markItem(vault, itemId, action);
+      onnotice(MARKED[action]);
+      if (action === "favorite" || action === "unfavorite") {
+        item = { ...item, favorite: action === "favorite" };
+        onchanged();
+      } else {
+        onmoved();
+      }
+    } catch (e) {
+      onnotice(errorMessage(e));
+    } finally {
+      marking = false;
+    }
+  }
+
+  /** Old passwords shown, by their place in the history (newest first). */
+  let oldShown = $state<Record<number, string>>({});
+  let historyOpen = $state(false);
+
+  async function toggleOld(index: number) {
+    if (index in oldShown) {
+      const { [index]: _, ...rest } = oldShown;
+      oldShown = rest;
+      return;
+    }
+    try {
+      const value = await revealOldPassword(vault, itemId, index, owner);
+      oldShown = { ...oldShown, [index]: value };
+      setTimeout(() => {
+        const { [index]: _, ...rest } = oldShown;
+        oldShown = rest;
+      }, 30_000);
+    } catch (e) {
+      onnotice(errorMessage(e));
+    }
+  }
+
+  async function copyOld(index: number) {
+    try {
+      await copyOldPassword(vault, itemId, index, owner);
+      onnotice("Copied. The clipboard clears in 30 seconds.");
+    } catch (e) {
+      onnotice(errorMessage(e));
+    }
+  }
+
+  /** Today on this computer, YYYY-MM-DD. */
+  function today(): string {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function day(ms: number): string {
+    return new Date(ms).toLocaleDateString(undefined, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
   }
 
   async function remove() {
@@ -171,12 +322,56 @@
         <span class="small">{TYPES[item.type] ?? "Item"} · {vaultName}</span>
       </div>
     </div>
-    {#if writable}
-      <button type="button" class="btn ghost sm" onclick={() => item && onedit(item)}>
-        <Icon name="edit" size={15} />Edit
-      </button>
+    {#if writable && item.trashed_ms === null}
+      <div class="head-actions">
+        <button
+          type="button"
+          class="icon-btn"
+          class:starred={item.favorite}
+          aria-label={item.favorite ? "Remove from favourites" : "Add to favourites"}
+          aria-pressed={item.favorite}
+          title={item.favorite ? "Remove from favourites" : "Add to favourites"}
+          disabled={marking}
+          onclick={() => mark(item?.favorite ? "unfavorite" : "favorite")}
+        >
+          <Icon name="star" filled={item.favorite} />
+        </button>
+        <button type="button" class="btn ghost sm" onclick={() => item && onedit(item)}>
+          <Icon name="edit" size={15} />Edit
+        </button>
+      </div>
+    {:else if item.favorite}
+      <span class="starred" aria-label="Favourite"><Icon name="star" filled /></span>
     {/if}
   </header>
+
+  {#if item.trashed_ms !== null}
+    <p class="note state" role="status">
+      <Icon name="trash" size={16} />In the trash since {day(item.trashed_ms)}. It's deleted for good
+      30 days after that.
+    </p>
+  {:else if item.archived_ms !== null}
+    <p class="note state" role="status">
+      <Icon name="archive" size={16} />Archived on {day(item.archived_ms)}. It isn't offered for
+      filling or counted in password health.
+    </p>
+  {/if}
+
+  {#if item.expires && item.trashed_ms === null}
+    {@const overdue = item.expires <= today()}
+    <p class="note state" class:warn={overdue} role="status">
+      <Icon name="history" size={16} />{overdue ? "This password was due for a change on" : "Change this password by"}
+      {day(new Date(`${item.expires}T00:00:00`).getTime())}.
+    </p>
+  {/if}
+
+  {#if item.tags.length > 0}
+    <ul class="tags" aria-label="Tags">
+      {#each item.tags as tag (tag)}
+        <li><Icon name="tag" size={13} />{tag}</li>
+      {/each}
+    </ul>
+  {/if}
 
   {#if mainFields.length > 0}
     <dl class="card fields">
@@ -256,6 +451,99 @@
     </dl>
   {/if}
 
+  {#if item.password_history.length > 0}
+    <div class="card history">
+      <button
+        type="button"
+        class="history-head"
+        aria-expanded={historyOpen}
+        onclick={() => (historyOpen = !historyOpen)}
+      >
+        <Icon name="history" size={16} />
+        <span>Password history</span>
+        <span class="small">{item.password_history.length}</span>
+      </button>
+      {#if historyOpen}
+        <ul class="history-list">
+          {#each item.password_history as changedMs, h (h)}
+            <li class="field-row">
+              <div class="field-text">
+                <span class="small">Used until {day(changedMs)}</span>
+                {#if h in oldShown}
+                  <span class="mono selectable">{oldShown[h]}</span>
+                {:else}
+                  <span class="dots" aria-label="Hidden">••••••••••••••</span>
+                {/if}
+              </div>
+              <div class="field-actions">
+                <button
+                  type="button"
+                  class="icon-btn"
+                  aria-label={h in oldShown ? "Hide old password" : "Show old password"}
+                  aria-pressed={h in oldShown}
+                  onclick={() => toggleOld(h)}
+                >
+                  <Icon name={h in oldShown ? "eyeOff" : "eye"} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  aria-label="Copy old password"
+                  onclick={() => copyOld(h)}
+                >
+                  <Icon name="copy" />
+                </button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
+
+  {#if item.attachments.length > 0 || (writable && item.trashed_ms === null)}
+    <div class="card files">
+      <div class="files-head">
+        <span class="small">Attached files</span>
+        {#if writable && item.trashed_ms === null}
+          <button type="button" class="btn ghost sm" disabled={filing} onclick={attach}>
+            <Icon name="upload" size={15} />{filing ? "Working…" : "Attach a file"}
+          </button>
+        {/if}
+      </div>
+      {#if item.attachments.length === 0}
+        <p class="small muted">Files up to 5 MB, such as an ID scan or recovery codes. They're encrypted like the rest of the item.</p>
+      {:else}
+        <ul class="file-list">
+          {#each item.attachments as file, n (n)}
+            <li>
+              <span class="file-text">
+                <span class="file-name selectable">{file.name}</span>
+                <span class="small">{fileSize(file.size)}</span>
+              </span>
+              <button type="button" class="icon-btn" aria-label={`Save ${file.name}`} title="Save" disabled={filing} onclick={() => saveFile(n)}>
+                <Icon name="download" />
+              </button>
+              {#if writable && item.trashed_ms === null}
+                <button
+                  type="button"
+                  class="btn sm"
+                  class:ghost={confirmRemoveFile !== n}
+                  class:danger={confirmRemoveFile === n}
+                  disabled={filing}
+                  onclick={() => removeFile(n)}
+                  onblur={() => confirmRemoveFile === n && (confirmRemoveFile = null)}
+                >
+                  {confirmRemoveFile === n ? "Remove it?" : "Remove"}
+                </button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
+
   {#each notes as { f, i } (i)}
     <div class="card notes">
       <div class="small">{label(f)}</div>
@@ -265,20 +553,48 @@
 
   <footer class="foot">
     <span class="small">Changed {changed}</span>
-    {#if writable}
-      <button
-        type="button"
-        class="btn sm"
-        class:ghost={!confirmDelete}
-        class:danger={confirmDelete}
-        disabled={deleting}
-        onclick={remove}
-        onblur={() => (confirmDelete = false)}
-      >
-        <Icon name="trash" size={15} />{confirmDelete ? "Delete for good?" : "Delete"}
-      </button>
+    {#if writable && item.trashed_ms !== null}
+      <div class="foot-actions">
+        <button type="button" class="btn ghost sm" disabled={marking} onclick={() => mark("restore")}>
+          <Icon name="restore" size={15} />Restore
+        </button>
+        <button
+          type="button"
+          class="btn sm"
+          class:ghost={!confirmDelete}
+          class:danger={confirmDelete}
+          disabled={deleting}
+          onclick={remove}
+          onblur={() => (confirmDelete = false)}
+        >
+          <Icon name="trash" size={15} />{confirmDelete
+            ? "Delete for good? This can't be undone"
+            : "Delete for good"}
+        </button>
+      </div>
+    {:else if writable}
+      <div class="foot-actions">
+        <button
+          type="button"
+          class="btn ghost sm"
+          disabled={marking}
+          onclick={() => mark(item?.archived_ms !== null ? "unarchive" : "archive")}
+        >
+          <Icon name="archive" size={15} />{item.archived_ms !== null ? "Unarchive" : "Archive"}
+        </button>
+        <button type="button" class="btn ghost sm" onclick={() => (sharing = true)}>
+          <Icon name="link" size={15} />Share by link
+        </button>
+        <button type="button" class="btn ghost sm" disabled={marking} onclick={() => mark("trash")}>
+          <Icon name="trash" size={15} />Move to trash
+        </button>
+      </div>
     {/if}
   </footer>
+{/if}
+
+{#if sharing && item}
+  <ShareLinkDialog {vault} {item} labelOf={label} onclose={() => (sharing = false)} {onnotice} />
 {/if}
 
 <style>
@@ -364,6 +680,104 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+  }
+  .foot-actions,
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .starred {
+    color: var(--accent);
+  }
+  .state {
+    margin: 0;
+  }
+  .warn {
+    color: var(--accent-soft);
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .tags li {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .history {
+    padding: 0;
+  }
+  .history-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 12px 14px;
+    background: none;
+    border: 0;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+  }
+  .history-head span:first-of-type {
+    flex: 1;
+  }
+  .history-list {
+    margin: 0;
+    padding: 0 0 4px;
+    list-style: none;
+    border-top: 1px solid var(--line);
+  }
+  .files {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 20px;
+  }
+  .files-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .muted {
+    margin: 0;
+    color: var(--muted);
+  }
+  .file-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .file-list li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+  }
+  .file-list li + li {
+    border-top: 1px solid var(--line);
+  }
+  .file-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .file-name {
+    overflow-wrap: anywhere;
   }
   .danger {
     background: #3a1414;

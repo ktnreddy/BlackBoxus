@@ -32,6 +32,14 @@
           check them.</li>
         <li><strong>Sign-in sessions</strong>, as a hash of each session token, deleted when they
           expire (after 14 days without use, or 90 days at most).</li>
+        <li><strong>Which device each session is on</strong>, as the app's platform and version
+          only, such as "Android · BlackBoxus 0.3.0", so you can see and end sessions in
+          Settings.</li>
+        <li><strong>Share links</strong> you create, encrypted on your device. The key is in the
+          part of the link after the #, which browsers never send, so we can't open them. Each link
+          is deleted when it expires or runs out of views.</li>
+        <li><strong>Attached files</strong>, encrypted on your device, with their sizes so we can
+          apply the storage limit.</li>
         <li><strong>Request counters</strong> that slow down password guessing, keyed by a hash of an
           email address, IP address or session, and deleted daily once their window has passed.</li>
       </ul>
@@ -40,8 +48,10 @@
       <ul>
         <li>No ads, no analytics, no tracking pixels and no cookies, in the apps or on this site.</li>
         <li>No selling or sharing of your data with anyone.</li>
-        <li>The desktop app talks only to the BlackBoxus server. The browser extension talks only to
-          the desktop app on your computer.</li>
+        <li>The apps talk only to the BlackBoxus server. Once a day they ask it for the newest
+          version number, to tell you when an update is out; the server gets that from GitHub, so
+          the apps never contact GitHub. The browser extension talks only to the desktop app on
+          your computer.</li>
       </ul>
 
       <h2>Who runs the servers</h2>
@@ -56,7 +66,7 @@
 
       <h2>Changes</h2>
       <p>If this notice changes, the new version will be published here and in the source code's
-        history. Last updated November 2026.</p>
+        history. Last updated December 2026.</p>
     </div></div>
   </section>
 </main>

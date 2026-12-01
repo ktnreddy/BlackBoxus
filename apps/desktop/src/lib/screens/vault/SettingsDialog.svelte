@@ -2,6 +2,8 @@
   import Icon from "../../components/Icon.svelte";
   import NewPasswordFields from "../../components/NewPasswordFields.svelte";
   import PasswordField from "../../components/PasswordField.svelte";
+  import DevicesSetting from "./DevicesSetting.svelte";
+  import LinksSetting from "./LinksSetting.svelte";
   import {
     browserStatus,
     changePassword,
@@ -430,6 +432,10 @@
         </div>
       {/if}
     </div>
+
+    <DevicesSetting {offline} {onnotice} />
+
+    <LinksSetting {offline} {onnotice} />
 
     <div class="setting column">
       <div class="text">

@@ -1,6 +1,7 @@
 //! Sends `client-core` requests to the server over HTTPS.
 
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use client_core::{Method, Request, Response};
@@ -11,8 +12,27 @@ use crate::error::AppError;
 /// login, so it never changes at run time.
 pub const ORIGIN: &str = "https://api.blackboxus.workers.dev";
 
+/// The platform named in the User-Agent.
+const fn platform() -> &'static str {
+    if cfg!(target_os = "android") {
+        "Android"
+    } else if cfg!(target_os = "ios") {
+        "iPhone"
+    } else if cfg!(target_os = "windows") {
+        "Windows"
+    } else if cfg!(target_os = "macos") {
+        "Mac"
+    } else {
+        "Linux"
+    }
+}
+
 /// Largest answer read from the server.
 const MAX_BODY: u64 = 4 << 20;
+
+/// Largest answer to a batch: up to 2 MiB of answers plus the last one
+/// (spec section 12.7), with room for the JSON around them.
+const MAX_BATCH_BODY: u64 = 8 << 20;
 
 /// Sends one request and returns the server's answer.
 pub trait Transport {
@@ -22,6 +42,87 @@ pub trait Transport {
     ///
     /// Returns [`AppError::Offline`] if the server cannot be reached.
     fn send(&self, request: &Request) -> Result<Response, AppError>;
+
+    /// Sends reads that don't depend on each other, and returns their
+    /// answers in the same order. A server that can batches them into one
+    /// round trip; otherwise they're sent one after another.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::Offline`] if the server cannot be reached.
+    fn send_many(&self, requests: &[Request]) -> Result<Vec<Response>, AppError> {
+        requests.iter().map(|r| self.send(r)).collect()
+    }
+}
+
+/// The body of a batch of `requests`, or `None` if they can't be batched:
+/// fewer than two, too many, not all reads, or not the same session.
+#[must_use]
+pub fn batch_request(requests: &[Request]) -> Option<Request> {
+    let first = requests.first()?;
+    let authorization = first.authorization.clone()?;
+    if requests.len() < 2
+        || requests.len() > wire::MAX_BATCH
+        || requests
+            .iter()
+            .any(|r| r.method != Method::Get || r.authorization.as_ref() != Some(&authorization))
+    {
+        return None;
+    }
+    let body = wire::BatchRequest {
+        requests: requests.iter().map(|r| r.path.clone()).collect(),
+    };
+    Some(Request {
+        method: Method::Post,
+        path: "/v1/batch".into(),
+        body: Some(serde_json::to_string(&body).ok()?),
+        authorization: Some(authorization),
+    })
+}
+
+/// What became of a batch.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Batched {
+    /// One answer per read; `None` for a read the server left to be sent
+    /// again on its own.
+    Answers(Vec<Option<Response>>),
+    /// The server doesn't serve batches (one from before they existed).
+    Unsupported,
+    /// Something went wrong with this batch: send the reads one by one.
+    OneByOne,
+    /// The batch itself failed, for example with an expired session: this
+    /// is the answer to each read.
+    Failed(Response),
+}
+
+/// Reads the answer to a batch of `count` reads.
+#[must_use]
+pub fn batch_answers(answer: Response, count: usize) -> Batched {
+    match answer.status {
+        200 => {}
+        404 | 501 => return Batched::Unsupported,
+        // Each read would fail the same way.
+        401 | 429 => return Batched::Failed(answer),
+        _ => return Batched::OneByOne,
+    }
+    let parsed: Option<wire::BatchResponse> = serde_json::from_slice(&answer.body).ok();
+    match parsed {
+        Some(batch) if batch.responses.len() == count => Batched::Answers(
+            batch
+                .responses
+                .into_iter()
+                .map(|one| {
+                    (one.status != 0).then(|| Response {
+                        status: one.status,
+                        retry_after: one.retry_after,
+                        body: one.body.into_bytes(),
+                    })
+                })
+                .collect(),
+        ),
+        // Not an answer to this batch.
+        _ => Batched::OneByOne,
+    }
 }
 
 /// The real transport.
@@ -29,6 +130,8 @@ pub trait Transport {
 pub struct Https {
     agent: ureq::Agent,
     base: String,
+    /// Cleared once the server has said it doesn't serve batches.
+    batches: AtomicBool,
 }
 
 impl Https {
@@ -49,10 +152,20 @@ impl Https {
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(30)))
             .timeout_connect(Some(Duration::from_secs(10)))
-            .user_agent(concat!("BlackBoxus-Desktop/", env!("CARGO_PKG_VERSION")))
+            // Only the platform and the version: the server shows them in
+            // the account's list of signed-in devices.
+            .user_agent(format!(
+                "BlackBoxus/{} ({})",
+                env!("CARGO_PKG_VERSION"),
+                platform()
+            ))
             .build()
             .into();
-        Self { agent, base }
+        Self {
+            agent,
+            base,
+            batches: AtomicBool::new(true),
+        }
     }
 }
 
@@ -72,6 +185,37 @@ impl Default for Https {
 
 impl Transport for Https {
     fn send(&self, request: &Request) -> Result<Response, AppError> {
+        self.exchange(request, MAX_BODY)
+    }
+
+    fn send_many(&self, requests: &[Request]) -> Result<Vec<Response>, AppError> {
+        let one_by_one = |requests: &[Request]| -> Result<Vec<Response>, AppError> {
+            requests.iter().map(|r| self.send(r)).collect()
+        };
+        if !self.batches.load(Ordering::Relaxed) {
+            return one_by_one(requests);
+        }
+        let Some(batch) = batch_request(requests) else {
+            return one_by_one(requests);
+        };
+        match batch_answers(self.exchange(&batch, MAX_BATCH_BODY)?, requests.len()) {
+            Batched::Answers(answers) => answers
+                .into_iter()
+                .zip(requests)
+                .map(|(answer, request)| answer.map_or_else(|| self.send(request), Ok))
+                .collect(),
+            Batched::Unsupported => {
+                self.batches.store(false, Ordering::Relaxed);
+                one_by_one(requests)
+            }
+            Batched::OneByOne => one_by_one(requests),
+            Batched::Failed(answer) => Ok(vec![answer; requests.len()]),
+        }
+    }
+}
+
+impl Https {
+    fn exchange(&self, request: &Request, limit: u64) -> Result<Response, AppError> {
         let url = format!("{}{}", self.base, request.path);
         let result = match (request.method, &request.body) {
             (Method::Get, _) => {
@@ -115,7 +259,7 @@ impl Transport for Https {
         answer
             .body_mut()
             .as_reader()
-            .take(MAX_BODY)
+            .take(limit)
             .read_to_end(&mut body)
             .map_err(|_| AppError::Offline)?;
         Ok(Response {
@@ -123,5 +267,79 @@ impl Transport for Https {
             retry_after,
             body,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn get(path: &str, auth: Option<&str>) -> Request {
+        Request {
+            method: Method::Get,
+            path: path.into(),
+            body: None,
+            authorization: auth.map(Into::into),
+        }
+    }
+
+    fn answer(status: u16, body: &str) -> Response {
+        Response {
+            status,
+            retry_after: None,
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn only_reads_with_one_session_are_batched() {
+        let a = get("/v1/vaults", Some("Bearer a"));
+        let b = get("/v1/shares", Some("Bearer a"));
+        let batch = batch_request(&[a.clone(), b.clone()]).unwrap();
+        assert_eq!(batch.method, Method::Post);
+        assert_eq!(batch.path, "/v1/batch");
+        assert_eq!(batch.authorization.as_deref(), Some("Bearer a"));
+        assert_eq!(
+            batch.body.as_deref(),
+            Some(r#"{"requests":["/v1/vaults","/v1/shares"]}"#)
+        );
+
+        assert_eq!(batch_request(std::slice::from_ref(&a)), None);
+        assert_eq!(
+            batch_request(&[a.clone(), get("/v1/shares", Some("Bearer b"))]),
+            None
+        );
+        assert_eq!(batch_request(&[a.clone(), get("/v1/shares", None)]), None);
+        let mut write = b;
+        write.method = Method::Post;
+        assert_eq!(batch_request(&[a.clone(), write]), None);
+        assert_eq!(batch_request(&vec![a; wire::MAX_BATCH + 1]), None);
+    }
+
+    #[test]
+    fn batch_answers_are_unpacked_in_order() {
+        let body = r#"{"responses":[{"status":200,"body":"{\"vaults\":[]}"},{"status":429,"body":"{\"error\":\"rate_limited\"}","retry_after":30},{"status":0,"body":""}]}"#;
+        let Batched::Answers(answers) = batch_answers(answer(200, body), 3) else {
+            panic!("not unpacked");
+        };
+        assert_eq!(answers[0], Some(answer(200, r#"{"vaults":[]}"#)));
+        let limited = answers[1].as_ref().unwrap();
+        assert_eq!((limited.status, limited.retry_after), (429, Some(30)));
+        assert_eq!(answers[2], None);
+    }
+
+    #[test]
+    fn batches_fall_back_to_one_by_one() {
+        // A server from before batches.
+        assert_eq!(batch_answers(answer(404, "{}"), 2), Batched::Unsupported);
+        assert_eq!(batch_answers(answer(501, "{}"), 2), Batched::Unsupported);
+        // A wrong count or a body that isn't a batch answer.
+        let one = r#"{"responses":[{"status":200,"body":"{}"}]}"#;
+        assert_eq!(batch_answers(answer(200, one), 2), Batched::OneByOne);
+        assert_eq!(batch_answers(answer(200, "nonsense"), 2), Batched::OneByOne);
+        assert_eq!(batch_answers(answer(500, "{}"), 2), Batched::OneByOne);
+        // An expired session fails every read.
+        let expired = answer(401, r#"{"error":"unauthenticated"}"#);
+        assert_eq!(batch_answers(expired.clone(), 2), Batched::Failed(expired));
     }
 }

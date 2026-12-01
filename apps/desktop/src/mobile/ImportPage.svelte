@@ -48,6 +48,7 @@
         fileName = chosen.file_name;
         preview = chosen.preview;
         ownExport = chosen.needs_password;
+        keepass = chosen.password_for === "keepass";
         step = chosen.needs_password ? "password" : "preview";
       }
     } catch (e) {
@@ -117,7 +118,11 @@
       () => {},
     );
   });
-  const total = $derived(preview ? Math.max(0, preview.logins + preview.notes - duplicates) : 0);
+  /** The chosen file is a KeePass database, opened with its master password. */
+  let keepass = $state(false);
+  const total = $derived(
+    preview ? Math.max(0, preview.logins + preview.notes + preview.others - duplicates) : 0,
+  );
   const tenths = $derived(
     progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 10) : 0,
   );
@@ -125,19 +130,23 @@
 
 <Page title="Import passwords" backLabel="Settings">
   <p class="m-lede">
-    Pick a CSV exported from your browser or old password manager, or a BlackBoxus export (.bbx) you made
-    earlier.
+    Pick an export from your old password manager or browser, a KeePass database, or a BlackBoxus
+    export (.blackboxus) you made earlier.
   </p>
   {#if step === "password"}
     <form class="ip-form" onsubmit={openExport}>
       <p class="m-small">
-        <strong>{fileName}</strong> is a BlackBoxus export. Type the export password chosen when it was made.
+        {#if keepass}
+          <strong>{fileName}</strong> is a KeePass database. Type its master password. It opens here and isn't saved.
+        {:else}
+          <strong>{fileName}</strong> is a BlackBoxus export. Type the export password chosen when it was made.
+        {/if}
       </p>
       <label class="m-fl-field">
-        <span class="m-fl-label">Export password</span>
+        <span class="m-fl-label">{keepass ? "KeePass master password" : "Export password"}</span>
         <span class="m-field"><input type="password" bind:value={exportPassword} autocomplete="off" disabled={busy} /></span>
       </label>
-      <button type="submit" class="m-btn" disabled={busy || !exportPassword}>{busy ? "Opening… (a few seconds)" : "Open the export"}</button>
+      <button type="submit" class="m-btn" disabled={busy || !exportPassword}>{busy ? "Opening… (a few seconds)" : keepass ? "Open the database" : "Open the export"}</button>
     </form>
   {/if}
   {#if step === "choose" || (step === "preview" && preview)}
@@ -147,7 +156,7 @@
         <span class="ip-grow"><span class="ip-main">{fileName}</span><span class="ip-sub">{preview.source} format</span></span>
         <span class="ip-change">Change</span>
       {:else}
-        <span class="ip-grow"><span class="ip-main">Choose a CSV file</span><span class="ip-sub">Chrome, Firefox, Bitwarden, 1Password, LastPass and more</span></span>
+        <span class="ip-grow"><span class="ip-main">Choose a file</span><span class="ip-sub">Bitwarden, 1Password, KeePass, Chrome, Firefox, LastPass and more</span></span>
       {/if}
     </button>
   {/if}
@@ -155,8 +164,10 @@
     <div class="ip-list">
       <div class="ip-row"><span class="ip-label">Logins found</span><span class="ip-value">{preview.logins}</span></div>
       {#if preview.notes > 0}<div class="ip-row"><span class="ip-label">Notes found</span><span class="ip-value">{preview.notes}</span></div>{/if}
+      {#if preview.others > 0}<div class="ip-row"><span class="ip-label">Cards and other items</span><span class="ip-value">{preview.others}</span></div>{/if}
+      {#if preview.folders > 0}<div class="ip-row"><span class="ip-label">Folders, kept as tags</span><span class="ip-value">{preview.folders}</span></div>{/if}
       {#if duplicates > 0}<div class="ip-row"><span class="ip-label">Already in your vault</span><span class="ip-value dim">{duplicates} skipped</span></div>{/if}
-      {#if preview.skipped > 0}<div class="ip-row"><span class="ip-label">Rows we couldn't read</span><span class="ip-value bad">{preview.skipped}</span></div>{/if}
+      {#if preview.skipped > 0}<div class="ip-row"><span class="ip-label">Left out (empty or deleted)</span><span class="ip-value bad">{preview.skipped}</span></div>{/if}
       <label class="ip-row last">
         <span class="ip-label">Put them in</span>
         <span class="ip-pickvault">{writable.find((v) => v.id === target)?.name ?? ""}<Icon name="down" size={16} /></span>
@@ -168,7 +179,7 @@
     {#if !ownExport}
       <div class="ip-warn">
         <Icon name="alert" size={22} />
-        <span>The CSV holds your passwords in plain text. Delete it from Downloads once the import finishes.</span>
+        <span>This file holds your passwords in plain text. Delete it from Downloads once the import finishes.</span>
       </div>
     {/if}
   {:else if step === "running" || step === "done"}

@@ -74,6 +74,17 @@
   const specs = $derived(FORMS[type]);
   // svelte-ignore state_referenced_locally
   let title = $state(existing?.title ?? "");
+  /** Tags, typed separated by commas. */
+  // svelte-ignore state_referenced_locally
+  let tagText = $state(existing?.tags.join(", ") ?? "");
+  /** Change-by date for a login's password, YYYY-MM-DD, or empty. */
+  // svelte-ignore state_referenced_locally
+  let expires = $state(existing?.expires ?? "");
+  const tagList = () =>
+    tagText
+      .split(",")
+      .map((t) => t.trim())
+      .filter((t) => t !== "");
   let values = $state<Record<string, string>>({});
   let extra = $state<{ kind: string; label: string; value: string }[]>([]);
   let shown = $state<Record<string, boolean>>({});
@@ -191,6 +202,8 @@
         fields: fields
           .filter((f) => !custom(f.kind) || f.label.trim() !== "" || f.value !== "")
           .map((f) => (custom(f.kind) && f.label.trim() === "" ? { ...f, label: "Field" } : f)),
+        tags: tagList(),
+        expires: type === "login" ? expires : undefined,
       });
       values = {};
       onsaved(id, target.id);
@@ -397,6 +410,31 @@
           <span class="ahint">PIN, account number…</span>
         </button>
       </div>
+    {#if type === "login"}
+      <label class="tagbox">
+        <span class="tlabel">Change the password by</span>
+        <span class="trow">
+          <input class="tinput" type="date" bind:value={expires} disabled={busy || loading} />
+          {#if expires}
+            <button type="button" class="tclear" onclick={() => (expires = "")}>Clear</button>
+          {/if}
+        </span>
+        <span class="thint">Optional. Security reminds you 30 days before.</span>
+      </label>
+    {/if}
+    <label class="tagbox">
+      <span class="tlabel">Tags</span>
+      <input
+        class="tinput"
+        type="text"
+        placeholder="Work, Bank… separated by commas"
+        bind:value={tagText}
+        autocomplete="off"
+        autocapitalize="words"
+        disabled={busy || loading}
+      />
+      <span class="thint">Tags group items like folders. They show as filters above your list.</span>
+    </label>
     {#if error}<p class="err" role="alert">{error}</p>{/if}
   </main>
 
@@ -654,6 +692,49 @@
     border: 1px solid #1f1f22;
     background: #151517;
     overflow: hidden;
+  }
+  .tagbox {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 16px;
+    padding: 14px 16px;
+    border-radius: 20px;
+    background: #151517;
+    border: 1px solid #1f1f22;
+  }
+  .tlabel {
+    font-size: 13px;
+    color: #a1a1aa;
+  }
+  .tinput {
+    border: 0;
+    background: none;
+    color: #f4f4f5;
+    font: 400 17px "DM Sans Variable", sans-serif;
+    outline: none;
+    padding: 4px 0;
+  }
+  .trow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .trow .tinput {
+    flex: 1;
+    min-width: 0;
+    color-scheme: dark;
+  }
+  .tclear {
+    border: 0;
+    background: none;
+    color: #ff6a1a;
+    font: 500 15px "DM Sans Variable", sans-serif;
+    padding: 6px 2px;
+  }
+  .thint {
+    font-size: 13px;
+    color: #71717a;
   }
   .add {
     display: flex;
