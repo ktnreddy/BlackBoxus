@@ -1,7 +1,7 @@
 # Roadmap
 
 What BlackBoxus has, what similar apps have that it doesn't, and when each
-gap is planned. Updated 26 November 2026.
+gap is planned. Updated 1 December 2026.
 
 ## What BlackBoxus already has
 
@@ -11,7 +11,11 @@ gap is planned. Updated 26 November 2026.
   recovery key and an Emergency Kit
 - Fingerprint and Windows Hello unlock, auto-lock, clipboard clearing
 - Works offline: changes are kept and synced later, with conflict handling
-- Import from CSV and BlackBoxus exports; encrypted and CSV export
+- Trash, password history, favourites, tags, archive and password expiry
+  reminders; attached files; one item shared by an expiring link
+- Import from Bitwarden, 1Password, KeePass, CSV and BlackBoxus exports;
+  encrypted and CSV export
+- Signed-in devices, with signing out of others
 - Android autofill (including saving new logins), browser extensions
 - Post-quantum encryption (ML-KEM, ML-DSA) and key transparency, which few
   password managers have
@@ -27,14 +31,14 @@ gap is planned. Updated 26 November 2026.
 | Favourites | 0.3 | Yes | Yes | Yes | No |
 | Folders or tags | 0.3 | Folders | Tags | Vaults | No |
 | Sort and filter the list | 0.3 | Yes | Yes | Yes | Partly |
-| Archive items (hidden from fill) | 0.4 | Yes | Yes | No | No |
-| File attachments | 0.4 | Yes | Yes | Yes | No |
-| Share one item by link, with expiry | 0.4 | Yes (Send) | Yes | Yes | No |
-| Password expiry reminders | 0.4 | No | Yes | No | No |
-| Signed-in devices list, sign out others | 0.4 | Yes | Yes | Yes | Yes |
+| Archive items (hidden from fill) | 0.3 | Yes | Yes | No | No |
+| File attachments | 0.3 (up to 5 MB) | Yes | Yes | Yes | No |
+| Share one item by link, with expiry | 0.3 | Yes (Send) | Yes | Yes | No |
+| Password expiry reminders | 0.3 | No | Yes | No | No |
+| Signed-in devices list, sign out others | 0.3 | Yes | Yes | Yes | Yes |
 | Passkeys | 1.0 | Yes | Yes | Yes | Yes |
 | Move passwords and passkeys between apps (Credential Exchange) | 1.0 | Yes | Yes | No | Yes |
-| Import KeePass, 1Password, Bitwarden files directly | 0.4 | Yes | Yes | Yes | CSV |
+| Import KeePass, 1Password, Bitwarden files directly | 0.3 | Yes | Yes | Yes | CSV |
 | Inline fill menu and auto-save in the browser extension | 0.4 | Yes | Yes | Yes | Yes |
 | Email aliases | Not planned | Via partners | Yes | Yes | No |
 | Travel mode | Later | No | Yes | No | No |
@@ -62,14 +66,24 @@ Needs every device on 0.2.0 or later first (they keep items saved in the
 new format instead of failing the vault).
 
 - Trash, kept for 30 days; password history per login; favourites
-- Folders (or tags), sorting and filters
+- Tags (folders from other apps become tags), sorting and filters
+- Archive, hidden from filling and password health
+- Password expiry reminders ("Change the password by"), listed in
+  password health
 - One request per sync instead of one per vault and member
+- Direct import from Bitwarden (JSON), 1Password (.1pux) and KeePass
+  (.kdbx 3.1 and 4, and XML)
+- Signed-in devices, with "sign out" and "sign out all other devices"
+- Share one item's chosen fields by link, opened in a browser, with an
+  expiry and a view limit
+- Attached files, up to 5 MB each and 50 MB per account, stored in the
+  database in encrypted pieces (larger files later, if needed)
+- Exports are named `.blackboxus` (files named `.bbx` still import)
+- A notice when a newer version is out, checked once a day through our
+  server (`GET /v1/version`), with a link to the download page
 
 ### 0.4: catching up
 
-- Attachments, share-by-link, archive, expiry reminders
-- Devices list with "sign out other devices"
-- Direct import from KeePass, 1Password and Bitwarden files
 - Browser extension: inline fill menu and auto-save
 
 ### 1.0: native apps
@@ -78,3 +92,18 @@ new format instead of failing the vault).
   using the same Rust core for all encryption and sync
 - Passkeys (see `docs/design/passkeys.md`), fingerprint unlock inside the
   fill sheet, Credential Exchange import and export
+- In-app updates: signed updates installed from the app on Windows,
+  AppImage and Android (a notice and download link elsewhere); the native
+  Android app keeps today's package name and signing key, so it installs
+  over the current one and keeps everyone's data
+- Toolchain: builds on Node 24 with matching `@types/node`; the browser
+  extension on TypeScript 7; the desktop app on TypeScript 6, then 7 once
+  Svelte's type checker supports it (issue #11); every open Dependabot
+  update applied or closed
+- Our own site instead of GitHub for people using the app: downloads
+  through links on blackboxus.pages.dev (`/get/android` and so on) that
+  forward to the release files, so they can move later without changing
+  any link; a "What's new" page built from the release notes; feedback and account deletion from
+  inside the app. GitHub stays the home of the source code and of the
+  checksums and build attestations, with one "Source code" link in the
+  site's footer and the app's About screen
