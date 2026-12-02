@@ -2,7 +2,9 @@
   import Icon from "../../components/Icon.svelte";
   import NewPasswordFields from "../../components/NewPasswordFields.svelte";
   import PasswordField from "../../components/PasswordField.svelte";
+  import DeleteAccountSetting from "./DeleteAccountSetting.svelte";
   import DevicesSetting from "./DevicesSetting.svelte";
+  import FeedbackSetting from "./FeedbackSetting.svelte";
   import LinksSetting from "./LinksSetting.svelte";
   import {
     browserStatus,
@@ -14,6 +16,7 @@
     errorMessage,
     helloDisable,
     helloEnable,
+    openSitePage,
     recoveryKeyStatus,
     removeRecoveryKey,
     setSettings,
@@ -39,7 +42,7 @@
     autoLock: number;
     onautolock: (minutes: number) => void;
     onkit: (kit: EmergencyKit) => void;
-    onchange: (s: AppStatus) => void;
+    onchange: (s: AppStatus, why?: string) => void;
     onclose: () => void;
     onnotice: (text: string) => void;
   } = $props();
@@ -437,6 +440,8 @@
 
     <LinksSetting {offline} {onnotice} />
 
+    <FeedbackSetting {offline} {onnotice} />
+
     <div class="setting column">
       <div class="text">
         <span class="name"><Icon name="arrowLeft" size={18} />Sign out of this device</span>
@@ -457,18 +462,38 @@
       </button>
     </div>
 
+    <DeleteAccountSetting {offline} ondeleted={(s, why) => onchange(s, why)} />
+
     {#if error}
       <p class="note" role="alert"><Icon name="alert" />{error}</p>
     {/if}
 
     <div class="row actions">
-      <span class="small version">BlackBoxus {status.version}</span>
+      <span class="small version">
+        BlackBoxus {status.version} ·
+        <button type="button" class="linkish" onclick={() => openSitePage("whats-new").catch(() => {})}>What's new</button>
+        ·
+        <button type="button" class="linkish" onclick={() => openSitePage("privacy").catch(() => {})}>Privacy</button>
+        ·
+        <button type="button" class="linkish" onclick={() => openSitePage("source").catch(() => {})}>Source code</button>
+      </span>
       <button type="button" class="btn primary" onclick={onclose}>Done</button>
     </div>
   </div>
 </div>
 
 <style>
+  .linkish {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--accent-soft);
+    font: inherit;
+    cursor: pointer;
+  }
+  .linkish:hover {
+    color: var(--text);
+  }
   .version {
     margin-right: auto;
     color: var(--muted);

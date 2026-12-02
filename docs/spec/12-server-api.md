@@ -58,6 +58,8 @@ The server MUST apply at least these limits, per window of 15 minutes:
 | `login/finish` failures | 5 per email address; then the address is locked for 15 minutes |
 | `recovery/start` and `recovery/finish` | 5 together per email address per hour, and the per-IP limit of `login/start`. A successful `recovery/finish` lifts any lock from failed logins. |
 | `enrolment` downloads | 20 per client IP address |
+| `links/{id}/open` | 60 per client IP address |
+| `feedback` | 5 per client IP address per hour, and 500 a day from everyone together |
 | Everything else | 600 per session |
 
 Limits per email address apply equally to addresses without an account, so they do not reveal which addresses exist.
@@ -70,10 +72,11 @@ Limits per email address apply equally to addresses without an account, so they 
 | `POST /v1/register/start` | `{email, request}` → `{response}` | OPAQUE registration request parses exactly (4.4). |
 | `POST /v1/register/finish` | `{email, salt, kdf, upload, signed_bundle, wrapped_key_set}` → `{account_id}` | KDF parameters within limits (3.4); upload parses exactly; bundle self-signature verifies (5.5) and is for key set version 1; wrapped key set is 175 bytes for version 1 and method 1 (5.4). Email address and account ID must be unused. Appends a key transparency leaf (9.2) atomically with the account. |
 | `POST /v1/login/start` | `{email, ke1}` → `{login_id, ke2}` | `KE1` parses exactly. Unknown addresses get a fake `KE2` (4.5). |
-| `POST /v1/login/finish` | `{login_id, ke3}` → `{}` | Login exists, is unexpired and is deleted before checking. `KE3` verifies. Creates the session. |
+| `POST /v1/login/finish` | `{login_id, ke3}` → `{deletion_cancelled?}` | Login exists, is unexpired and is deleted before checking. `KE3` verifies. Creates the session. If the account was waiting to be deleted, cancels that and answers `deletion_cancelled: true` (12.13). |
 | `GET /v1/enrolment/{session_id}` | → `{sealed}` | Transfer exists and is under 300 seconds old; deleted before answering (10.3). |
 | `POST /v1/recovery/finish` | `{email, auth_token, upload, salt, kdf, wrapped_key_set}` → `{}` | `SHA-256(auth_token)` matches the stored verifier (11.3); then as for `register/finish`, but replaces the login and the method-1 key set for the same key set version, and ends all sessions. The client first calls `recovery/start`. |
 | `POST /v1/recovery/start` | `{email, auth_token}` → `{account_id, wrapped_key_set}` | Same token check; returns the method-4 wrapped key set. Unknown addresses fail like a wrong token. |
+| `POST /v1/feedback` | `{kind, message}` → `{}` | Feedback from the apps' Settings. `kind` is `problem`, `idea` or `other`; `message` is 1 to 4,000 characters after trimming, with no control characters other than line breaks and tabs. Sent without a session; the server stores only the kind, the message, the time and the app's platform and version from its User-Agent (as for `GET /v1/sessions`, 12.7), never an account, session or IP address. Limited to 5 an hour per IP address and 500 a day in all; kept for 180 days. |
 | `GET /v1/version` | → `{latest}` | The newest published version of the apps, such as `"0.3.0"`, or `null` if not known. The server asks GitHub's releases at most once an hour (every 10 minutes after a failure) and keeps the answer, so apps never contact GitHub themselves. Apps ask at most once a day and only say an update is available; they never download or install it. |
 
 `register/start` is answered for any address, so it does not reveal whether one is taken; only `register/finish` fails with `conflict`.
@@ -87,7 +90,7 @@ Limits per email address apply equally to addresses without an account, so they 
 | `PUT /v1/keyset/wrapped` | `{method, credential_id?, data}` → `{}` | Method is 2 (passkey, with a credential ID of at most 1023 bytes); header matches the current key set version and the method. Methods 4 and 5 are stored by `PUT /v1/recovery` and `PUT /v1/emergency`. |
 | `DELETE /v1/keyset/wrapped` | `{method, credential_id?}` → `{}` | Deletes that copy. Method 1 cannot be deleted. |
 | `POST /v1/password` | `{upload, salt, kdf, wrapped_key_set}` → `{}` | Session less than 5 minutes old. As for `register/finish`; the wrapped key set uses method 1 and the current key set version. Ends all other sessions and pending logins (3.9). |
-| `GET /v1/accounts/{account_id}/keys?seen={tree_size}` | → `{signed_bundle, leaf, leaf_index, inclusion_proof, signed_tree_head, consistency_proof}` | `seen` is not larger than the log. Proofs are against the latest signed tree head, which the server signs on the first lookup after the log grows (9.4). |
+| `GET /v1/accounts/{account_id}/keys?seen={tree_size}` | → `{signed_bundle, leaf, leaf_index, inclusion_proof, signed_tree_head, consistency_proof, deleted?}` | `seen` is not larger than the log. Proofs are against the latest signed tree head, which the server signs on the first lookup after the log grows (9.4). `deleted: true` if the account is waiting to be deleted or was (12.13); clients then refuse to share with it. |
 | `GET /v1/accounts/self/leaves?seen={tree_size}` | → `{leaves: [{leaf, leaf_index, inclusion_proof}], signed_tree_head, consistency_proof}` | All leaves for this account, in log order, with proofs against the latest signed tree head, for self-monitoring (9.5). `seen` as for key lookups. |
 | `PUT /v1/enrolment/{session_id}` | `{sealed}` → `{}` | 96 to 8192 bytes; no transfer already stored under this ID (10.3). |
 | `GET /v1/vaults` | → `{vaults: [{vault_id, head_seq}]}` | Vaults this account may read (12.8). |
@@ -96,7 +99,8 @@ Limits per email address apply equally to addresses without an account, so they 
 | `GET /v1/vaults/{vault_id}/items?after={seq}` | → `{items: [{item_id, revision, envelope?, seq}], more}` | Account may read this vault. The current envelope of each item changed by an entry after `seq` (all items without `after`), ordered by `seq`; deleted items have no envelope. At most 200 per response. |
 | `PUT /v1/vaults/{vault_id}/keys` | `{wrapped}` → `{}` | Account is a member of this vault; the key is 94 bytes and wrapped for this vault (7.3). Stored per account and key version. |
 | `GET /v1/vaults/{vault_id}/keys` | → `{keys: [...]}` | This account's wrapped copies of the vault key. |
-| `POST /v1/shares` | `{share}` → `{}` | Share is 4627 bytes, its sender is this account and an owner of the vault, and the recipient is another member (7.4). Members are added to the log before their share is sent. |
+| `POST /v1/shares` | `{share}` → `{}` | Share is 4627 bytes, its sender is this account and an owner of the vault, and the recipient is another member (7.4) that is not waiting to be deleted (12.13). Members are added to the log before their share is sent. |
+| `POST /v1/account/delete` | → `{delete_after_ms}` | Session less than 5 minutes old. This account has no vault that another account also has access to, or the answer is `conflict`. Deletes every session and enrolment of the account, this one too, and deletes the account 7 days later unless it signs in first (12.13). |
 | `GET /v1/shares` | → `{shares: [...]}` | Shares addressed to this account. |
 | `PUT /v1/recovery` | `{verifier, wrapped_key_set}` → `{}` | Session less than 5 minutes old. Verifier is 32 bytes; the wrapped key set uses method 4 and the current key set version. Replaces any earlier recovery key (11.2). |
 | `DELETE /v1/recovery` | → `{}` | Session less than 5 minutes old. Deletes the recovery key. |
@@ -151,7 +155,7 @@ The server runs on Cloudflare Workers (Free plan) with one D1 database, and is s
 - **Clean-up.** A daily scheduled job deletes expired logins, enrolment transfers, sessions and rate limit windows.
 - **Notifications.** One SQLite-backed Durable Object per account (named by the account ID) holds its devices' WebSocket connections, using the hibernation API so idle connections cost nothing (12.12).
 
-This version serves the endpoints for accounts, login, sessions, key lookups and self-monitoring, device enrolment, vaults and sharing, recovery keys, password changes and trusted contacts. The extra unlock methods endpoints answer `not_implemented` until the clients that use them exist.
+This version serves the endpoints for accounts, account deletion, login, sessions, key lookups and self-monitoring, device enrolment, vaults and sharing, recovery keys, password changes and trusted contacts. The extra unlock methods endpoints answer `not_implemented` until the clients that use them exist.
 
 ## 12.12 Notifications
 
@@ -167,3 +171,17 @@ Hints carry no secrets and nothing the account could not already read, and they 
 
 The connection is tagged with a hash of its session token. The server closes it (code 4001) when that session signs out, when the account's password changes (every connection but the one making the change), when a trusted contact's grant is replaced or removed (emergency sessions' connections), and in any case an hour after it opened, so a connection never outlives its session by more than an hour. Clients reconnect, with backoff, and send a WebSocket ping at least every few minutes to keep idle connections open. Emergency sessions may connect; they only receive what their read access allows.
 
+## 12.13 Deleting an account
+
+An account is deleted 7 days after it asks, so that a mistake, or someone else asking with a stolen device that was unlocked, can be undone:
+
+1. The client syncs, then checks the vaults it is in. If it is the only owner of a vault someone else is also in, it stops: the user makes another member an owner, or removes the others, first. A shared vault is never deleted with the account, and never left without an owner.
+2. It signs in again for a fresh session (12.4), leaves every other shared vault with a log entry it signs (Section 8), and sends `POST /v1/account/delete`. The server refuses if any vault is still shared.
+3. The server ends every session and enrolment of the account, and its devices forget it. Until the date, the account is otherwise kept as it was.
+4. While it waits, its key lookups answer `deleted: true`, so no one can share a vault with it; its trusted contact cannot ask for or get access to it (11.4); and it cannot be registered again.
+5. Signing in with its password before the date cancels the deletion, and the client says so. Recovering it with its recovery key (11.3) and then signing in does too.
+6. On the date, the server's daily job deletes its vaults, items, files, logs, shares, recovery and emergency records, links, sessions and pending logins. The email address, salt, KDF parameters, OPAQUE record and wrapped key set are erased, so nothing can sign in to it or unlock it, and the address can be registered again as a new account.
+
+What stays is public and tied only to the account's random ID: its key transparency leaves, as the log is append-only (Section 9), and its signed public key bundle, which members of vaults it was once in still need to verify the entries it signed there. Its lookups keep answering, with `deleted: true`.
+
+A vault someone else shares with it between the check in step 2 and the request is kept; only the account's own access to it goes.

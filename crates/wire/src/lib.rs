@@ -198,6 +198,11 @@ pub struct KeyLookupJson {
     pub signed_tree_head: String,
     /// Consistency proof from `seen`.
     pub consistency_proof: Vec<String>,
+    /// The account has asked to be deleted, or was (spec section 12.13).
+    /// Its keys still verify what it signed, but nobody may share with it.
+    /// Older servers leave it out.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub deleted: bool,
 }
 
 /// One leaf in the answer to `GET /v1/accounts/self/leaves`.
@@ -530,6 +535,58 @@ pub struct LinkPostRequest {
     /// How many times it can be opened.
     pub max_views: u32,
 }
+
+/// Answer to `POST /v1/account/delete` (spec section 12.13).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccountDeleteResponse {
+    /// When the account will be deleted, unless it signs in before then.
+    pub delete_after_ms: u64,
+}
+
+/// Answer to `POST /v1/login/finish`. Older servers answer `{}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LoginFinishResponse {
+    /// The account was going to be deleted, and this sign-in cancelled it.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub deletion_cancelled: bool,
+}
+
+/// What a piece of feedback is about.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedbackKind {
+    /// Something doesn't work.
+    Problem,
+    /// A suggestion.
+    Idea,
+    /// Anything else.
+    Other,
+}
+
+impl FeedbackKind {
+    /// Its name as stored.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Problem => "problem",
+            Self::Idea => "idea",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// Body of `POST /v1/feedback` (spec section 12.6).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FeedbackRequest {
+    /// What it is about.
+    pub kind: FeedbackKind,
+    /// What the user wrote: 1 to [`MAX_FEEDBACK_CHARS`] characters.
+    pub message: String,
+}
+
+/// Longest feedback message, in characters.
+pub const MAX_FEEDBACK_CHARS: usize = 4000;
 
 /// Answer to `POST /v1/links/{id}/open`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

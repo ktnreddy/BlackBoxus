@@ -19,6 +19,8 @@ export interface AppStatus {
     /** Which it is. */
     kind: "windows_hello" | "fingerprint" | "touch_id" | "face_id";
   };
+  /** Signing in to unlock cancelled the account's deletion. */
+  deletion_cancelled: boolean;
   /** A phone: no browser extension, and the window is narrow. */
   mobile: boolean;
   /** The system the app runs on. */
@@ -43,6 +45,12 @@ export function isAppError(value: unknown): value is AppError {
 /** Turns anything thrown by `invoke` into a message for the user. */
 export function errorMessage(value: unknown): string {
   return isAppError(value) ? value.message : "Something went wrong. Please try again.";
+}
+
+/** Asks for the account to be deleted in 7 days (spec 12.13), and removes
+ *  it from this device. Returns when it will be deleted. */
+export function deleteAccount(password: string): Promise<number> {
+  return invoke<number>("delete_account", { password });
 }
 
 export function appStatus(): Promise<AppStatus> {
@@ -863,9 +871,17 @@ export function checkForUpdate(): Promise<string | null> {
   return invoke<string | null>("check_for_update");
 }
 
-/** Opens the website's download page. */
-export function openDownloadPage(): Promise<void> {
-  return invoke<void>("open_download_page");
+/** Sends feedback, not linked to the account. */
+export function sendFeedback(kind: "problem" | "idea" | "other", message: string): Promise<void> {
+  return invoke<void>("send_feedback", { kind, message });
+}
+
+/** A page of the website the app can open. */
+export type SitePage = "download" | "whats-new" | "privacy" | "security" | "source";
+
+/** Opens one of the website's pages in the browser. */
+export function openSitePage(page: SitePage): Promise<void> {
+  return invoke<void>("open_site_page", { page });
 }
 
 const UPDATE_KEY = "blackboxus.update-check";

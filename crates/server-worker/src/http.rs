@@ -104,6 +104,10 @@ pub enum Route {
     LinkOpen([u8; 16]),
     /// `GET /v1/version`: no session.
     Version,
+    /// `POST /v1/feedback`.
+    Feedback,
+    /// `POST /v1/account/delete`: fresh session.
+    AccountDelete,
     /// `POST /v1/vaults/{id}/files`
     FileCreate(VaultId),
     /// `PUT /v1/vaults/{id}/files/{file}/{n}`
@@ -154,6 +158,8 @@ pub fn route(method: &str, path: &str) -> Result<Route, ApiError> {
         ("DELETE", "/v1/sessions") => Some(Route::SessionsEndOthers),
         ("POST", "/v1/links") => Some(Route::LinkCreate),
         ("GET", "/v1/version") => Some(Route::Version),
+        ("POST", "/v1/feedback") => Some(Route::Feedback),
+        ("POST", "/v1/account/delete") => Some(Route::AccountDelete),
         ("GET", "/v1/links") => Some(Route::Links),
         _ => None,
     };
@@ -369,7 +375,7 @@ pub fn unb64_array<const N: usize>(text: &str) -> Result<[u8; N], ApiError> {
 
 /// Converts a key lookup answer to its JSON form.
 #[must_use]
-pub fn lookup_json(r: server_core::api::KeyLookupResponse) -> KeyLookupJson {
+pub fn lookup_json(r: server_core::api::KeyLookupResponse, deleted: bool) -> KeyLookupJson {
     KeyLookupJson {
         signed_bundle: b64(&r.signed_bundle),
         leaf: b64(&r.leaf),
@@ -377,6 +383,7 @@ pub fn lookup_json(r: server_core::api::KeyLookupResponse) -> KeyLookupJson {
         inclusion_proof: r.inclusion_proof.iter().map(|h| b64(h)).collect(),
         signed_tree_head: b64(&r.signed_tree_head),
         consistency_proof: r.consistency_proof.iter().map(|h| b64(h)).collect(),
+        deleted,
     }
 }
 
@@ -536,6 +543,37 @@ pub const RECOVERY_PER_ADDRESS: Limit = Limit {
     max: 5,
     window_ms: 4 * MINUTES_15,
 };
+/// `feedback`, per IP address.
+pub const FEEDBACK_PER_IP: Limit = Limit {
+    name: "feedback-ip",
+    max: 5,
+    window_ms: 4 * MINUTES_15,
+};
+/// `feedback` from everyone together, so it can't fill the database.
+pub const FEEDBACK_ALL: Limit = Limit {
+    name: "feedback-all",
+    max: 500,
+    window_ms: 96 * MINUTES_15,
+};
+/// How long after asking an account is deleted: 7 days (spec 12.13).
+pub const DELETION_DELAY_MS: u64 = 7 * 86_400_000;
+
+/// How long feedback is kept: 180 days.
+pub const FEEDBACK_KEEP_MS: u64 = 180 * 86_400_000;
+
+/// A feedback message as stored: trimmed, 1 to
+/// [`wire::MAX_FEEDBACK_CHARS`] characters, with no control characters
+/// other than line breaks and tabs. `None` if it isn't acceptable.
+#[must_use]
+pub fn feedback_message(message: &str) -> Option<String> {
+    let message = message.trim().replace("\r\n", "\n");
+    let length = message.chars().count();
+    let clean = message
+        .chars()
+        .all(|c| !c.is_control() || c == '\n' || c == '\t');
+    (clean && (1..=wire::MAX_FEEDBACK_CHARS).contains(&length)).then_some(message)
+}
+
 /// Everything else, per session.
 pub const PER_SESSION: Limit = Limit {
     name: "session",
@@ -575,6 +613,37 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "test code")]
 
     use super::*;
+
+    #[test]
+    fn feedback_messages_are_checked() {
+        assert_eq!(
+            feedback_message("  It froze.\r\nTwice. "),
+            Some("It froze.\nTwice.".into())
+        );
+        assert_eq!(feedback_message("   "), None);
+        assert_eq!(feedback_message("bell\u{7}"), None);
+        assert_eq!(
+            feedback_message(&"é".repeat(wire::MAX_FEEDBACK_CHARS)).map(|m| m.chars().count()),
+            Some(wire::MAX_FEEDBACK_CHARS)
+        );
+        assert_eq!(
+            feedback_message(&"x".repeat(wire::MAX_FEEDBACK_CHARS + 1)),
+            None
+        );
+        let ok: wire::FeedbackRequest =
+            serde_json::from_str(r#"{"kind":"idea","message":"m"}"#).unwrap();
+        assert_eq!(ok.kind, wire::FeedbackKind::Idea);
+        assert!(
+            serde_json::from_str::<wire::FeedbackRequest>(r#"{"kind":"spam","message":"m"}"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<wire::FeedbackRequest>(
+                r#"{"kind":"idea","message":"m","email":"x"}"#
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn routes() {
@@ -628,6 +697,11 @@ mod tests {
         );
         assert_eq!(route("POST", "/v1/links"), Ok(Route::LinkCreate));
         assert_eq!(route("GET", "/v1/version"), Ok(Route::Version));
+        assert_eq!(route("POST", "/v1/feedback"), Ok(Route::Feedback));
+        assert_eq!(
+            route("POST", "/v1/account/delete"),
+            Ok(Route::AccountDelete)
+        );
         assert_eq!(route("GET", "/v1/links"), Ok(Route::Links));
         let link = "AAECAwQFBgcICQoLDA0ODw";
         assert_eq!(

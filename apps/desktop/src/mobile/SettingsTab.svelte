@@ -7,6 +7,8 @@
   import TrustedPage from "./TrustedPage.svelte";
   import DevicesPage from "./DevicesPage.svelte";
   import LinksPage from "./LinksPage.svelte";
+  import FeedbackPage from "./FeedbackPage.svelte";
+  import DeleteAccountPage from "./DeleteAccountPage.svelte";
   import ImportPage from "./ImportPage.svelte";
   import ExportPage from "./ExportPage.svelte";
   import { back, opened } from "./nav";
@@ -25,7 +27,7 @@
     helloEnable,
     isAppError,
     mySharingId,
-    openDownloadPage,
+    openSitePage,
     recoveryKeyStatus,
     removeRecoveryKey,
     setSettings,
@@ -159,7 +161,7 @@
     dailyUpdateCheck().then((v) => (newer = v));
   });
 
-  type Sub = "password" | "recovery" | "kit" | "trusted" | "devices" | "links" | "import" | "export";
+  type Sub = "password" | "recovery" | "kit" | "trusted" | "devices" | "links" | "import" | "export" | "feedback" | "delete";
   let sub = $state<Sub | null>(null);
   let lockSheet = $state(false);
   let signOutSheet = $state(false);
@@ -343,7 +345,7 @@
 
   {#if newer}
     <div class="st-group">
-      <button type="button" class="st-row" onclick={() => openDownloadPage().catch(() => {})}>
+      <button type="button" class="st-row" onclick={() => openSitePage("download").catch(() => {})}>
         <span class="st-text"><span class="st-label">BlackBoxus {newer} is available</span><span class="st-sub">Opens the download page. Your vaults stay as they are.</span></span>
         <Icon name="next" size={18} />
       </button>
@@ -485,6 +487,29 @@
     >
       <span class="st-text"><span class="st-label">Sign out of this phone</span><span class="st-sub">Your vaults stay safe on the server. Signing in again needs your email, Secret Key and master password.</span></span>
     </button>
+    <button type="button" class="st-row end danger" onclick={() => open("delete")} disabled={offline}>
+      <span class="st-text"><span class="st-label">Delete your account</span><span class="st-sub">After 7 days, unless you sign in again before then.</span></span>{#if offline}<span class="st-value">Needs a connection</span>{/if}
+    </button>
+  </div>
+
+  <p class="st-section">About</p>
+  <div class="st-group">
+    <button type="button" class="st-row" onclick={() => open("feedback")} disabled={offline}>
+      <span class="st-text"><span class="st-label">Send feedback</span><span class="st-sub">Tell us what's wrong or what you'd like. Not linked to your account.</span></span>{#if offline}<span class="st-value">Needs a connection</span>{/if}
+      <Icon name="next" size={18} />
+    </button>
+    <button type="button" class="st-row" onclick={() => openSitePage("whats-new").catch(() => {})}>
+      <span class="st-text"><span class="st-label">What's new</span><span class="st-sub">What changed in each version, on the BlackBoxus website.</span></span>
+      <Icon name="next" size={18} />
+    </button>
+    <button type="button" class="st-row" onclick={() => openSitePage("privacy").catch(() => {})}>
+      <span class="st-text"><span class="st-label">Privacy</span><span class="st-sub">What BlackBoxus stores about you, and why.</span></span>
+      <Icon name="next" size={18} />
+    </button>
+    <button type="button" class="st-row end" onclick={() => openSitePage("source").catch(() => {})}>
+      <span class="st-text"><span class="st-label">Source code</span><span class="st-sub">BlackBoxus is free software. Read or check every line.</span></span>
+      <Icon name="next" size={18} />
+    </button>
   </div>
 
   <p class="st-version">BlackBoxus {status.version}</p>
@@ -589,6 +614,10 @@
   <DevicesPage {onnotice} />
 {:else if sub === "links"}
   <LinksPage {onnotice} />
+{:else if sub === "delete"}
+  <DeleteAccountPage ondeleted={(s, why) => onchange(s, why)} />
+{:else if sub === "feedback"}
+  <FeedbackPage {onnotice} ondone={back} />
 {:else if sub === "import"}
   <ImportPage {vaults} {onnotice} />
 {:else if sub === "export"}

@@ -152,6 +152,7 @@ async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     if let Ok(db) = env.d1("DB") {
         // Best effort: anything missed is retried the next day.
         let _ = cleanup(&db, now).await;
+        let _ = delete_due_accounts(&db, now).await;
     }
 }
 
@@ -191,6 +192,11 @@ async fn cleanup(db: &D1Database, now: u64) -> Result<(), ApiError> {
             db,
             "DELETE FROM limits WHERE window_start_ms <= ?1",
             &[num(now.saturating_sub(86_400_000))],
+        )?,
+        stmt(
+            db,
+            "DELETE FROM feedback WHERE created_ms <= ?1",
+            &[num(now.saturating_sub(http::FEEDBACK_KEEP_MS))],
         )?,
     ];
     db.batch(statements).await.map(|_| ()).map_err(storage)
@@ -352,6 +358,8 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
         Route::LinkDelete(id) => link_delete(req, &db, api, &id, now).await,
         Route::LinkOpen(id) => link_open(req, &db, &id, now).await,
         Route::Version => version(&db, now).await,
+        Route::Feedback => feedback(req, &db, &ip, now).await,
+        Route::AccountDelete => account_delete(req, &db, api, env, now).await,
         Route::FileCreate(v) => file_create(req, &db, api, &v, now).await,
         Route::FilePiecePut(v, f, n) => file_piece_put(req, &db, api, &v, &f, n, now).await,
         Route::FilePieceGet(v, f, n) => file_piece_get(req, &db, api, &v, &f, n, now).await,
@@ -549,7 +557,17 @@ async fn login_finish(req: &mut Request, db: &D1Database, api: &Api, now: u64) -
                 ],
             )
             .await?;
-            Ok("{}".into())
+            // Signing in cancels a deletion the account asked for (12.13).
+            let cancelled: Option<CountOnly> = first(
+                db,
+                "UPDATE accounts SET deleting_ms = NULL \
+                 WHERE account_id = ?1 AND deleting_ms > 0 RETURNING 1 AS n",
+                &[text(&b64(session.account_id.as_bytes()))],
+            )
+            .await?;
+            json(&wire::LoginFinishResponse {
+                deletion_cancelled: cancelled.is_some(),
+            })
         }
         Err(CoreError::Authentication) => {
             // Count the failure; reaching the limit locks the address.
@@ -834,7 +852,12 @@ async fn emergency_of(
 ) -> Result<Option<EmergencyRow>, ApiError> {
     first(
         db,
-        &format!("SELECT {EMERGENCY_COLUMNS} FROM emergency WHERE owner_id = ?1"),
+        // A grant can't be requested or released while its owner waits to
+        // be deleted (12.13).
+        &format!(
+            "SELECT {EMERGENCY_COLUMNS} FROM emergency WHERE owner_id = ?1 AND NOT EXISTS \
+             (SELECT 1 FROM accounts WHERE account_id = ?1 AND deleting_ms IS NOT NULL)"
+        ),
         &[text(&b64(owner.as_bytes()))],
     )
     .await
@@ -1006,7 +1029,24 @@ async fn account_keys(
 ) -> Answer {
     authenticate(req, db, api, now).await?;
     let seen = http::parse_seen(req.url().map_err(|_| MALFORMED)?.query())?;
-    let account = account_by_id(db, id).await?.ok_or(ApiError::NotFound)?;
+    // Only the public bundle: a deleted account keeps it and nothing else
+    // that would read as an account. It still answers, as its keys verify
+    // what it signed in vaults it was in; the flag stops anyone sharing
+    // with it (12.13).
+    #[derive(Deserialize)]
+    struct BundleRow {
+        signed_bundle: String,
+        deleting_ms: Option<f64>,
+    }
+    let row: BundleRow = first(
+        db,
+        "SELECT signed_bundle, deleting_ms FROM accounts WHERE account_id = ?1",
+        &[text(&b64(id.as_bytes()))],
+    )
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let deleted = row.deleting_ms.is_some();
+    let bundle = unb64(&row.signed_bundle, SIGNED_PUBLIC_BUNDLE_LEN)?;
     let leaf: LeafRow = first(
         db,
         "SELECT leaf_index, leaf FROM kt_leaves WHERE account_id = ?1 \
@@ -1018,8 +1058,8 @@ async fn account_keys(
     let (log, head) = current_tree(db, api, now).await?;
     let leaf_bytes = unb64(&leaf.leaf, vault_core::transparency::LEAF_LEN)?;
     let response =
-        Api::key_lookup_with_head(&log, &account, &leaf_bytes, leaf.leaf_index, seen, head)?;
-    json(&http::lookup_json(response))
+        Api::key_lookup_with_head(&log, &bundle, &leaf_bytes, leaf.leaf_index, seen, head)?;
+    json(&http::lookup_json(response, deleted))
 }
 
 /// The key log and its current signed tree head. Tree heads are signed
@@ -1517,6 +1557,9 @@ async fn share_post(req: &mut Request, db: &D1Database, api: &Api, env: &Env, no
     let vault = b64(vault_of.as_bytes());
     let (rules, _) = load_rules(db, &vault_of).await?;
     let info = accept_share(&share, &session.account_id, rules.as_ref())?;
+    if deletion_pending(db, &info.recipient).await? {
+        return Err(ApiError::NotFound);
+    }
     let recipient = b64(info.recipient.as_bytes());
     let statements = vec![stmt(
         db,
@@ -1839,6 +1882,195 @@ async fn link_open(req: &Request, db: &D1Database, id: &[u8; 16], now: u64) -> A
         expires_ms: opened.expires_ms,
         views_left: opened.views_left,
     })
+}
+
+/// Whether an account has asked to be deleted and hasn't signed in since.
+async fn deletion_pending(db: &D1Database, id: &AccountId) -> Result<bool, ApiError> {
+    let row: Option<CountOnly> = first(
+        db,
+        "SELECT 1 AS n FROM accounts WHERE account_id = ?1 AND deleting_ms IS NOT NULL",
+        &[text(&b64(id.as_bytes()))],
+    )
+    .await?;
+    Ok(row.is_some())
+}
+
+/// `POST /v1/account/delete` (spec section 12.13): the account will be
+/// deleted in 7 days unless it signs in before then. Needs a fresh
+/// session, and no vault shared with anyone else: the client leaves those
+/// first, with entries it signs, and an owner hands them over.
+async fn account_delete(
+    req: &mut Request,
+    db: &D1Database,
+    api: &Api,
+    env: &Env,
+    now: u64,
+) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_fresh_session(&session, now)?;
+    let me = b64(session.account_id.as_bytes());
+    let shared: Option<CountOnly> = first(
+        db,
+        "SELECT COUNT(*) AS n FROM vault_access a WHERE a.account_id = ?1 AND EXISTS \
+         (SELECT 1 FROM vault_access b WHERE b.vault_id = a.vault_id AND b.account_id <> ?1)",
+        core::slice::from_ref(&text(&me)),
+    )
+    .await?;
+    if shared.map_or(0, |c| c.n) > 0 {
+        return Err(ApiError::Core(CoreError::Conflict));
+    }
+    let after = now.saturating_add(http::DELETION_DELAY_MS);
+    let statements = vec![
+        stmt(
+            db,
+            "UPDATE accounts SET deleting_ms = ?2 WHERE account_id = ?1",
+            &[text(&me), num(after)],
+        )?,
+        // Every device is signed out, this one too.
+        stmt(
+            db,
+            "DELETE FROM sessions WHERE account_id = ?1",
+            core::slice::from_ref(&text(&me)),
+        )?,
+        stmt(
+            db,
+            "DELETE FROM enrolments WHERE account_id = ?1",
+            core::slice::from_ref(&text(&me)),
+        )?,
+    ];
+    db.batch(statements).await.map_err(storage)?;
+    let tag = crate::notify::session_tag(&session.token_hash);
+    crate::notify::close(env, &session.account_id, crate::notify::Close::AllBut(&tag)).await;
+    crate::notify::close(env, &session.account_id, crate::notify::Close::Only(&tag)).await;
+    json(&wire::AccountDeleteResponse {
+        delete_after_ms: after,
+    })
+}
+
+/// Deletes the accounts whose time has come (spec section 12.13), with
+/// everything that is theirs alone: their vaults no one else is in, and
+/// their sessions, logins, recovery and emergency records, links and
+/// shares. What stays is public and tied only to the random account ID:
+/// its key log leaves (the log is append-only) and its signed public key
+/// bundle, which members of vaults it was once in still need to verify
+/// what it signed there. The email address and everything that could
+/// unlock or sign in to the account go; `deleting_ms` becomes -1.
+async fn delete_due_accounts(db: &D1Database, now: u64) -> Result<(), ApiError> {
+    const DUE: &str = "SELECT account_id FROM accounts WHERE deleting_ms > 0 AND deleting_ms <= ?1";
+    // Vaults only due accounts have access to.
+    let doomed = format!(
+        "SELECT vault_id FROM vault_access WHERE account_id IN ({DUE}) EXCEPT \
+         SELECT vault_id FROM vault_access WHERE account_id NOT IN ({DUE})"
+    );
+    let at = [num(now)];
+    let statements = vec![
+        stmt(
+            db,
+            &format!("DELETE FROM file_pieces WHERE vault_id IN ({doomed})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM files WHERE vault_id IN ({doomed})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM vault_items WHERE vault_id IN ({doomed})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM vault_log WHERE vault_id IN ({doomed})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM vault_rules WHERE vault_id IN ({doomed})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!(
+                "DELETE FROM vault_keys WHERE vault_id IN ({doomed}) OR account_id IN ({DUE})"
+            ),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!(
+                "DELETE FROM shares WHERE vault_id IN ({doomed}) \
+                 OR recipient IN ({DUE}) OR sender IN ({DUE})"
+            ),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM vault_access WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM sessions WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM logins WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM enrolments WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM recovery WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM emergency WHERE owner_id IN ({DUE}) OR contact_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM links WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            "UPDATE accounts SET email = 'deleted:' || account_id, salt = '', \
+             opaque_record = '', wrapped_key_set = '', kdf_m = 0, kdf_t = 0, kdf_p = 0, \
+             deleting_ms = -1 WHERE deleting_ms > 0 AND deleting_ms <= ?1",
+            &at,
+        )?,
+    ];
+    db.batch(statements).await.map(|_| ()).map_err(storage)
+}
+
+/// `POST /v1/feedback` (spec section 12.6): stores what a user wrote, with
+/// only the app's platform and version. Nothing links it to an account,
+/// session or IP address.
+async fn feedback(req: &mut Request, db: &D1Database, ip: &str, now: u64) -> Answer {
+    limit(db, &http::FEEDBACK_PER_IP, ip.as_bytes(), now).await?;
+    limit(db, &http::FEEDBACK_ALL, b"all", now).await?;
+    let sent: wire::FeedbackRequest = body(req).await?;
+    let message = http::feedback_message(&sent.message).ok_or(MALFORMED)?;
+    let device = http::device_label(req.headers().get("User-Agent").ok().flatten().as_deref());
+    exec(
+        db,
+        "INSERT INTO feedback (created_ms, kind, device, message) VALUES (?1, ?2, ?3, ?4)",
+        &[
+            num(now),
+            text(sent.kind.as_str()),
+            text(&device),
+            text(&message),
+        ],
+    )
+    .await?;
+    Ok("{}".into())
 }
 
 /// How long the latest version is kept before GitHub is asked again.

@@ -320,6 +320,7 @@ fn offline_unlock_shows_the_last_synced_copy() -> Result<(), AppError> {
         session: Session::restore(SessionToken::from_bytes([0; 32]), opened.account_id),
         key_set: opened.key_set,
         key_set_version: opened.key_set_version,
+        deletion_cancelled: false,
     };
     let mut local = Vaults::new(VaultFiles::new(dir.clone()), log_key()?);
     local.load_local(&offline);
@@ -1148,5 +1149,157 @@ fn asking_for_the_latest_version() -> Result<(), AppError> {
             .flatten(),
         None
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a running server"]
+fn sending_feedback_is_limited_per_address() -> Result<(), AppError> {
+    use blackboxus_desktop::http::Transport;
+    let https = Https::new();
+    let send = |message: &str| -> Result<(), AppError> {
+        let request = client_core::feedback::send_request(wire::FeedbackKind::Idea, message)
+            .ok_or(AppError::Internal)?;
+        let answer = https.send(&request)?;
+        client_core::feedback::sent(&answer).map_err(AppError::from)
+    };
+    // The server refuses what the client would never send.
+    let raw = client_core::Request {
+        method: client_core::Method::Post,
+        path: "/v1/feedback".into(),
+        body: Some(r#"{"kind":"idea","message":"   "}"#.into()),
+        authorization: None,
+    };
+    assert_eq!(https.send(&raw)?.status, 400);
+    // Every attempt counts towards the 5 an hour, refused ones too: that
+    // was the first.
+    for n in 1..=4 {
+        send(&format!("Live test feedback {n}"))?;
+    }
+    assert!(matches!(
+        send("Live test feedback 5"),
+        Err(AppError::RateLimited(_))
+    ));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a running server and BLACKBOXUS_LOG_KEY"]
+fn deleting_an_account_waits_and_signing_in_cancels() -> Result<(), AppError> {
+    use blackboxus_desktop::http::Transport;
+    use blackboxus_desktop::vaults::{VaultFiles, Vaults, log_key};
+    use vault_core::VaultId;
+    use vault_core::log::Role;
+
+    let transport = Https::new();
+    let server = ServerIdentity::new(ORIGIN)?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("blackboxus-delete-{nonce}"));
+    let bob_email = format!("deleted-bob-{nonce}@example.com");
+    let (alice, _, _, _) = create_account(
+        &transport,
+        &server,
+        &format!("alice-{nonce}@example.com"),
+        PASSWORD,
+    )?;
+    let (bob, _, bob_key, _) = create_account(&transport, &server, &bob_email, PASSWORD)?;
+    let mut a = Vaults::new(VaultFiles::new(dir.join("a")), log_key()?);
+    let mut b = Vaults::new(VaultFiles::new(dir.join("b")), log_key()?);
+    a.sync(&transport, &alice)?;
+    b.sync(&transport, &bob)?;
+    let first_id = |v: &Vaults, u: &client_core::login::Unlocked| {
+        VaultId::from_bytes(
+            wire::unb64_array(
+                &v.summaries(u)
+                    .first()
+                    .map(|s| s.id.clone())
+                    .unwrap_or_default(),
+            )
+            .unwrap_or_default(),
+        )
+    };
+    let alice_vault = first_id(&a, &alice);
+    let bob_id = b
+        .members(&first_id(&b, &bob), &bob)?
+        .into_iter()
+        .find(|m| m.you)
+        .map(|m| m.sharing_id)
+        .unwrap_or_default();
+    a.look_up(&transport, &alice, alice_vault, &bob_id)?;
+    a.share(&transport, &alice, alice_vault, &bob_id, Role::Viewer)?;
+    b.sync(&transport, &bob)?;
+    let delete = |u: &client_core::login::Unlocked| -> Result<u64, client_core::ClientError> {
+        let answer = transport
+            .send(&client_core::account::delete_request(&u.session))
+            .map_err(|_| client_core::ClientError::InvalidResponse)?;
+        client_core::account::deletion_scheduled(&answer)
+    };
+    let refused = |r: Result<u64, client_core::ClientError>| {
+        matches!(r, Err(client_core::ClientError::Server { status: 409, .. }))
+    };
+
+    // Neither can ask while they share a vault: Alice owns it, Bob is in it.
+    assert!(refused(delete(&alice)));
+    assert!(refused(delete(&bob)));
+    assert_eq!(b.shared_vaults(&bob).len(), 1);
+    assert!(!b.shared_vaults(&bob)[0].2, "Bob isn't its only owner");
+    assert!(a.shared_vaults(&alice)[0].2, "Alice is");
+
+    // Bob leaves it, then asks: 7 days from now.
+    b.leave(&transport, &bob, alice_vault)?;
+    let asked = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default();
+    let after = delete(&bob).map_err(AppError::from)?;
+    let week = 7 * 86_400_000;
+    assert!(
+        after >= asked + week - 60_000 && after <= asked + week + 60_000,
+        "{after}"
+    );
+
+    // Every session of Bob's ended, and others can't find him to share.
+    assert_eq!(b.sync(&transport, &bob).err(), Some(AppError::SignedOut));
+    a.sync(&transport, &alice)?;
+    let personal = a.create(&transport, &alice, "Spare")?;
+    assert_eq!(
+        a.look_up(&transport, &alice, personal, &bob_id).err(),
+        Some(AppError::AccountDeleted)
+    );
+
+    // Signing in cancels it, and says so once.
+    let (again, _) = sign_in(&transport, &server, &bob_email, &bob_key, PASSWORD)?;
+    assert!(again.deletion_cancelled);
+    let (later, _) = sign_in(&transport, &server, &bob_email, &bob_key, PASSWORD)?;
+    assert!(!later.deletion_cancelled);
+    a.look_up(&transport, &alice, personal, &bob_id)?;
+
+    // Bob asks again with a fresh session and stays waiting.
+    delete(&later).map_err(AppError::from)?;
+
+    // The daily job deletes him once the time has come. Against a local
+    // server, BLACKBOXUS_RUN_DELETIONS is a command that brings every
+    // waiting deletion's date forward and runs the job. Bob's public keys
+    // stay, so Alice's vault, which holds his signed entries, still syncs.
+    if let Ok(command) = std::env::var("BLACKBOXUS_RUN_DELETIONS") {
+        let ran = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .status();
+        assert!(ran.as_ref().is_ok_and(|s| s.success()), "{ran:?}");
+        a.sync(&transport, &alice)?;
+        assert_eq!(
+            a.look_up(&transport, &alice, personal, &bob_id).err(),
+            Some(AppError::AccountDeleted)
+        );
+        assert_eq!(
+            sign_in(&transport, &server, &bob_email, &bob_key, PASSWORD).err(),
+            Some(AppError::WrongCredentials)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

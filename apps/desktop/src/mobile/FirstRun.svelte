@@ -19,11 +19,13 @@
     oncreated,
     onsignedin,
     onrecovered,
+    notice = "",
   }: {
     status: AppStatus;
     oncreated: (created: Created) => void;
     onsignedin: (status: AppStatus) => void;
     onrecovered: (created: Created) => void;
+    notice?: string;
   } = $props();
 
   type Step = "email" | "password" | "signin" | "recover" | "recover-password";
@@ -110,6 +112,9 @@
     <img class="wl-logo" src="/logo.png" alt="BlackBoxus" width="64" height="64" />
     <h1 class="wl-title">Your passwords, <span class="wl-hi">sealed.</span></h1>
     <p class="wl-lede">Everything is encrypted on this phone before it goes anywhere. Not even we can read it.</p>
+    {#if notice}
+      <div class="m-note warn" role="status"><Icon name="info" size={22} /><span>{notice}</span></div>
+    {/if}
     <div class="wl-facts">
       <div class="wl-fact"><Icon name="lock" size={20} />Only you hold the keys</div>
       <div class="wl-fact"><Icon name="shield" size={20} />Catches a server that lies</div>

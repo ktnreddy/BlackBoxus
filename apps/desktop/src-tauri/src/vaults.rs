@@ -945,6 +945,36 @@ impl Vaults {
         Err(AppError::Server)
     }
 
+    /// The vaults shared with anyone else, as their ID, name and whether
+    /// this account is their only owner: deleting the account needs it to
+    /// leave them first, and an only owner to hand them over.
+    pub fn shared_vaults(&self, unlocked: &Unlocked) -> Vec<(VaultId, String, bool)> {
+        let me = *unlocked.session.account_id();
+        let names: std::collections::HashMap<String, String> = self
+            .summaries(unlocked)
+            .into_iter()
+            .map(|v| (v.id, v.name))
+            .collect();
+        self.order
+            .iter()
+            .filter_map(|id| {
+                let state = self.replica(id).ok()?.state()?;
+                if state.members.len() <= 1 {
+                    return None;
+                }
+                let only_owner = !state
+                    .members
+                    .iter()
+                    .any(|(a, m)| m.role == Role::Owner && *a != me);
+                let name = names
+                    .get(&wire::b64(id.as_bytes()))
+                    .cloned()
+                    .unwrap_or_default();
+                Some((*id, name, only_owner))
+            })
+            .collect()
+    }
+
     /// Leaves a vault someone else shared with this account.
     ///
     /// # Errors
@@ -1361,6 +1391,9 @@ impl Vaults {
             return Err(AppError::AlreadyMember);
         }
         let (number, theirs) = self.safety_number(transport, unlocked, &them)?;
+        if theirs.deleted {
+            return Err(AppError::AccountDeleted);
+        }
         self.pending = Some((id, theirs));
         Ok(LookedUp {
             sharing_id: sharing_id::encode(&them),
@@ -1436,6 +1469,9 @@ impl Vaults {
             return Err(AppError::SelfShare);
         }
         let (number, theirs) = self.safety_number(transport, unlocked, &them)?;
+        if theirs.deleted {
+            return Err(AppError::AccountDeleted);
+        }
         self.pending_contact = Some(theirs);
         Ok(LookedUp {
             sharing_id: sharing_id::encode(&them),

@@ -211,6 +211,7 @@ pub(crate) async fn unlock(
                     ),
                     key_set: opened.key_set,
                     key_set_version: opened.key_set_version,
+                    deletion_cancelled: false,
                 }
             }
             // Only the password can be wrong: the email and Secret Key
@@ -1760,6 +1761,65 @@ pub(crate) async fn sign_out(app: AppHandle) -> Result<AppStatus, AppError> {
     .await
 }
 
+/// Asks for the account to be deleted in 7 days (spec section 12.13),
+/// after the master password is entered again. Leaves the vaults shared
+/// with others first, refusing if it is the only owner of any, then
+/// removes the account from this device. Signing in again within the 7
+/// days cancels it. Returns when it will be deleted.
+#[tauri::command]
+pub(crate) async fn delete_account(
+    app: AppHandle,
+    password: Zeroizing<String>,
+) -> Result<u64, AppError> {
+    let handle = app.clone();
+    blocking(app, move |state| {
+        state.require_online()?;
+        if password.is_empty() {
+            return Err(AppError::EmptyPassword);
+        }
+        let record = state.account().ok_or(AppError::NoAccount)?;
+        let shared = state.with_session(|s| {
+            s.vaults.sync(&state.transport, &s.unlocked)?;
+            Ok(s.vaults.shared_vaults(&s.unlocked))
+        })?;
+        let owned: Vec<&str> = shared
+            .iter()
+            .filter(|(_, _, only_owner)| *only_owner)
+            .map(|(_, name, _)| name.as_str())
+            .collect();
+        if !owned.is_empty() {
+            return Err(AppError::SoleOwner(owned.join(", ")));
+        }
+        let secret_key = state.storage.secret_key(&record)?;
+        let fresh = flows::fresh_sign_in(
+            &state.transport,
+            &server()?,
+            &record.email,
+            &secret_key,
+            &password,
+            &account_id_of(&record)?,
+        )?;
+        for (id, _, _) in shared {
+            state.with_session(|s| s.vaults.leave(&state.transport, &s.unlocked, id))?;
+        }
+        let answer = crate::http::Transport::send(
+            &state.transport,
+            &client_core::account::delete_request(&fresh.session),
+        )?;
+        let after = client_core::account::deletion_scheduled(&answer).map_err(|e| match e {
+            client_core::ClientError::Server { status: 409, .. } => AppError::StillShared,
+            other => other.into(),
+        })?;
+        // The server has signed out every device; forget this one's copy.
+        state.device.disable(fresh.session.account_id())?;
+        state.storage.remove_account(&record)?;
+        let _ = app_bridge_forget(&handle);
+        state.forget_account();
+        Ok(after)
+    })
+    .await
+}
+
 fn role_from(text: &str) -> Result<vault_core::log::Role, AppError> {
     match text {
         "owner" => Ok(vault_core::log::Role::Owner),
@@ -2142,13 +2202,50 @@ pub(crate) async fn check_for_update(app: AppHandle) -> Result<Option<String>, A
     .await
 }
 
-/// Opens the website's download page, and nothing else: the address is
-/// fixed here, never taken from the window.
+/// Sends feedback to the server (spec section 12.6), without a session, so
+/// it isn't linked to the account. `kind` is "problem", "idea" or "other".
 #[tauri::command]
-pub(crate) fn open_download_page(app: AppHandle) -> Result<(), AppError> {
+pub(crate) async fn send_feedback(
+    app: AppHandle,
+    kind: String,
+    message: String,
+) -> Result<(), AppError> {
+    let kind = match kind.as_str() {
+        "problem" => wire::FeedbackKind::Problem,
+        "idea" => wire::FeedbackKind::Idea,
+        "other" => wire::FeedbackKind::Other,
+        _ => return Err(AppError::InvalidFeedback),
+    };
+    let request =
+        client_core::feedback::send_request(kind, &message).ok_or(AppError::InvalidFeedback)?;
+    blocking(app, move |state| {
+        let answer = crate::http::Transport::send(&state.transport, &request)?;
+        client_core::feedback::sent(&answer).map_err(AppError::from)
+    })
+    .await
+}
+
+/// The website's pages the app may open, and the source code. The window
+/// names one; the address itself is fixed here, never taken from the
+/// window.
+const SITE_PAGES: [(&str, &str); 5] = [
+    ("download", "https://blackboxus.pages.dev/download"),
+    ("whats-new", "https://blackboxus.pages.dev/whats-new"),
+    ("privacy", "https://blackboxus.pages.dev/privacy"),
+    ("security", "https://blackboxus.pages.dev/security"),
+    ("source", "https://github.com/ktnreddy/BlackBoxus"),
+];
+
+/// Opens one of the website's pages ([`SITE_PAGES`]) in the browser.
+#[tauri::command]
+pub(crate) fn open_site_page(app: AppHandle, page: String) -> Result<(), AppError> {
     use tauri_plugin_opener::OpenerExt;
+    let (_, url) = SITE_PAGES
+        .iter()
+        .find(|(name, _)| *name == page)
+        .ok_or(AppError::NotFound)?;
     app.opener()
-        .open_url("https://blackboxus.pages.dev/download", None::<&str>)
+        .open_url(*url, None::<&str>)
         .map_err(|_| AppError::Internal)
 }
 

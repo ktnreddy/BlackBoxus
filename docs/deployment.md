@@ -55,6 +55,15 @@ npx wrangler dev --local
 
 `.dev.vars` is ignored by Git; never commit real secrets.
 
+## Reading feedback
+
+Feedback sent from the apps' Settings is kept in the `feedback` table for 180 days (spec section 12.6). It isn't linked to any account. To read it, with the deploy's `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set:
+
+```sh
+tools/read-feedback.sh        # the last 30 days
+tools/read-feedback.sh 7      # the last week
+```
+
 ## Limits to watch
 
 - **CPU:** 10 ms per request on the Free plan. The costliest operations take about 1.5–2 ms.

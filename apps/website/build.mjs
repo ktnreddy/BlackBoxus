@@ -1,7 +1,8 @@
 // Builds the static site into dist/: fills in the shared header and footer,
-// and copies the fonts from their packages so nothing is fetched from
-// another site at run time.
+// builds "What's new" from the release notes, and copies the fonts from
+// their packages so nothing is fetched from another site at run time.
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { whatsNew } from "./whatsnew.mjs";
 
 const partials = {
   header: readFileSync("partials/header.html", "utf8"),
@@ -16,7 +17,8 @@ for (const file of readdirSync("src")) {
     const page = file.replace(/\.html$/, "");
     let html = readFileSync(`src/${file}`, "utf8")
       .replace("<!-- header -->", partials.header)
-      .replace("<!-- footer -->", partials.footer);
+      .replace("<!-- footer -->", partials.footer)
+      .replace("<!-- releases -->", () => whatsNew());
     // Mark the current page in the navigation.
     html = html.replace(`href="/${page === "index" ? "" : page}" data-nav`, (m) => `${m} aria-current="page"`);
     writeFileSync(`dist/${file}`, html);

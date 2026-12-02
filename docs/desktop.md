@@ -135,6 +135,16 @@ The settings dialog (sliders button at the bottom of the sidebar) holds:
   the Credential Manager, the account record, the offline unlock record
   and every vault copy. Settings stay. The account and its vaults are not
   touched on the server.
+- **Send feedback:** a problem, an idea or anything else, up to 4,000
+  characters, stored on the server without the account (spec section 12.7).
+- **Delete your account:** asks for the master password. If this account
+  is the only owner of a vault someone else is in, it says so and stops;
+  the user hands the vault over first. Otherwise the app signs in again,
+  leaves every shared vault, and asks the server to delete the account in
+  7 days (spec section 12.13). Every device is signed out, and this
+  computer forgets the account as when signing out. Signing in again
+  before the date cancels the deletion, and the app says so.
+- Links to the site's What's new, privacy and source code pages.
 
 ## Recovery key
 

@@ -412,6 +412,28 @@ section.block {
 .prose ul {
   padding-left: 22px;
 }
+.prose ol {
+  padding-left: 22px;
+}
+.releases .release + .release {
+  margin-top: 72px;
+  padding-top: 48px;
+  border-top: 1px solid var(--line);
+}
+.releases .release h2 {
+  margin-top: 0;
+}
+.releases h3 {
+  margin-top: 32px;
+}
+.releases .lead {
+  color: var(--text);
+  font-size: 18px;
+}
+.releases code {
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.9em;
+}
 
 .notice {
   display: flex;

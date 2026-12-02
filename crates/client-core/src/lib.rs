@@ -23,9 +23,11 @@
 mod error;
 mod http;
 
+pub mod account;
 pub mod devices;
 pub mod emergency;
 pub mod enrolment;
+pub mod feedback;
 pub mod files;
 pub mod keys;
 pub mod links;

@@ -37,8 +37,13 @@ fn me() -> &'static (Unlocked, VerifiedKeys) {
                 session: Session::restore(SessionToken::from_bytes([1; 32]), account),
                 key_set,
                 key_set_version: 1,
+                deletion_cancelled: false,
             },
-            VerifiedKeys { bundle, signed },
+            VerifiedKeys {
+                bundle,
+                signed,
+                deleted: false,
+            },
         )
     })
 }

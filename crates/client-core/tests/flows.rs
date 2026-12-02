@@ -396,7 +396,7 @@ impl Server {
                 let r = self
                     .api
                     .key_lookup(&self.log, &account, leaf, *index, seen, self.now)?;
-                json(&http::lookup_json(r))
+                json(&http::lookup_json(r, false))
             }
             Route::OwnLeaves => {
                 let s = self.session(req)?;
@@ -729,6 +729,8 @@ impl Server {
             // Share links and files are tested against the Worker
             // (live_server.rs).
             Route::Version
+            | Route::Feedback
+            | Route::AccountDelete
             | Route::LinkCreate
             | Route::Links
             | Route::LinkDelete(_)
@@ -1213,6 +1215,7 @@ fn offline_unlock_and_an_offline_local_copy() {
         session: Session::restore(SessionToken::from_bytes([0; 32]), offline.account_id),
         key_set: offline.key_set,
         key_set_version: offline.key_set_version,
+        deletion_cancelled: false,
     };
     let restored = VaultReplica::load(*vault.vault_id(), &without_session, &saved).unwrap();
     assert_eq!(titles(&restored), ["bank"]);

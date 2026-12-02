@@ -7,7 +7,8 @@
     status,
     onsignup,
     onsignin,
-  }: { status: AppStatus; onsignup: () => void; onsignin: () => void } = $props();
+    notice = "",
+  }: { status: AppStatus; onsignup: () => void; onsignin: () => void; notice?: string } = $props();
 </script>
 
 <TopNav>
@@ -21,6 +22,9 @@
       Everything is encrypted on this device before it is synced. Nobody else can read it, not
       even us.
     </p>
+    {#if notice}
+      <p class="note" role="status"><Icon name="alert" />{notice}</p>
+    {/if}
     <div class="row">
       <button type="button" class="btn primary" onclick={onsignup}>Create an account</button>
       <button type="button" class="btn ghost" onclick={onsignin}>

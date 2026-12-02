@@ -110,6 +110,7 @@
   {:else if status.account === null}
     <FirstRun
       {status}
+      notice={lockNotice}
       oncreated={(c) => created(c, "Step 3 of 4")}
       onsignedin={signedIn}
       onrecovered={(c) => created(c, null)}

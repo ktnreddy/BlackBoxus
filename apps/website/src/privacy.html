@@ -40,6 +40,9 @@
           is deleted when it expires or runs out of views.</li>
         <li><strong>Attached files</strong>, encrypted on your device, with their sizes so we can
           apply the storage limit.</li>
+        <li><strong>Feedback you send</strong> from the app's Settings, with only the app's platform
+          and version, such as "Android · BlackBoxus 0.3.0". It isn't linked to your account, and
+          it's deleted after 180 days.</li>
         <li><strong>Request counters</strong> that slow down password guessing, keyed by a hash of an
           email address, IP address or session, and deleted daily once their window has passed.</li>
       </ul>
@@ -63,9 +66,15 @@
         them under its own privacy policy. It sees only what our server sees: encrypted data.</p>
 
       <h2>Deleting your data</h2>
-      <p>Signing out of a computer removes everything BlackBoxus stored on it. To have your account
-        and its encrypted vaults deleted from the server, contact us through the GitHub repository.
-        A delete option in the app is planned.</p>
+      <p>Signing out of a device removes everything BlackBoxus stored on it. To delete your account,
+        choose <strong>Delete your account</strong> in the app's Settings. Every device is signed out
+        at once, and the account is deleted 7 days later; signing in before then cancels it. On that
+        day your encrypted vaults, files, sessions, recovery and trusted contact records and links
+        are deleted, along with your email address and everything that could sign in to or unlock
+        the account. Vaults you share with others aren't deleted: you hand them over or leave them
+        first. What stays is your public keys under a random ID, which can't identify you: the key
+        log can only grow, and people you once shared a vault with need them to check what you wrote
+        there.</p>
 
       <h2>Changes</h2>
       <p>If this notice changes, the new version will be published here and in the source code's

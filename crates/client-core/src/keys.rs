@@ -21,6 +21,9 @@ pub struct VerifiedKeys {
     pub bundle: PublicKeyBundle,
     /// The signed bundle exactly as published.
     pub signed: Vec<u8>,
+    /// The account has asked to be deleted, or was (spec section 12.13):
+    /// its keys verify what it signed, but nobody may share with it.
+    pub deleted: bool,
 }
 
 /// Verifies key lookups and remembers the latest tree head seen.
@@ -101,6 +104,7 @@ impl KeyDirectory {
         Ok(VerifiedKeys {
             bundle: verified,
             signed: bundle,
+            deleted: answer.deleted,
         })
     }
 

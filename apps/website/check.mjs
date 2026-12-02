@@ -5,6 +5,18 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const PROJECT = "https://github.com/ktnreddy/BlackBoxus/";
+
+// Short download links (/get/...) go only to files of this project's
+// newest release.
+const redirects = new Map();
+for (const line of readFileSync("dist/_redirects", "utf8").split("\n")) {
+  if (!line.trim() || line.startsWith("#")) continue;
+  const [from, to, status] = line.trim().split(/\s+/);
+  assert.ok(from?.startsWith("/get/"), `_redirects: unexpected rule ${from}`);
+  assert.ok(to?.startsWith(`${PROJECT}releases/latest/download/`), `_redirects: ${from} leaves the project's releases`);
+  assert.equal(status, "302", `_redirects: ${from} must be a temporary redirect`);
+  redirects.set(from, to);
+}
 const pages = readdirSync("dist").filter((f) => f.endsWith(".html"));
 assert.ok(pages.length >= 5, "pages are missing");
 for (const page of pages) {
@@ -25,11 +37,16 @@ for (const page of pages) {
   for (const [, url] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
     // The one other site linked to: this project on GitHub, for downloads
     // and bug reports. Never loaded from (no src, no stylesheets).
-    if (url.startsWith(PROJECT) && html.includes(`href="${url}"`) && !html.includes(`src="${url}"`)) continue;
+    const project = url === PROJECT.slice(0, -1) || url.startsWith(PROJECT);
+    if (project && html.includes(`href="${url}"`) && !html.includes(`src="${url}"`)) continue;
     if (/^https?:\/\//.test(url)) {
       assert.fail(`${page}: loads or links to another site: ${url}`);
     }
     if (url.startsWith("#")) continue;
+    if (url.startsWith("/get/")) {
+      assert.ok(redirects.has(url), `${page}: ${url} has no redirect`);
+      continue;
+    }
     const [path, hash] = url.split("#");
     const file = path === "/" ? "index.html" : path.replace(/^\//, "");
     const target = existsSync(`dist/${file}`) ? file : `${file}.html`;

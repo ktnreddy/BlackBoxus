@@ -217,6 +217,7 @@ impl DeviceUnlock {
             session: Session::restore(SessionToken::from_bytes(token), *account),
             key_set,
             key_set_version,
+            deletion_cancelled: false,
         })
     }
 
@@ -244,6 +245,7 @@ mod tests {
             session: Session::restore(SessionToken::from_bytes([5; 32]), account),
             key_set: KeySet::generate()?,
             key_set_version: 1,
+            deletion_cancelled: false,
         })
     }
 

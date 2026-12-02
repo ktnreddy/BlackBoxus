@@ -35,7 +35,7 @@
         <h2>Windows</h2>
         <p>Windows 10 or 11, 64-bit. Installs for your user account only, with no administrator
           rights needed.</p>
-        <a class="btn primary" href="https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-windows-x64-setup.exe">Download for Windows</a>
+        <a class="btn primary" href="/get/windows">Download for Windows</a>
         <p class="small muted">Not code-signed yet, so Windows SmartScreen may say it's unrecognised:
           choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
       </article>
@@ -43,8 +43,8 @@
         <h2>Browser extension</h2>
         <p>Chrome, Edge and Brave, and Firefox 128 or later. Turn on "Browser extension" in the app's
           Settings, then pair the browser by matching a six-digit code.</p>
-        <a class="btn" href="https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-extension-chrome.zip">For Chrome, Edge, Brave</a>
-        <a class="btn" href="https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-extension-firefox.zip">For Firefox</a>
+        <a class="btn" href="/get/chrome">For Chrome, Edge, Brave</a>
+        <a class="btn" href="/get/firefox">For Firefox</a>
         <p class="small muted">Until it's in the stores, unzip it and load it yourself: in Chrome,
           open <strong>chrome://extensions</strong>, turn on Developer mode and choose
           <strong>Load unpacked</strong>. In Firefox, open <strong>about:debugging</strong> and load
@@ -56,7 +56,7 @@
         <h2>Android</h2>
         <p>Android 9 or later. The same app as on your computer, with screenshots blocked and
           nothing sent to phone backups.</p>
-        <a class="btn" href="https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-android-arm64.apk">Download the APK</a>
+        <a class="btn" href="/get/android">Download the APK</a>
         <p class="small muted">Not in Google Play yet. Open the file on your phone and allow your
           browser to install apps when asked. Phones from the last several years (64-bit ARM)
           are supported.</p>
@@ -65,8 +65,8 @@
         <h2>Linux</h2>
         <p>64-bit Linux with a desktop. The .deb is for Debian, Ubuntu and Mint; the AppImage runs
           on most others.</p>
-        <a class="btn" href="https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-linux-amd64.deb">Download the .deb</a>
-        <a class="btn" href="https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-linux-x86_64.AppImage">Download the AppImage</a>
+        <a class="btn" href="/get/deb">Download the .deb</a>
+        <a class="btn" href="/get/appimage">Download the AppImage</a>
         <p class="small muted">Mac, iPhone and iPad apps are being tested and come later.</p>
       </article>
     </div>
@@ -106,7 +106,7 @@
       <div>
         <p>On Windows, in PowerShell: <code>Get-FileHash .\BlackBoxus-windows-x64-setup.exe</code>.
           On Linux or a Mac: <code>sha256sum</code> followed by the file's name. The result must
-          match the line for that file in <a href="https://github.com/ktnreddy/BlackBoxus/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>.</p>
+          match the line for that file in <a href="/get/checksums">SHA256SUMS.txt</a>.</p>
         <p>Each file also has a signed record of the exact commit and build that made it. With the
           GitHub command-line tool: <code>gh attestation verify FILE -R ktnreddy/BlackBoxus</code>.</p>
         <p><a href="https://github.com/ktnreddy/BlackBoxus/releases/latest">All files and release notes</a></p>

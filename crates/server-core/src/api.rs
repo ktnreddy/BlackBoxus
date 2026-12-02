@@ -424,12 +424,20 @@ impl Api {
         now_ms: u64,
     ) -> Result<KeyLookupResponse> {
         let head = self.sign_tree_head(log, now_ms)?;
-        Self::key_lookup_with_head(log, account, leaf, leaf_index, seen_size, head)
+        Self::key_lookup_with_head(
+            log,
+            &account.signed_bundle,
+            leaf,
+            leaf_index,
+            seen_size,
+            head,
+        )
     }
 
     /// Like [`Api::key_lookup`], but answers with the tree head stored by
     /// the adapter when the log last grew, instead of signing a new one.
-    /// This keeps each lookup cheap.
+    /// This keeps each lookup cheap. Needs only the account's signed public
+    /// key bundle, which a deleted account keeps (spec section 12.13).
     ///
     /// # Errors
     ///
@@ -437,7 +445,7 @@ impl Api {
     /// stored head is not for the log's current size.
     pub fn key_lookup_with_head(
         log: &KtLog,
-        account: &AccountRecord,
+        signed_bundle: &[u8],
         leaf: &[u8],
         leaf_index: u64,
         seen_size: Option<u64>,
@@ -457,7 +465,7 @@ impl Api {
             _ => Vec::new(),
         };
         Ok(KeyLookupResponse {
-            signed_bundle: account.signed_bundle.clone(),
+            signed_bundle: signed_bundle.to_vec(),
             leaf: leaf.to_vec(),
             leaf_index,
             inclusion_proof: log.inclusion_proof(leaf_index, size)?,

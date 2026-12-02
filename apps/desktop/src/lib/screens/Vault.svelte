@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import Icon, { type IconName } from "../components/Icon.svelte";
   import Logo from "../components/Logo.svelte";
   import StatusBar from "../components/StatusBar.svelte";
@@ -13,7 +14,7 @@
     localVaults,
     onBrowserSaved,
     onServerHint,
-    openDownloadPage,
+    openSitePage,
     lock,
     pendingChanges,
     purgeOldTrash,
@@ -311,11 +312,19 @@
   });
 
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  function showNotice(text: string) {
+  function showNotice(text: string, ms = 4000) {
     notice = text;
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => (notice = ""), 4000);
+    noticeTimer = setTimeout(() => (notice = ""), ms);
   }
+
+  // Unlocking signed in, which cancels an account deletion asked for
+  // earlier (spec 12.13): say so.
+  onMount(() => {
+    if (status.deletion_cancelled) {
+      showNotice("Signing in cancelled your account's deletion. Your account and vaults stay.", 12000);
+    }
+  });
 
   function chooseVault(id: string) {
     chose();
@@ -708,7 +717,7 @@
         type="button"
         class="update-line small"
         aria-label="BlackBoxus {newer} is available. Open the download page"
-        onclick={() => openDownloadPage().catch(() => {})}
+        onclick={() => openSitePage("download").catch(() => {})}
       >
         <Icon name="download" size={14} />Update to {newer}
       </button>
@@ -908,7 +917,7 @@
       settingsOpen = false;
       onkit(k);
     }}
-    onchange={(s) => onchange(s)}
+    onchange={(s, why) => onchange(s, why)}
     onclose={() => (settingsOpen = false)}
     onnotice={showNotice}
   />

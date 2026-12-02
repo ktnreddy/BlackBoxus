@@ -183,6 +183,11 @@ impl LoginFinishing {
             ClientError::SignedOut => ClientError::WrongCredentials,
             other => other,
         })?;
+        // Older servers answer `{}`; anything unreadable means nothing was
+        // cancelled.
+        let deletion_cancelled = response
+            .parse::<wire::LoginFinishResponse>()
+            .is_ok_and(|r| r.deletion_cancelled);
         let request = Request {
             method: Method::Get,
             path: "/v1/keyset".into(),
@@ -195,6 +200,7 @@ impl LoginFinishing {
                 token: self.token,
                 salt: self.salt,
                 kdf: self.kdf,
+                deletion_cancelled,
             },
             request,
         ))
@@ -207,6 +213,7 @@ pub struct Unlocking {
     token: vault_core::login::SessionToken,
     salt: AccountSalt,
     kdf: KdfParams,
+    deletion_cancelled: bool,
 }
 
 impl core::fmt::Debug for Unlocking {
@@ -266,6 +273,7 @@ impl Unlocking {
                 session: Session::new(self.token, account_id),
                 key_set,
                 key_set_version,
+                deletion_cancelled: self.deletion_cancelled,
             },
             record,
         ))
@@ -410,6 +418,8 @@ pub struct Unlocked {
     pub key_set: KeySet,
     /// Its version.
     pub key_set_version: u32,
+    /// This sign-in cancelled the account's deletion (spec section 12.13).
+    pub deletion_cancelled: bool,
 }
 
 impl core::fmt::Debug for Unlocked {

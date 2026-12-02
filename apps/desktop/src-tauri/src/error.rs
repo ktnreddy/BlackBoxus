@@ -249,12 +249,27 @@ pub enum AppError {
     /// An unsupported setting.
     #[error("That setting isn't available.")]
     InvalidSetting,
+    /// Feedback that is empty or too long.
+    #[error("Write your feedback, up to 4,000 characters.")]
+    InvalidFeedback,
     /// Only an owner can do this.
     #[error("Only the vault's owner can do that.")]
     NotOwner,
     /// The vault would be left without an owner.
     #[error("A vault needs at least one owner. Make someone else an owner first.")]
     LastOwner,
+    /// Deleting the account would leave these shared vaults without an
+    /// owner.
+    #[error(
+        "You're the only owner of {0}. Make someone else an owner there, or remove everyone else, before deleting your account."
+    )]
+    SoleOwner(String),
+    /// The server still sees a vault shared with someone else.
+    #[error("A vault is still shared with someone else. Sync, then try again.")]
+    StillShared,
+    /// The account looked up has asked to be deleted, or was.
+    #[error("That account is being deleted, so you can't share with it.")]
+    AccountDeleted,
     /// The vaults are locked.
     #[error("Your vaults are locked. Unlock them first.")]
     Locked,
@@ -310,7 +325,11 @@ impl AppError {
             Self::Locked => "locked",
             Self::NotOwner => "not_owner",
             Self::LastOwner => "last_owner",
+            Self::SoleOwner(_) => "sole_owner",
+            Self::StillShared => "still_shared",
+            Self::AccountDeleted => "account_deleted",
             Self::InvalidSetting => "invalid_setting",
+            Self::InvalidFeedback => "invalid_feedback",
             Self::InvalidTotp => "invalid_totp",
             Self::ReadOnlyOffline => "read_only_offline",
             Self::TooManyChanges => "too_many_changes",

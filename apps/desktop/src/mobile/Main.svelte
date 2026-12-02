@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
   import VaultsTab from "./VaultsTab.svelte";
@@ -134,11 +135,19 @@
   );
 
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
-  function notify(text: string) {
+  function notify(text: string, ms = 3500) {
     toast = text;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = ""), 3500);
+    toastTimer = setTimeout(() => (toast = ""), ms);
   }
+
+  // Unlocking signed in, which cancels an account deletion asked for
+  // earlier (spec 12.13): say so.
+  onMount(() => {
+    if (status.deletion_cancelled) {
+      notify("Signing in cancelled your account's deletion. Your account and vaults stay.", 12000);
+    }
+  });
 
   async function refreshItems() {
     if (!vaultId) {

@@ -285,5 +285,6 @@ pub fn open_release(
         session: Session::new(SessionToken::from_bytes(token), header.owner),
         key_set,
         key_set_version: version,
+        deletion_cancelled: false,
     })
 }

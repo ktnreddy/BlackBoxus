@@ -106,6 +106,7 @@
     {:else}
       <Welcome
         {status}
+        notice={lockNotice}
         onsignup={() => (firstRun = "signup")}
         onsignin={() => (firstRun = "signin")}
       />

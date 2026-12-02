@@ -63,6 +63,30 @@ pub fn sign_in(
     Ok(login.unlock_keeping_record(&transport.send(&request)?)?)
 }
 
+/// Signs in again with the master password for a session less than five
+/// minutes old, checking it is the same account.
+///
+/// # Errors
+///
+/// Returns [`AppError::WrongPassword`], or a server or network failure.
+pub fn fresh_sign_in(
+    transport: &impl Transport,
+    server: &ServerIdentity,
+    email: &str,
+    secret_key: &SecretKey,
+    password: &str,
+    account: &AccountId,
+) -> Result<Unlocked, AppError> {
+    let (fresh, _) = match sign_in(transport, server, email, secret_key, password) {
+        Err(AppError::WrongCredentials) => return Err(AppError::WrongPassword),
+        other => other?,
+    };
+    if fresh.session.account_id() != account {
+        return Err(AppError::Tampered);
+    }
+    Ok(fresh)
+}
+
 /// Signs in again with the master password to get a session less than five
 /// minutes old, runs `job` with it, then ends that session. The server asks
 /// for this before changing how the account can be unlocked, so a stolen
@@ -76,13 +100,7 @@ fn with_fresh_session<T>(
     account: &AccountId,
     job: impl FnOnce(&Unlocked) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    let (fresh, _) = match sign_in(transport, server, email, secret_key, password) {
-        Err(AppError::WrongCredentials) => return Err(AppError::WrongPassword),
-        other => other?,
-    };
-    if fresh.session.account_id() != account {
-        return Err(AppError::Tampered);
-    }
+    let fresh = fresh_sign_in(transport, server, email, secret_key, password, account)?;
     let result = job(&fresh);
     // Best effort: the session expires on its own anyway.
     let _ = transport.send(&fresh.session.logout_request());

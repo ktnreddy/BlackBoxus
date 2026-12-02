@@ -1,10 +1,13 @@
-# Builds the website and publishes it to Cloudflare Pages.
+# Builds the website and publishes it to Cloudflare Pages. Publishing a
+# release runs it too, so "What's new" lists the release straight away.
 name: Website
 
 on:
   push:
     branches: [main]
-    paths: ["apps/website/**", ".github/workflows/website.yml"]
+    paths: ["apps/website/**", "docs/releases/**", ".github/workflows/website.yml"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -35,6 +38,17 @@ jobs:
           node-version: 26
           cache: npm
           cache-dependency-path: apps/website/package-lock.json
+      - name: List the published releases
+        # "What's new" shows only these, never a draft's notes. If GitHub
+        # can't be asked, nothing is published.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq '.[] | select(.draft | not) | {tag: .tag_name, date: .published_at[:10]}' | jq -cs .)
+          echo "$releases" | jq -e 'length > 0' > /dev/null
+          echo "RELEASES=$releases" >> "$GITHUB_ENV"
       - name: Build and check
         run: |
           npm ci --no-audit --no-fund

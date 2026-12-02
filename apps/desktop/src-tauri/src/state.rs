@@ -59,6 +59,8 @@ pub struct AppStatus {
     pub mobile: bool,
     /// The system: `windows`, `macos`, `linux`, `android` or `ios`.
     pub platform: &'static str,
+    /// Signing in to unlock cancelled the account's deletion (spec 12.13).
+    pub deletion_cancelled: bool,
 }
 
 #[derive(Default)]
@@ -171,6 +173,10 @@ impl AppState {
             hello: self.device.status(account_id.as_ref(), now_ms()),
             mobile: cfg!(any(target_os = "android", target_os = "ios")),
             platform: std::env::consts::OS,
+            deletion_cancelled: inner
+                .session
+                .as_ref()
+                .is_some_and(|s| s.unlocked.deletion_cancelled),
         }
     }
 
