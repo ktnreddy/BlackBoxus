@@ -13,7 +13,8 @@
 //! apps, nothing is matched automatically and the person picks a login
 //! themselves, after being shown which app is asking.
 
-// Built on desktops only for its tests.
+// On desktops only the saving code is used, by the browser extension's
+// save offers; the rest serves Android's autofill framework.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ use crate::state::AppState;
 
 // The browser extension's site matching. Phones have no extension, so the
 // file is included directly there.
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 use crate::browser::matching;
 #[cfg(target_os = "android")]
 #[allow(dead_code)]
@@ -79,7 +80,7 @@ struct Answer {
 }
 
 /// The first non-empty field of a kind.
-fn first(item: &Item, kind: FieldKind) -> Option<&str> {
+pub(crate) fn first(item: &Item, kind: FieldKind) -> Option<&str> {
     item.fields
         .iter()
         .find(|f| f.kind == kind && !f.value.is_empty())
@@ -118,7 +119,8 @@ fn same_login(item: &Item, title: &str, username: &str, page: Option<&str>) -> b
 }
 
 /// The login to save, as an item: a new one, or `existing` with the new
-/// password in place of its first one.
+/// password in place of its first one and the old one kept in its password
+/// history.
 fn login_to_save(
     existing: Option<Item>,
     title: &str,
@@ -128,6 +130,7 @@ fn login_to_save(
     now: u64,
 ) -> Item {
     if let Some(mut item) = existing {
+        item.remember_password(password, now);
         if let Some(field) = item
             .fields
             .iter_mut()
@@ -162,8 +165,64 @@ fn login_to_save(
     }
 }
 
-/// Saves a login typed into another app: see [`Ask::Save`].
-fn save(
+/// What is already saved for a username on a page, before offering to
+/// save what was typed there. Used by the browser extension's save offers.
+#[cfg(desktop)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Saved {
+    /// No login for this site and username.
+    Nothing,
+    /// One with the same password: nothing to offer.
+    Same,
+    /// One with another password, in the named vault.
+    Different(String),
+}
+
+/// Finds the login [`save`] would update, in a vault this account may
+/// change.
+///
+/// # Errors
+///
+/// [`AppError::Locked`] while locked.
+#[cfg(desktop)]
+pub(crate) fn saved_login(
+    state: &AppState,
+    username: &str,
+    password: &str,
+    page: &str,
+) -> Result<Saved, AppError> {
+    state.read_session(|s| {
+        for vault in s
+            .vaults
+            .summaries(&s.unlocked)
+            .iter()
+            .filter(|v| v.writable)
+        {
+            let Some(id) = wire::unb64_array(&vault.id).map(vault_core::VaultId::from_bytes) else {
+                continue;
+            };
+            let items = s.vaults.items(&id).unwrap_or_default();
+            if let Some((_, item)) = items
+                .iter()
+                .find(|(_, item)| same_login(item, "", username, Some(page)))
+            {
+                return Ok(if first(item, FieldKind::Password) == Some(password) {
+                    Saved::Same
+                } else {
+                    Saved::Different(vault.name.clone())
+                });
+            }
+        }
+        Ok(Saved::Nothing)
+    })
+}
+
+/// Saves a login typed into another app ([`Ask::Save`]) or a web page
+/// (the browser extension's save offers): a login for the same site (or,
+/// in apps, the same title) and username gets the new password, with the
+/// old one kept in its history; otherwise a new login is made in the
+/// first vault this account owns.
+pub(crate) fn save(
     state: &AppState,
     title: &str,
     username: &str,
@@ -459,6 +518,8 @@ mod tests {
         assert!(same_login(&saved, "x", "alex", Some("https://example.com")));
         let updated = login_to_save(Some(saved.clone()), "x", "alex", "new", None, 7);
         assert_eq!(first(&updated, FieldKind::Password), Some("new"));
+        // The old password is kept in the history, not lost.
+        assert_eq!(updated.password_history(), vec![(7, "old")]);
         assert_eq!(first(&updated, FieldKind::Title), Some("Example"));
         assert_eq!(updated.modified_ms, 7);
         // Another username or another site is another login.

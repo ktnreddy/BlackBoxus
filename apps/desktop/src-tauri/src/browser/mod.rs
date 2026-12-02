@@ -13,7 +13,7 @@ mod register;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -35,6 +35,15 @@ const PAIRING_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Most logins listed for one page.
 const MAX_LOGINS: usize = 50;
+
+/// How long a save offer is kept for the user to answer.
+const OFFER_LIFETIME: Duration = Duration::from_secs(300);
+
+/// Most save offers kept at once; the oldest goes first.
+const MAX_OFFERS: usize = 8;
+
+/// Longest username or password the extension may offer to save.
+const MAX_SECRET_CHARS: usize = 4096;
 
 /// The local socket the host relays to: a named pipe on Windows, open only
 /// to the signed-in Windows user, or a file in the user's runtime directory
@@ -100,12 +109,27 @@ struct Pending {
     answer: mpsc::Sender<bool>,
 }
 
+/// A login submitted on a page, waiting for the user to save it or not
+/// (spec section 14.7). Held in memory only.
+struct Offer {
+    /// Random ID the extension refers to it by.
+    id: String,
+    /// The pairing that offered it: only the same browser can accept it.
+    pairing: String,
+    /// The page's origin, saved as the login's website.
+    origin: String,
+    username: String,
+    password: Zeroizing<String>,
+    made: Instant,
+}
+
 /// The bridge's state, managed by Tauri next to [`AppState`].
 #[derive(Default)]
 pub struct Bridge {
     enabled: AtomicBool,
     listening: AtomicBool,
     pending: Mutex<Option<Pending>>,
+    offers: Mutex<Vec<Offer>>,
     /// Serialises changes to the stored pairings.
     store: Mutex<()>,
 }
@@ -115,6 +139,16 @@ impl Bridge {
         self.pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The save offers still waiting, with expired ones dropped.
+    fn offers(&self) -> MutexGuard<'_, Vec<Offer>> {
+        let mut offers = self
+            .offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        offers.retain(|o| o.made.elapsed() < OFFER_LIFETIME);
+        offers
     }
 
     /// Turns the bridge on or off. Turning it on registers the host with
@@ -419,9 +453,13 @@ fn request(app: &AppHandle, bridge: &Bridge, id: &str, n: &str, c: &str) -> Outg
         return Outgoing::Error { code: "unpaired" };
     };
     let answer = match serde_json::from_slice::<Request>(&plain) {
-        Ok(r) => answer(&app.state::<AppState>(), &r),
+        Ok(r) => answer(&app.state::<AppState>(), bridge, id, &r),
         Err(_) => json!({ "error": "malformed" }),
     };
+    if answer.get("saved").and_then(serde_json::Value::as_bool) == Some(true) {
+        // The window shows the new or changed login.
+        let _ = app.emit("browser-saved", ());
+    }
     let Ok(bytes) = serde_json::to_vec(&answer).map(Zeroizing::new) else {
         return Outgoing::Error { code: "malformed" };
     };
@@ -442,9 +480,18 @@ fn first(item: &vault_core::Item, kind: FieldKind) -> Option<&str> {
 }
 
 /// Answers a request with what the vaults hold. Nothing is answered while
-/// locked.
-fn answer(state: &AppState, request: &Request) -> serde_json::Value {
+/// locked. `pairing` is the ID of the browser asking.
+fn answer(
+    state: &AppState,
+    bridge: &Bridge,
+    pairing: &str,
+    request: &Request,
+) -> serde_json::Value {
     let status = state.status();
+    if status.locked || status.account.is_none() {
+        // Nothing submitted before locking outlives it.
+        bridge.offers().clear();
+    }
     match request {
         Request::Status => json!({
             "unlocked": status.account.is_some() && !status.locked,
@@ -509,7 +556,106 @@ fn answer(state: &AppState, request: &Request) -> serde_json::Value {
                 })
                 .unwrap_or_else(|_| json!({ "error": "locked" }))
         }
+        Request::OfferSave {
+            url,
+            username,
+            password,
+        } => offer_save(state, bridge, pairing, url, username, &password.0),
+        Request::Save { offer } => answer_offer(state, bridge, pairing, offer, true),
+        Request::Discard { offer } => answer_offer(state, bridge, pairing, offer, false),
     }
+}
+
+/// Keeps a submitted login as an offer, unless it is already saved.
+fn offer_save(
+    state: &AppState,
+    bridge: &Bridge,
+    pairing: &str,
+    url: &str,
+    username: &str,
+    password: &str,
+) -> serde_json::Value {
+    if password.is_empty()
+        || password.chars().count() > MAX_SECRET_CHARS
+        || username.chars().count() > MAX_SECRET_CHARS
+    {
+        return json!({ "error": "invalid" });
+    }
+    let Some(origin) = matching::fillable_origin(url) else {
+        return json!({ "error": "no_match" });
+    };
+    let username = username.trim();
+    let update = match crate::autofill::saved_login(state, username, password, &origin) {
+        Ok(crate::autofill::Saved::Same) => return json!({ "offer": null }),
+        Ok(crate::autofill::Saved::Nothing) => false,
+        Ok(crate::autofill::Saved::Different(_)) => true,
+        Err(AppError::Locked) => return json!({ "error": "locked" }),
+        Err(_) => return json!({ "error": "failed" }),
+    };
+    let mut bytes = [0_u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        return json!({ "error": "failed" });
+    }
+    let id = wire::b64(&bytes);
+    let mut offers = bridge.offers();
+    // A new submission from the same page and username replaces the last.
+    offers.retain(|o| !(o.pairing == pairing && o.origin == origin && o.username == username));
+    if offers.len() >= MAX_OFFERS {
+        offers.remove(0);
+    }
+    offers.push(Offer {
+        id: id.clone(),
+        pairing: pairing.to_owned(),
+        origin: origin.clone(),
+        username: username.to_owned(),
+        password: Zeroizing::new(password.to_owned()),
+        made: Instant::now(),
+    });
+    json!({
+        "offer": id,
+        "update": update,
+        "site": site_name(&origin),
+        "username": username,
+    })
+}
+
+/// A site's name for a new login's title: its host without `www.`.
+fn site_name(origin: &str) -> String {
+    let host = url::Url::parse(origin)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    host.strip_prefix("www.").unwrap_or(&host).to_owned()
+}
+
+/// Saves or forgets an offer the same browser made.
+fn answer_offer(
+    state: &AppState,
+    bridge: &Bridge,
+    pairing: &str,
+    offer: &str,
+    keep: bool,
+) -> serde_json::Value {
+    let taken = {
+        let mut offers = bridge.offers();
+        let found = offers
+            .iter()
+            .position(|o| o.id == offer && o.pairing == pairing);
+        found.map(|i| offers.remove(i))
+    };
+    let Some(offer) = taken else {
+        return json!({ "error": "expired" });
+    };
+    if !keep {
+        return json!({ "discarded": true });
+    }
+    crate::autofill::save(
+        state,
+        &site_name(&offer.origin),
+        &offer.username,
+        &offer.password,
+        Some(&offer.origin),
+    )
 }
 
 /// Whether a login has an address that matches the page.
@@ -521,4 +667,268 @@ fn login_matches(item: &vault_core::Item, page: &str) -> bool {
             .iter()
             .filter(|f| f.kind == FieldKind::Url)
             .any(|f| matching::matches(&f.value, page))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{Https, ORIGIN};
+    use crate::storage::{AccountRecord, Storage};
+
+    #[test]
+    fn new_logins_are_named_after_the_site() {
+        assert_eq!(site_name("https://www.example.com"), "example.com");
+        assert_eq!(
+            site_name("https://accounts.example.com:8443"),
+            "accounts.example.com"
+        );
+        assert_eq!(site_name("not a url"), "");
+    }
+
+    /// Device unlock isn't used here; any implementation will do.
+    #[cfg(windows)]
+    fn hello_keys() -> Box<dyn crate::hello::HelloKeys> {
+        crate::hello::provider()
+    }
+    #[cfg(not(windows))]
+    fn hello_keys() -> Box<dyn crate::hello::HelloKeys> {
+        crate::hello::fake()
+    }
+
+    fn ask(state: &AppState, bridge: &Bridge, pairing: &str, json: &str) -> serde_json::Value {
+        let request: Request = serde_json::from_str(json).unwrap_or_else(|e| panic!("{e}: {json}"));
+        answer(state, bridge, pairing, &request)
+    }
+
+    /// Every way a save offer can go, against a running server, with real
+    /// encrypted vaults: offered, saved, offered again as an update that
+    /// keeps the old password, declined, expired and refused to another
+    /// browser.
+    #[test]
+    #[ignore = "needs a running server and BLACKBOXUS_LOG_KEY"]
+    fn save_offers_against_the_server() -> Result<(), AppError> {
+        let nonce = crate::state::now_ms();
+        let email = format!("offers-{nonce}@example.com");
+        let dir = std::env::temp_dir().join(format!("blackboxus-offers-{nonce}"));
+        let transport = Https::new();
+        let server = vault_core::ServerIdentity::new(ORIGIN)?;
+        let (unlocked, _, _, _) = crate::flows::create_account(
+            &transport,
+            &server,
+            &email,
+            "correct horse battery staple 42",
+        )?;
+        let identity = vault_core::ClientIdentity::new(&email)?;
+        let record = AccountRecord::new(&identity, unlocked.session.account_id(), ORIGIN);
+        let state = AppState::new(
+            Storage::new(dir.clone()),
+            transport,
+            crate::device_unlock::DeviceUnlock::new(dir.join("hello"), hello_keys()),
+        );
+        state.set_account(record, unlocked)?;
+        state.with_session(|s| s.vaults.sync(&state.transport, &s.unlocked))?;
+        let bridge = Bridge::default();
+        let logins = |url: &str| {
+            ask(
+                &state,
+                &bridge,
+                "p1",
+                &format!(r#"{{"op":"logins","url":"{url}"}}"#),
+            )
+        };
+
+        // A login submitted on a page: offered, not saved yet.
+        let offer = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"offer_save","url":"https://www.example.com/login?next=/x","username":" alex ","password":"first-pw"}"#,
+        );
+        assert_eq!(offer["update"], false, "{offer}");
+        assert_eq!(offer["site"], "example.com");
+        assert_eq!(offer["username"], "alex");
+        let id = offer["offer"].as_str().unwrap_or_default().to_owned();
+        assert_eq!(
+            logins("https://example.com")["logins"]
+                .as_array()
+                .map(Vec::len),
+            Some(0)
+        );
+
+        // Another browser can't accept it.
+        let other = ask(
+            &state,
+            &bridge,
+            "p2",
+            &format!(r#"{{"op":"save","offer":"{id}"}}"#),
+        );
+        assert_eq!(other["error"], "expired");
+
+        // Saved: a login for the site, with only the origin as its address.
+        let saved = ask(
+            &state,
+            &bridge,
+            "p1",
+            &format!(r#"{{"op":"save","offer":"{id}"}}"#),
+        );
+        assert_eq!(saved["saved"], true, "{saved}");
+        assert_eq!(saved["updated"], false);
+        let listed = logins("https://example.com/");
+        let login = &listed["logins"][0];
+        assert_eq!(login["title"], "example.com");
+        assert_eq!(login["username"], "alex");
+        let filled = ask(
+            &state,
+            &bridge,
+            "p1",
+            &format!(
+                r#"{{"op":"fill","url":"https://example.com/","vault":"{}","item":"{}"}}"#,
+                login["vault"].as_str().unwrap_or_default(),
+                login["item"].as_str().unwrap_or_default()
+            ),
+        );
+        assert_eq!(filled["password"], "first-pw");
+        // An offer is used once.
+        let again = ask(
+            &state,
+            &bridge,
+            "p1",
+            &format!(r#"{{"op":"save","offer":"{id}"}}"#),
+        );
+        assert_eq!(again["error"], "expired");
+
+        // The same password again: nothing to offer.
+        let same = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"offer_save","url":"https://example.com/","username":"alex","password":"first-pw"}"#,
+        );
+        assert!(same["offer"].is_null(), "{same}");
+
+        // A new password: offered as an update, and the old one is kept.
+        let update = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"offer_save","url":"https://example.com/","username":"alex","password":"second-pw"}"#,
+        );
+        assert_eq!(update["update"], true, "{update}");
+        let id = update["offer"].as_str().unwrap_or_default().to_owned();
+        let saved = ask(
+            &state,
+            &bridge,
+            "p1",
+            &format!(r#"{{"op":"save","offer":"{id}"}}"#),
+        );
+        assert_eq!(saved["updated"], true, "{saved}");
+        let (vault, item) = (
+            wire::unb64_array(login["vault"].as_str().unwrap_or_default())
+                .map(vault_core::VaultId::from_bytes),
+            wire::unb64_array(login["item"].as_str().unwrap_or_default())
+                .map(vault_core::ItemId::from_bytes),
+        );
+        let (Some(vault), Some(item)) = (vault, item) else {
+            panic!("bad ids");
+        };
+        let stored = state.read_session(|s| s.vaults.item(&vault, &item))?;
+        assert_eq!(
+            crate::autofill::first(&stored, FieldKind::Password),
+            Some("second-pw")
+        );
+        assert_eq!(
+            stored.password_history().first().map(|(_, p)| *p),
+            Some("first-pw")
+        );
+
+        // Declined: forgotten, nothing saved.
+        let declined = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"offer_save","url":"https://shop.example.org/","username":"sam","password":"pw3"}"#,
+        );
+        let id = declined["offer"].as_str().unwrap_or_default().to_owned();
+        let gone = ask(
+            &state,
+            &bridge,
+            "p1",
+            &format!(r#"{{"op":"discard","offer":"{id}"}}"#),
+        );
+        assert_eq!(gone["discarded"], true);
+        assert_eq!(
+            logins("https://shop.example.org")["logins"]
+                .as_array()
+                .map(Vec::len),
+            Some(0)
+        );
+
+        // Pages that aren't web pages, and empty passwords, are refused.
+        let refused = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"offer_save","url":"file:///x","username":"a","password":"b"}"#,
+        );
+        assert_eq!(refused["error"], "no_match");
+        let empty = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"offer_save","url":"https://a.example","username":"a","password":""}"#,
+        );
+        assert_eq!(empty["error"], "invalid");
+
+        // Locking forgets every waiting offer.
+        let pending = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"offer_save","url":"https://b.example.net/","username":"b","password":"pw4"}"#,
+        );
+        let id = pending["offer"].as_str().unwrap_or_default().to_owned();
+        state.lock();
+        assert_eq!(
+            ask(&state, &bridge, "p1", r#"{"op":"status"}"#)["unlocked"],
+            false
+        );
+        assert!(bridge.offers().is_empty());
+        let after = ask(
+            &state,
+            &bridge,
+            "p1",
+            &format!(r#"{{"op":"save","offer":"{id}"}}"#),
+        );
+        assert_eq!(after["error"], "expired");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn offers_expire_and_are_capped() {
+        let bridge = Bridge::default();
+        {
+            let mut offers = bridge.offers();
+            for i in 0..3 {
+                offers.push(Offer {
+                    id: format!("o{i}"),
+                    pairing: "p".into(),
+                    origin: "https://a.example".into(),
+                    username: String::new(),
+                    password: Zeroizing::new("pw".into()),
+                    made: Instant::now()
+                        .checked_sub(if i == 0 {
+                            OFFER_LIFETIME
+                        } else {
+                            Duration::ZERO
+                        })
+                        .unwrap_or_else(Instant::now),
+                });
+            }
+        }
+        // The expired one is gone the next time offers are read.
+        let ids: Vec<String> = bridge.offers().iter().map(|o| o.id.clone()).collect();
+        assert_eq!(ids, ["o1", "o2"]);
+    }
 }

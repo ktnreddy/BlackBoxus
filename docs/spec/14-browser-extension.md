@@ -2,7 +2,7 @@
 
 ## 14.1 Overview
 
-The browser extension fills logins into web pages. It holds no keys and no copy of any vault: it asks the desktop app on the same computer for one login at a time, when the user asks it to fill, and the app answers only while it is unlocked, only an extension the user paired, and only with logins saved for the page's site.
+The browser extension fills logins into web pages and offers to save logins the user signs in with. It holds no keys and no copy of any vault: it asks the desktop app on the same computer for one login at a time, when the user asks it to fill, and the app answers only while it is unlocked, only an extension the user paired, and only with logins saved for the page's site. A login submitted on a page goes to the app, which holds it until the user saves it or not.
 
 ```
 page ◄── fill ── extension ── native messaging ──► host ── local socket ──► desktop app
@@ -10,7 +10,7 @@ page ◄── fill ── extension ── native messaging ──► host ─�
                                                  started by the browser)
 ```
 
-Chromium-based browsers (Chrome, Edge, Brave, Chromium) are supported. Firefox uses a different registration and is not supported yet.
+Chromium-based browsers (Chrome, Edge, Brave, Chromium) and Firefox 128 or later are supported. The fill menu on pages (14.6) needs Intersection Observer v2, which Firefox doesn't have yet, so Firefox fills from the toolbar and shows save offers there.
 
 ## 14.2 Transport
 
@@ -59,10 +59,13 @@ A request the app cannot open is answered `{"t":"error","code":"unpaired"}`, and
 | `{"op":"status"}` | `{"unlocked","account"}` |
 | `{"op":"logins","url"}` | `{"logins":[{"vault","vault_name","item","title","username"}]}`: logins whose website matches `url` (14.5), at most 50, no secrets. |
 | `{"op":"fill","url","vault","item"}` | `{"origin","username","password","totp"}`: the login's username, password and current one-time code, if it still matches `url`. `origin` is the page origin the extension must check before filling. |
+| `{"op":"offer_save","url","username","password"}` | `{"offer","update","site","username"}`: a login just submitted on `url` (14.7), kept by the app as an offer. `offer` is `null` when the same login is already saved, and `update` is true when a login for the site and username exists with another password. |
+| `{"op":"save","offer"}` | `{"saved","updated","vault_name"}`: saves an offer this pairing made. |
+| `{"op":"discard","offer"}` | `{"discarded"}`: forgets an offer this pairing made. |
 
-While the app is locked, `logins` and `fill` answer `{"error":"locked"}`. A `fill` for a login that does not match the page answers `{"error":"no_match"}`: the app checks again rather than trusting the extension's choice.
+While the app is locked, `logins`, `fill` and `offer_save` answer `{"error":"locked"}`. A `fill` for a login that does not match the page answers `{"error":"no_match"}`: the app checks again rather than trusting the extension's choice. A `save` or `discard` for an offer that is unknown, expired, already answered or made by another pairing answers `{"error":"expired"}`.
 
-Replaying a recorded request gains nothing: requests only read, and every answer is sealed to the pairing key.
+Replaying a recorded request gains little: every answer is sealed to the pairing key, `save` and `discard` act once per offer, and a replayed `offer_save` only creates an offer the user still has to accept.
 
 ## 14.5 Which logins match a page
 
@@ -76,9 +79,13 @@ A login matches a page if one of its website fields names the same site:
 
 ## 14.6 Filling
 
-Filling starts only from a click in the extension's toolbar popup or from its keyboard shortcut. The extension injects no element into pages, so a page cannot hide, cover or restyle anything of the extension's to trick the user into a click (the "DOM-based extension clickjacking" reported against several password managers in 2025).
+Filling starts from one of three places:
 
-The extension uses the `activeTab` permission, which lets it act on the current tab only after the user's click or shortcut. It has no content scripts and no host permissions. To fill, it runs one function in the page's top frame, in the extension's isolated world, which:
+- **The toolbar popup**, in the browser's own window, which pages can't cover or restyle.
+- **The keyboard shortcut**, which fills the page's only login or opens the popup.
+- **The fill menu** next to a login field, if the user turned it on. It is off until then (14.6.1).
+
+In each case, the extension runs one function in the page's top frame, in the extension's isolated world, which:
 
 - does nothing unless the page's origin is still the `origin` the app approved;
 - fills only fields that are visible: not hidden, transparent, off-screen, disabled or read-only;
@@ -86,15 +93,47 @@ The extension uses the `activeTab` permission, which lets it act on the current 
 
 The password is requested at the moment of filling and is not kept by the extension.
 
-## 14.7 Security considerations
+### 14.6.1 Access to websites
 
-- **Other extensions and web pages** cannot reach the host: the browser starts it only for the allowed extension ID, and the extension accepts messages only from its own popup.
+Without the fill menu and save offers, the extension has no access to websites: it uses `activeTab`, which lets it act on the current tab only after the user's click or shortcut. Turning them on in the popup asks the browser for the optional host permissions `https://*/*` and `http://*/*`, in the browser's own prompt. The extension then registers its page script for those pages, in top frames only. Turning them off removes the permissions and the script.
+
+### 14.6.2 The fill menu
+
+A menu drawn inside a web page can be hidden or covered by that page to trick the user into clicking it: "DOM-based extension clickjacking", shown in 2025 against many password managers by making the menu, `<body>` or `<html>` transparent, covering it with elements that let clicks through, or covering it with popovers. Defences that check styles from page script were each bypassed in turn. The fill menu instead relies on the browser:
+
+1. **It opens only for the user.** The page script opens it on a trusted click on a login field, or when the user moves focus into one with Tab; never when the page moves focus by itself, so a page can't make it appear under a resting pointer.
+2. **It is an extension page.** The menu is `menu.html`, shown in an `<iframe>` inside a closed shadow root and in the top layer (`popover`). The page can't read or change anything inside it, so it never learns usernames; the page script itself is told only how many logins there are. `menu.html` is a web-accessible resource with `use_dynamic_url`, so pages can't probe for it by the extension's fixed ID.
+3. **It is bound to the tab.** The page script gets a random one-time token for its tab from the extension and passes it to the frame in the URL fragment. The extension answers the menu only with that token, only for that tab, and only while the tab is on the site the menu was opened for. A page that frames `menu.html` itself gets nothing.
+4. **It acts only when the browser confirms it is visible.** Inside the frame, an Intersection Observer v2 (`trackVisibility`) on the menu reports whether its pixels are shown unaltered: transparency of the frame or any ancestor in any document, filters, transforms, and anything painted over it (other elements, popovers, dialogs) all make it not visible. A click counts only if the menu has been fully visible for at least 500 ms, the click is trusted, and the pointer has moved over the menu since it appeared (keyboard use needs no pointer). Otherwise the menu says it may be covered and does nothing.
+5. **Browsers without Intersection Observer v2 get no menu.** The page script checks for it, and Firefox's build doesn't include `menu.html`.
+
+Even when the menu does fill, the filling function above still refuses invisible fields and other origins.
+
+## 14.7 Saving logins
+
+When the website features are on, the page script notices a login being submitted in the top frame: a form submission, a click on a button in the same form as a filled password field (or anywhere on the page, for pages without forms), or Enter in a login field. It reads the password (on a sign-up or change form, the new one: the field marked `new-password`, or the second of three) and the username typed before it, and sends them to the extension, which passes them straight to the app as `offer_save`. The extension doesn't keep the password.
+
+The app checks the page is a web page and what is already saved for the site and username:
+
+- the same password is saved already: no offer;
+- another password is saved: an offer to update it;
+- nothing is saved: an offer to save a new login, titled with the site's host (without `www.`) and with the page's origin, not its full address, as its website.
+
+The app keeps each offer in memory only, with the pairing that made it, for 5 minutes, and at most 8 at once. Locking forgets them all. The extension keeps the offer's ID, site and username (no password) in session storage, which is in memory and closed to page scripts, and shows a badge on its toolbar button.
+
+Most sign-ins load a new page, so the offer is shown on the next page in the same tab, for up to 2 minutes: in a frame like the fill menu (14.6.2), with its own token, at the top right. **Save** acts only on a confirmed click, as in the fill menu; **Not now** needs none. In browsers without Intersection Observer v2, and after the 2 minutes, the offer is shown in the toolbar popup instead. Saving an update keeps the old password in the login's password history (field kind 13, spec section 6.3).
+
+## 14.8 Security considerations
+
+- **Other extensions and web pages** cannot reach the host: the browser starts it only for the allowed extension ID. The extension accepts messages only from itself: its popup for everything, its page script only to ask whether to open a frame and to pass on a submitted login, and its menu frame only with the token for its tab.
+- **A page that wants the user's usernames** can't read them: they are only ever in the menu frame or the popup. It learns only whether the menu opened.
+- **A page that submits made-up logins** can create offers, which the user has to accept. An accepted update keeps the old password in the history.
 - **Other users of the computer** cannot open the named pipe.
 - **Programs running as the same user** can already read the app's memory and the browser's storage. The pairing key, kept in the credential store, does not protect against them, and nothing on the computer can.
 - **Phishing.** Matching by registrable domain means a look-alike domain gets no offer, which is itself a warning sign. A user can still copy a password by hand.
 - **Subdomains** of a site share its logins. A site that hosts other people's pages on its own subdomains, and is not in the Public Suffix List, could have them offered there; users can save a more specific address with a port, or keep such logins in a separate vault.
 - **Compromised page after filling.** Whatever is filled into a page can be read by that page's script, as with any password entry.
 
-## 14.8 Tests
+## 14.9 Tests
 
-`docs/spec/vectors/14-browser.json` holds a pairing exchange with fixed keys and a sealed request and answer. It is checked by the app (Rust), by the extension's own tests (Web Crypto, under Node.js), and independently by `tools/vectors/verify_browser.py` (OpenSSL). The app's tests also cover matching, framing and message parsing. The whole path has been run end to end with Chromium, the extension, the app and a local server: pairing with the code, listing and filling a login, nothing offered on another origin, and nothing while locked.
+`docs/spec/vectors/14-browser.json` holds a pairing exchange with fixed keys and a sealed request and answer. It is checked by the app (Rust), by the extension's own tests (Web Crypto, under Node.js), and independently by `tools/vectors/verify_browser.py` (OpenSSL). The app's tests also cover matching, framing and message parsing. The whole path has been run end to end with Chromium, the extension, the app and a local server: pairing with the code, listing and filling a login, nothing offered on another origin, and nothing while locked. The app's handling of save offers is tested against a local server with real vaults: offered, saved, updated with the old password kept, declined, refused to another pairing, and forgotten on locking. The fill menu and save offers are tested in Chromium against pages that hide or cover the menu in each way described in 14.6.2.

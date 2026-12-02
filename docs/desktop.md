@@ -350,6 +350,11 @@ Firefox 128 or later (spec section 14). It is off until turned on in Settings:
    opens the list (in Firefox, change it under Manage Extension
    Shortcuts in the add-ons page). Nothing happens while BlackBoxus is
    locked or closed.
+4. Optionally, "Turn on" at the bottom of the button's popup adds a fill
+   menu next to login fields (Chrome, Edge and Brave) and offers to save
+   logins you sign in with, in the page or in the popup. The browser asks
+   first, since this needs access to the websites you visit (spec
+   sections 14.6 and 14.7). "Turn off" removes that access again.
 
 Paired browsers are listed in Settings, where each can be removed. Turning
 the extension off, or signing out, forgets them all and removes the

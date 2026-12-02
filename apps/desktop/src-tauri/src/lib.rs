@@ -5,7 +5,7 @@
 //! call the commands in `commands`, and the content security policy in
 //! `tauri.conf.json` stops it loading anything from the network.
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(desktop, target_os = "android"))]
 mod autofill;
 mod away;
 mod breach;

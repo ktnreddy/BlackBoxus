@@ -16,7 +16,8 @@ gap is planned. Updated 1 December 2026.
 - Import from Bitwarden, 1Password, KeePass, CSV and BlackBoxus exports;
   encrypted and CSV export
 - Signed-in devices, with signing out of others
-- Android autofill (including saving new logins), browser extensions
+- Android autofill (including saving new logins); browser extensions with
+  a fill menu and offers to save logins
 - Post-quantum encryption (ML-KEM, ML-DSA) and key transparency, which few
   password managers have
 
@@ -39,7 +40,7 @@ gap is planned. Updated 1 December 2026.
 | Passkeys | 1.0 | Yes | Yes | Yes | Yes |
 | Move passwords and passkeys between apps (Credential Exchange) | 1.0 | Yes | Yes | No | Yes |
 | Import KeePass, 1Password, Bitwarden files directly | 0.3 | Yes | Yes | Yes | CSV |
-| Inline fill menu and auto-save in the browser extension | 0.4 | Yes | Yes | Yes | Yes |
+| Inline fill menu and auto-save in the browser extension | 0.3 | Yes | Yes | Yes | Yes |
 | Email aliases | Not planned | Via partners | Yes | Yes | No |
 | Travel mode | Later | No | Yes | No | No |
 | SSH keys | Later | Yes | Yes | No | No |
@@ -81,10 +82,9 @@ new format instead of failing the vault).
 - Exports are named `.blackboxus` (files named `.bbx` still import)
 - A notice when a newer version is out, checked once a day through our
   server (`GET /v1/version`), with a link to the download page
-
-### 0.4: catching up
-
-- Browser extension: inline fill menu and auto-save
+- Browser extension: a fill menu next to login fields (Chrome, Edge,
+  Brave), protected against pages hiding or covering it, and offers to
+  save new or changed logins after signing in; both off until turned on
 
 ### 1.0: native apps
 

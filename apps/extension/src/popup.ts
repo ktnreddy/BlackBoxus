@@ -1,11 +1,16 @@
-// The toolbar popup. Filling only ever starts from a click here (or the
-// keyboard shortcut), in the browser's own window, which pages cannot
-// cover or restyle.
+// The toolbar popup, in the browser's own window, which pages cannot cover
+// or restyle. It fills logins, answers save offers, and turns the fill
+// menu and save offers on websites on or off.
 
-import type { LoginChoice, PairingState, View } from "./background.js";
+import type { LoginChoice, Offer, PairingState, View } from "./background.js";
+
+/** The access the website features need; see background.ts. */
+const SITES: chrome.permissions.Permissions = { origins: ["https://*/*", "http://*/*"] };
 
 const main = document.getElementById("main") as HTMLElement;
 const site = document.getElementById("site") as HTMLElement;
+const offerBox = document.getElementById("offer") as HTMLElement;
+const sitesBox = document.getElementById("sites") as HTMLElement;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -42,6 +47,13 @@ async function refresh() {
 
 function render(view: View) {
   site.textContent = view.view === "logins" ? view.site : "";
+  if (view.view === "logins" || view.view === "no_page") {
+    void renderSites();
+    void renderOffer();
+  } else {
+    sitesBox.replaceChildren();
+    offerBox.replaceChildren();
+  }
   switch (view.view) {
     case "unpaired":
       return renderPairing(view.pairing);
@@ -132,6 +144,63 @@ function renderPairing(state: PairingState | null) {
   }
   show(...nodes);
   setTimeout(async () => renderPairing(await send<PairingState | null>({ cmd: "pairing" })), 800);
+}
+
+/** A login submitted on this tab, waiting to be saved or not. */
+async function renderOffer() {
+  const offer = await send<Offer | null>({ cmd: "pending_save" });
+  if (!offer) return offerBox.replaceChildren();
+  const save = el("button", offer.update ? "Update" : "Save", "primary");
+  const later = el("button", "Not now");
+  const answer = async (keep: boolean) => {
+    save.disabled = later.disabled = true;
+    const result = await send<{ saved?: boolean; vault_name?: string; error?: string }>({ cmd: "save_answer", keep });
+    if (keep && result?.saved) {
+      offerBox.replaceChildren(el("p", `Saved in ${result.vault_name ?? "BlackBoxus"}.`, "small"));
+      void refresh();
+    } else if (keep && result?.error === "locked") {
+      save.disabled = later.disabled = false;
+      render({ view: "locked" });
+    } else if (keep) {
+      offerBox.replaceChildren(el("p", "That login could no longer be saved. Sign in again to be offered it again.", "small"));
+    } else {
+      offerBox.replaceChildren();
+    }
+  };
+  save.addEventListener("click", () => void answer(true));
+  later.addEventListener("click", () => void answer(false));
+  const row = el("div", undefined, "row");
+  row.append(later, save);
+  offerBox.replaceChildren(
+    el("p", offer.update ? `Update the password for ${offer.site}?` : `Save this login for ${offer.site}?`, "offer-title"),
+    el("p", offer.username || "No username", "small"),
+    row,
+  );
+}
+
+/** Turning the website features on asks the browser for access to
+ *  websites, so the user sees exactly what is being allowed. */
+async function renderSites() {
+  const status = await send<{ on: boolean; menu: boolean }>({ cmd: "sites" });
+  if (!status) return;
+  const what = status.menu
+    ? "a fill menu on login fields, and offers to save logins you sign in with"
+    : "offers to save logins you sign in with";
+  const text = status.on
+    ? `On: ${what}.`
+    : `Turn on ${what}. Your browser will ask to let BlackBoxus read and change pages you visit.`;
+  const button = el("button", status.on ? "Turn off" : "Turn on");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      if (status.on) await chrome.permissions.remove(SITES);
+      else await chrome.permissions.request(SITES);
+    } finally {
+      // The background script follows the change; show where it landed.
+      setTimeout(() => void renderSites(), 300);
+    }
+  });
+  sitesBox.replaceChildren(el("p", text, "small"), button);
 }
 
 async function startPairing() {

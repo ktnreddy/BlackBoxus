@@ -613,6 +613,11 @@ export function onServerHint(f: (hint: ServerHint) => void): Promise<() => void>
   return listen<ServerHint>("server-hint", (e) => f(e.payload));
 }
 
+/** Calls `f` after the browser extension saved a login (spec 14.7). */
+export function onBrowserSaved(f: () => void): Promise<() => void> {
+  return listen("browser-saved", () => f());
+}
+
 /** Phones: the vaults were locked because the app left the screen. */
 export function onLockedAway(f: () => void): Promise<() => void> {
   return listen("locked-away", () => f());

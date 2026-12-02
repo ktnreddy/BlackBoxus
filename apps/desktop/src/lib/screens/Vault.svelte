@@ -11,6 +11,7 @@
     isAppError,
     listItems,
     localVaults,
+    onBrowserSaved,
     onServerHint,
     openDownloadPage,
     lock,
@@ -280,9 +281,12 @@
       }, 1500);
     };
     const stop = onServerHint(() => soon());
+    // A login saved from the browser shows up straight away.
+    const stopSaved = onBrowserSaved(() => soon());
     return () => {
       clearTimeout(timer);
       stop.then((unlisten) => unlisten()).catch(() => {});
+      stopSaved.then((unlisten) => unlisten()).catch(() => {});
     };
   });
 

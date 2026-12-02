@@ -107,6 +107,39 @@ pub enum Request {
         /// Item ID, base64url.
         item: String,
     },
+    /// A username and password just submitted on a page. The app keeps
+    /// them, in memory only and for a few minutes, as an offer the user
+    /// can accept with [`Request::Save`]; nothing is saved yet.
+    OfferSave {
+        /// The page's address.
+        url: String,
+        /// The username submitted, or empty.
+        username: String,
+        /// The password submitted.
+        password: Secret,
+    },
+    /// Saves an offer the user accepted.
+    Save {
+        /// The offer's ID, as [`Request::OfferSave`] answered.
+        offer: String,
+    },
+    /// Forgets an offer the user declined.
+    Discard {
+        /// The offer's ID.
+        offer: String,
+    },
+}
+
+/// A password in a request. Its `Debug` output never shows it, and it is
+/// wiped from memory when dropped.
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct Secret(pub Zeroizing<String>);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
 }
 
 /// A pairing being set up: the key both sides now share, and the code to
@@ -380,6 +413,16 @@ mod tests {
                 url: "https://a.example".into()
             }
         );
+        let offer = serde_json::from_str::<Request>(
+            r#"{"op":"offer_save","url":"https://a.example","username":"alex","password":"hunter2"}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(&offer, Request::OfferSave { password, .. } if password.0.as_str() == "hunter2")
+        );
+        // The password never shows in debug output.
+        assert!(!format!("{offer:?}").contains("hunter2"));
+        assert!(serde_json::from_str::<Request>(r#"{"op":"save","offer":"x","more":1}"#).is_err());
         assert_eq!(
             serde_json::to_string(&Outgoing::Error { code: "denied" }).unwrap(),
             r#"{"t":"error","code":"denied"}"#
