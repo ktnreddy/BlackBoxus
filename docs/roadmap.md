@@ -96,7 +96,8 @@ new format instead of failing the vault).
   AppImage and Android (a notice and download link elsewhere); the native
   Android app keeps today's package name and signing key, so it installs
   over the current one and keeps everyone's data
-- Toolchain: builds on Node 24 with matching `@types/node`; the browser
+- Toolchain: builds on Node 26 (the current long-term support version)
+  with matching `@types/node`; the browser
   extension on TypeScript 7; the desktop app on TypeScript 6, then 7 once
   Svelte's type checker supports it (issue #11); every open Dependabot
   update applied or closed
