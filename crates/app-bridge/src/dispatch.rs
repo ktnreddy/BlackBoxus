@@ -24,6 +24,12 @@ fn out<T: serde::Serialize>(value: T) -> Result<Value, AppError> {
     serde_json::to_value(value).map_err(|_| AppError::Internal)
 }
 
+/// How to draw the named site logos; logos aren't secret.
+pub(crate) fn site_logos(a: &mut Map<String, Value>) -> Result<Value, AppError> {
+    let names: Vec<String> = arg(a, "names")?;
+    out(api::site_logos(names))
+}
+
 /// Runs `command` with `args`. Commands that take a while hold the app's
 /// one-flow-at-a-time lock, as on the desktop.
 pub(crate) fn dispatch<H: app_core::Host>(
@@ -246,6 +252,7 @@ pub(crate) fn dispatch<H: app_core::Host>(
             let options: Options = arg(a, "options")?;
             out(api::generate_password(options)?)
         }
+        "site_logos" => site_logos(a),
         "my_sharing_id" => out(api::my_sharing_id(state)?),
         "vault_members" => {
             let vault: String = arg(a, "vault")?;
@@ -511,6 +518,7 @@ const COMMANDS: &[&str] = &[
     "conflict_field",
     "resolve_conflict",
     "generate_password",
+    "site_logos",
     "my_sharing_id",
     "vault_members",
     "look_up_member",

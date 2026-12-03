@@ -26,6 +26,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -119,20 +120,27 @@ fun Toast(text: String, low: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** A small square badge for a vault or item: a letter in its tint, or an icon. */
+/**
+ * A small square badge for a vault or item: its site's [logo] when there
+ * is one, otherwise an icon or a letter in its tint.
+ */
 @Composable
-fun LetterBadge(name: String, size: Dp = 44.dp, icon: AppIcon? = null, radius: Dp = 12.dp) {
+fun LetterBadge(name: String, size: Dp = 44.dp, icon: AppIcon? = null, radius: Dp = 12.dp, logo: String? = null) {
+    val drawn by rememberSiteLogo(logo)
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(radius)).background(Palette.panel2),
+        Modifier.size(size).clip(RoundedCornerShape(radius)).background(drawn?.tile ?: Palette.panel2),
         contentAlignment = Alignment.Center,
     ) {
         val tint = tintFor(name)
-        if (icon != null) {
+        val shown = drawn
+        if (shown != null) {
+            androidx.compose.material3.Icon(shown.vector, contentDescription = null, modifier = Modifier.size(size * 0.52f), tint = shown.ink)
+        } else if (icon != null) {
             AppIconView(icon, size = 20.dp, tint = tint)
         } else {
             Text(
                 name.firstOrNull()?.uppercase() ?: "?",
-                style = Type.rowMain.copy(fontSize = if (size >= 48.dp) 18.sp else 17.sp, color = tint, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                style = Type.rowMain.copy(fontSize = if (size >= 56.dp) 24.sp else if (size >= 48.dp) 18.sp else 17.sp, color = tint, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
             )
         }
     }

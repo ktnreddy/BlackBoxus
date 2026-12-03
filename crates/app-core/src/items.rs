@@ -83,6 +83,8 @@ pub struct ItemSummary {
     pub attachments: usize,
     /// The website's host name, such as "gmail.com", if it has one.
     pub site: Option<String>,
+    /// The name of the site's logo, if there's one ([`crate::logos`]).
+    pub logo: Option<&'static str>,
     /// A change made offline and not yet sent: "new", "edited" or
     /// "conflict".
     pub pending: Option<&'static str>,
@@ -121,6 +123,8 @@ pub struct ItemView {
     pub item_type: &'static str,
     /// The title.
     pub title: String,
+    /// The name of the site's logo, if there's one ([`crate::logos`]).
+    pub logo: Option<&'static str>,
     /// Fields in order, the title excluded.
     pub fields: Vec<FieldView>,
     /// Creation time, Unix milliseconds.
@@ -190,6 +194,7 @@ pub fn summary(id: &ItemId, item: &Item) -> ItemSummary {
             ItemType::ApiCredential => "API credential".into(),
             _ => "Login".into(),
         });
+    let site = website(item).as_deref().and_then(host);
     ItemSummary {
         id: wire::b64(id.as_bytes()),
         item_type: type_name(item.item_type),
@@ -200,7 +205,8 @@ pub fn summary(id: &ItemId, item: &Item) -> ItemSummary {
         modified_ms: item.modified_ms,
         has_code: first(item, FieldKind::TotpSecret).is_some(),
         attachments: attachments(item).len(),
-        site: website(item).as_deref().and_then(host),
+        logo: site.as_deref().and_then(crate::logos::for_host),
+        site,
         pending: None,
         favorite: item.is_favorite(),
         tags: item.tags().into_iter().map(str::to_owned).collect(),
@@ -286,6 +292,11 @@ pub fn view(id: &ItemId, item: &Item) -> ItemView {
         title: first(item, FieldKind::Title)
             .unwrap_or("Untitled")
             .to_owned(),
+        logo: website(item)
+            .as_deref()
+            .and_then(host)
+            .as_deref()
+            .and_then(crate::logos::for_host),
         fields,
         created_ms: item.created_ms,
         modified_ms: item.modified_ms,

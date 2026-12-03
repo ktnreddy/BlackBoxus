@@ -47,6 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "resolve_conflict",
             "delete_item",
             "generate_password",
+            "site_logos",
             "my_sharing_id",
             "vault_members",
             "look_up_member",

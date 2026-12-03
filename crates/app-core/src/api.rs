@@ -558,6 +558,13 @@ pub fn open_attachment(
     })
 }
 
+/// How to draw the named site logos ([`crate::logos`]); names the app
+/// doesn't know are left out. Needs nothing unlocked: logos aren't secret.
+#[must_use]
+pub fn site_logos(names: Vec<String>) -> std::collections::HashMap<String, crate::logos::SiteLogo> {
+    crate::logos::logos(&names)
+}
+
 /// An item's website, to open in the browser: only http and https links.
 pub fn website(state: &AppState, vault: String, item: String) -> Result<String, AppError> {
     let (id, item_id) = (vault_id(&vault)?, item_id(&item)?);

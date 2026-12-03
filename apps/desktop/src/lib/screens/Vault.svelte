@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import Icon, { type IconName } from "../components/Icon.svelte";
   import Logo from "../components/Logo.svelte";
+  import ItemMark from "../components/ItemMark.svelte";
   import StatusBar from "../components/StatusBar.svelte";
   import {
     dailyUpdateCheck,
@@ -852,7 +853,7 @@
               forward();
             }}
           >
-            <span class="letter" aria-hidden="true">{i.title.slice(0, 1).toUpperCase()}</span>
+            <ItemMark title={i.title} logo={i.logo} />
             <span class="item-text">
               <span class="item-title"
                 >{i.title}{#if i.favorite}<span class="star" aria-label="Favourite"
@@ -1252,19 +1253,6 @@
   .item.on {
     background: var(--panel);
     border-color: var(--accent-line);
-  }
-  .letter {
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
-    background: var(--panel-2);
-    border: 1px solid var(--line);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 15px;
-    font-weight: 500;
-    flex: none;
   }
   .item-text {
     min-width: 0;

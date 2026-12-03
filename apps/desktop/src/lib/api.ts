@@ -126,6 +126,8 @@ export interface ItemSummary {
   has_code: boolean;
   /** The website's host name, such as "gmail.com", if it has one. */
   site: string | null;
+  /** The name of the site's logo, if there's one (siteLogos.ts). */
+  logo: string | null;
   /** A change made offline and not yet sent. */
   pending: "new" | "edited" | "conflict" | null;
   favorite: boolean;
@@ -152,6 +154,8 @@ export interface ItemView {
   id: string;
   type: ItemType;
   title: string;
+  /** The name of the site's logo, if there's one (siteLogos.ts). */
+  logo: string | null;
   fields: FieldView[];
   created_ms: number;
   modified_ms: number;

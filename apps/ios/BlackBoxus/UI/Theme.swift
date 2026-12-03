@@ -70,16 +70,24 @@ private struct ReadableWidth: ViewModifier {
     }
 }
 
-/// A square badge with an item's or vault's first letter.
+/// A square badge for an item or vault: its site's logo when there is
+/// one, otherwise an icon or its first letter.
 struct LetterBadge: View {
     let name: String
     var size: CGFloat = 40
     var icon: String?
+    var logo: String?
+    @ObservedObject var logos = SiteLogos.shared
 
     var body: some View {
+        let drawn = logos.logo(logo)
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(Color.bbPanel2)
-            if let icon {
+            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+                .fill(drawn?.tile.map { Color(hex: $0) } ?? Color.bbPanel2)
+            if let drawn {
+                LogoShape(outline: drawn.path).fill(Color(hex: drawn.ink))
+                    .frame(width: size * 0.52, height: size * 0.52)
+            } else if let icon {
                 Image(icon).sized(size * 0.46).foregroundStyle(Color.tint(for: name))
             } else {
                 Text(name.first.map { String($0).uppercased() } ?? "?")

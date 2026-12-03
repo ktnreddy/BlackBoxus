@@ -383,7 +383,7 @@ private fun ItemRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        LetterBadge(item.title, icon = typeIcon(item.type))
+        LetterBadge(item.title, icon = typeIcon(item.type), logo = item.logo)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (item.favorite) {

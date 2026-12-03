@@ -91,7 +91,7 @@ struct ItemScreen: View {
     @ViewBuilder private func header(_ item: ItemView) -> some View {
         Section {
             HStack(spacing: 16) {
-                LetterBadge(name: item.title, size: 60, icon: item.type == "login" ? nil : typeIcon(item.type))
+                LetterBadge(name: item.title, size: 60, icon: item.type == "login" ? nil : typeIcon(item.type), logo: item.logo)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         if item.favorite { Image("star-fill").sized(18).foregroundStyle(Color.bbAccent).accessibilityLabel("Favourite") }

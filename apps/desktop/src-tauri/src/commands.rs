@@ -575,6 +575,14 @@ pub(crate) fn generate_password(options: Options) -> Result<Generated, AppError>
     api::generate_password(options)
 }
 
+/// How to draw site logos for the list (`site_logos` in app-core).
+#[tauri::command]
+pub(crate) fn site_logos(
+    names: Vec<String>,
+) -> std::collections::HashMap<String, app_core::logos::SiteLogo> {
+    api::site_logos(names)
+}
+
 /// This account's sharing ID, for others to share vaults with it.
 #[tauri::command]
 pub(crate) fn my_sharing_id(state: State<'_, AppState>) -> Result<String, AppError> {

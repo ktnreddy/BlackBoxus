@@ -85,6 +85,12 @@ enum Api {
         try await Core.perform("resolve_conflict", ["vault": vault, "item": item, "keep": keep])
     }
 
+    /// How to draw the named site logos; unknown names are left out.
+    /// Read without the snake-case decoder, as the names are keys.
+    static func siteLogos(_ names: [String]) async throws -> [String: SiteLogo] {
+        try JSONDecoder().decode([String: SiteLogo].self, from: try await Core.call("site_logos", ["names": names]))
+    }
+
     static func passphrase(words: Int = 4, separator: String = "-", number: Bool = true) async throws -> Generated {
         try await Core.request("generate_password", ["options": [
             "kind": "passphrase", "words": words, "separator": separator, "capitalise": false, "number": number,

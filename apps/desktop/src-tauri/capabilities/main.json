@@ -49,6 +49,7 @@
     "allow-resolve-conflict",
     "allow-delete-item",
     "allow-generate-password",
+    "allow-site-logos",
     "allow-my-sharing-id",
     "allow-vault-members",
     "allow-look-up-member",

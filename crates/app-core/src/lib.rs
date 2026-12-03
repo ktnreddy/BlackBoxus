@@ -28,6 +28,7 @@ pub mod importer;
 pub mod items;
 pub mod keepass;
 pub mod live;
+pub mod logos;
 pub mod matching;
 pub mod pending;
 pub mod sharing_id;

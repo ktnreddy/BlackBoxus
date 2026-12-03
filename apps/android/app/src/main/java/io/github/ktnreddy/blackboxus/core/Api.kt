@@ -47,6 +47,10 @@ suspend fun perform(command: String, args: JsonObject = JsonObject(emptyMap())) 
 @Serializable
 data class AccountView(val email: String)
 
+/** A site's logo as the core draws it (crates/app-core/src/logos.rs). */
+@Serializable
+data class SiteLogo(val path: String, val tile: String? = null, val ink: String = "#FFFFFF")
+
 @Serializable
 data class HelloStatus(
     val available: Boolean = false,
@@ -110,6 +114,8 @@ data class ItemSummary(
     val has_code: Boolean = false,
     val attachments: Int = 0,
     val site: String? = null,
+    /** The name of the site's logo, if there's one (ui/SiteLogos.kt). */
+    val logo: String? = null,
     /** `new`, `edited` or `conflict`, for changes not yet synced. */
     val pending: String? = null,
     val favorite: Boolean = false,
@@ -132,6 +138,8 @@ data class ItemView(
     val id: String,
     @kotlinx.serialization.SerialName("type") val type: String,
     val title: String,
+    /** The name of the site's logo, if there's one (ui/SiteLogos.kt). */
+    val logo: String? = null,
     val fields: List<FieldView> = emptyList(),
     val created_ms: Long = 0,
     val modified_ms: Long = 0,
@@ -398,6 +406,10 @@ object Api {
             ),
         ),
     )
+
+    /** How to draw the named site logos; unknown names are left out. */
+    suspend fun siteLogos(names: List<String>): Map<String, SiteLogo> =
+        request("site_logos", args("names" to kotlinx.serialization.json.JsonArray(names.map { JsonPrimitive(it) })))
 
     /** A four-word passphrase, as the edit form offers. */
     suspend fun passphrase(): Generated = request(

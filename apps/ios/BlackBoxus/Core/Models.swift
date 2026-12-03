@@ -59,12 +59,21 @@ struct ItemSummary: Codable, Hashable, Identifiable {
     var hasCode = false
     var attachments = 0
     var site: String?
+    /// The name of the site's logo, if there's one (SiteLogos.swift).
+    var logo: String?
     var pending: String?
     var favorite = false
     var tags: [String] = []
     var expires: String?
     var trashedMs: Int64?
     var archivedMs: Int64?
+}
+
+/// A site's logo as the core draws it (crates/app-core/src/logos.rs).
+struct SiteLogo: Codable, Hashable {
+    var path: String
+    var tile: String?
+    var ink: String
 }
 
 struct FieldView: Codable, Hashable {
@@ -80,6 +89,8 @@ struct ItemView: Codable, Hashable, Identifiable {
     var id: String
     var type: String
     var title: String
+    /// The name of the site's logo, if there's one (SiteLogos.swift).
+    var logo: String?
     var fields: [FieldView] = []
     var createdMs: Int64 = 0
     var modifiedMs: Int64 = 0

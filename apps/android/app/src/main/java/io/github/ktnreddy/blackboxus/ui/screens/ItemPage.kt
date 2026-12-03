@@ -70,7 +70,7 @@ import io.github.ktnreddy.blackboxus.ui.Colors
 import io.github.ktnreddy.blackboxus.ui.DmMono
 import io.github.ktnreddy.blackboxus.ui.Palette
 import io.github.ktnreddy.blackboxus.ui.Type
-import io.github.ktnreddy.blackboxus.ui.tintFor
+import io.github.ktnreddy.blackboxus.ui.LetterBadge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -576,12 +576,7 @@ private fun Hero(item: ItemView, vaultName: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Box(Modifier.size(60.dp).clip(RoundedCornerShape(16.dp)).background(Palette.panel2), contentAlignment = Alignment.Center) {
-            Text(
-                item.title.firstOrNull()?.uppercase() ?: "?",
-                style = Type.body.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = tintFor(item.title)),
-            )
-        }
+        LetterBadge(item.title, size = 60.dp, radius = 16.dp, logo = item.logo)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 (if (item.favorite) "★ " else "") + item.title,

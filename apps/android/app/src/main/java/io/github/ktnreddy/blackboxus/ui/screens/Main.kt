@@ -637,7 +637,7 @@ private fun ItemSheet(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            LetterBadge(item.title, size = 48.dp, icon = if (item.type == "login") null else typeIcon(item.type) ?: if (item.type == "card") AppIcon.Card else null, radius = 13.dp)
+            LetterBadge(item.title, size = 48.dp, icon = if (item.type == "login") null else typeIcon(item.type) ?: if (item.type == "card") AppIcon.Card else null, radius = 13.dp, logo = item.logo)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(item.title, style = Type.rowMain.copy(fontSize = 18.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(item.subtitle, style = Type.small.copy(fontSize = 14.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)

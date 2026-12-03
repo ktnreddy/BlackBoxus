@@ -263,7 +263,7 @@ struct ItemRow: View {
     let item: ItemSummary
     var body: some View {
         HStack(spacing: 14) {
-            LetterBadge(name: item.title, size: 40, icon: typeIcon(item.type))
+            LetterBadge(name: item.title, size: 40, icon: typeIcon(item.type), logo: item.logo)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     if item.favorite { Image("star-fill").sized(13).foregroundStyle(Color.bbAccent).accessibilityLabel("Favourite") }

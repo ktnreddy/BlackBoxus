@@ -12,13 +12,17 @@ use serde_json::{Map, Value, json};
 /// Runs `command` with `args` (a JSON object, or empty) for `host`, and
 /// answers `{"ok": value}` or `{"error": {"code", "message"}}`.
 pub fn invoke<H: app_core::Host>(host: Option<&H>, command: &str, args: &str) -> String {
-    let result = host.ok_or(AppError::Internal).and_then(|host| {
-        let args = match serde_json::from_str::<Value>(args) {
-            Ok(Value::Object(map)) => map,
-            Ok(Value::Null) | Err(_) if args.trim().is_empty() => Map::new(),
-            _ => return Err(AppError::InvalidRequest),
-        };
-        dispatch::dispatch(host, command, args)
+    let args = match serde_json::from_str::<Value>(args) {
+        Ok(Value::Object(map)) => Ok(map),
+        Ok(Value::Null) | Err(_) if args.trim().is_empty() => Ok(Map::new()),
+        _ => Err(AppError::InvalidRequest),
+    };
+    let result = args.and_then(|mut args| match (host, command) {
+        // Logos aren't secret and need no account, so they work before
+        // the app has started too.
+        (_, "site_logos") => dispatch::site_logos(&mut args),
+        (Some(host), _) => dispatch::dispatch(host, command, args),
+        (None, _) => Err(AppError::Internal),
     });
     match result {
         Ok(value) => json!({ "ok": value }),
@@ -64,7 +68,24 @@ mod tests {
     }
 
     #[test]
-    fn before_start_every_command_answers_with_an_error() {
+    fn logos_work_before_start() {
+        let answer: Value = serde_json::from_str(&invoke::<NoHost>(
+            None,
+            "site_logos",
+            r#"{"names": ["github", "no-such-logo"]}"#,
+        ))
+        .unwrap_or_default();
+        let logos = answer
+            .get("ok")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(logos.len(), 1);
+        assert!(logos.contains_key("github"));
+    }
+
+    #[test]
+    fn before_start_other_commands_answer_with_an_error() {
         let answer: Value =
             serde_json::from_str(&invoke::<NoHost>(None, "app_status", "{}")).unwrap_or_default();
         let code = answer.get("error").and_then(|e| e.get("code"));

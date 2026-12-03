@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ItemMark from "../../components/ItemMark.svelte";
   import Icon from "../../components/Icon.svelte";
   import ShareLinkDialog from "./ShareLinkDialog.svelte";
   import TotpField from "./TotpField.svelte";
@@ -316,7 +317,7 @@
 {:else if item}
   <header class="head">
     <div class="who">
-      <span class="avatar" aria-hidden="true">{item.title.slice(0, 1).toUpperCase()}</span>
+      <ItemMark title={item.title} logo={item.logo} size={56} />
       <div>
         <h1 class="title selectable">{item.title}</h1>
         <span class="small">{TYPES[item.type] ?? "Item"} · {vaultName}</span>
@@ -609,19 +610,6 @@
     align-items: center;
     gap: 16px;
     min-width: 0;
-  }
-  .avatar {
-    width: 56px;
-    height: 56px;
-    border-radius: 18px;
-    background: var(--panel-2);
-    border: 1px solid var(--line);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 22px;
-    font-weight: 500;
-    flex: none;
   }
   .title {
     margin: 0;

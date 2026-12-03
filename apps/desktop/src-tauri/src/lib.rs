@@ -163,6 +163,7 @@ pub fn run() -> Result<(), StartError> {
             commands::resolve_conflict,
             commands::delete_item,
             commands::generate_password,
+            commands::site_logos,
             commands::my_sharing_id,
             commands::vault_members,
             commands::look_up_member,
