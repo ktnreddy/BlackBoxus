@@ -2085,7 +2085,7 @@ async fn feedback(req: &mut Request, db: &D1Database, ip: &str, now: u64) -> Ans
 const UPDATE_FILES: &[&str] = &[
     "latest.json",
     "latest.json.sig",
-    "BlackBoxus-android-arm64.apk",
+    "BlackBoxus-android.apk",
     "BlackBoxus-windows-x64-setup.exe",
     "BlackBoxus-linux-x86_64.AppImage",
 ];

@@ -169,7 +169,7 @@ jobs:
           one '*-setup.exe' BlackBoxus-windows-x64-setup.exe
           one '*.deb' BlackBoxus-linux-amd64.deb
           one '*.AppImage' BlackBoxus-linux-x86_64.AppImage
-          one '*release*.apk' BlackBoxus-android-arm64.apk
+          one '*release*.apk' BlackBoxus-android.apk
           one 'BlackBoxus-extension-chrome.zip' BlackBoxus-extension-chrome.zip
           one 'BlackBoxus-extension-firefox.zip' BlackBoxus-extension-firefox.zip
           (cd "$out" && sha256sum BlackBoxus-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
@@ -195,7 +195,7 @@ jobs:
           import hashlib, json, os, sys
           out, version = sys.argv[1], sys.argv[2]
           files = []
-          for name in ["BlackBoxus-android-arm64.apk", "BlackBoxus-windows-x64-setup.exe", "BlackBoxus-linux-x86_64.AppImage"]:
+          for name in ["BlackBoxus-android.apk", "BlackBoxus-windows-x64-setup.exe", "BlackBoxus-linux-x86_64.AppImage"]:
               data = open(os.path.join(out, name), "rb").read()
               files.append({"name": name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
           sys.stdout.write(json.dumps({"version": version, "files": files}, separators=(",", ":")))

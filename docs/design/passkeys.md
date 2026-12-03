@@ -1,6 +1,6 @@
 # Passkeys: design
 
-Status: proposal for review before building (1.0). The item format change
+Status: reviewed and decided (see "Decided" below); ready to build for 1.0. The item format change
 it needed (schema version 2) shipped in 0.3, so imported passkeys are
 already kept. Changes since the first draft are marked *(updated)*.
 
@@ -118,29 +118,22 @@ passkey is synced.
 
 ## Open questions
 
-- iOS/macOS extensions run without the main app. They need the vault keys:
-  either the person unlocks in the extension (master password or Face ID
-  unlocking a key in the Keychain shared with the app), or the app leaves
-  a short-lived key in the shared Keychain. The first is safer.
-  *(updated)* Recommended: the first, reusing the Face ID key the app
-  already keeps; new passkeys made in the extension go into the offline
-  queue and sync when the app next opens.
 - Windows: whether the plugin authenticator needs package identity
   (MSIX). If it does, the Windows build needs an MSIX package as well as
   the installer.
-- Whether to offer "Use BlackBoxus for passwords too" in Android's
-  Credential Manager (password credentials), on top of autofill.
 
-## For review
+## Decided
 
-1. Algorithms: ES256 and EdDSA (recommended), or ES256 only?
-2. A new passkey joins the existing login for the same site and account
-   (recommended), or always a new item?
-3. Order: Android, then the browser extension, then iPhone (recommended)?
-4. iPhone extension unlock: in the extension with Face ID or the master
-   password (recommended), or a short-lived key left by the app?
-5. Android: also offer BlackBoxus for passwords through Credential
-   Manager, on top of autofill? (Recommended: yes, it's the same service.)
+1. Algorithms: ES256 and EdDSA; the site's first choice that we support.
+2. A new passkey joins the existing login for the same site and account;
+   a new item only when there's none.
+3. Order: Android, then the browser extension, then iPhone.
+4. iPhone extension unlock: the AutoFill extension unlocks by itself, with
+   Face ID or the master password, reusing the Face ID key the app keeps.
+   No key is left behind by the app. Passkeys made in the extension go
+   into the offline queue and sync when the app next opens.
+5. Android: BlackBoxus also offers passwords through Credential Manager,
+   alongside autofill; it's the same service.
 
 ## Sources
 

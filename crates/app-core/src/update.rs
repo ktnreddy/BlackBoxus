@@ -36,7 +36,7 @@ const MAX_FILE: u64 = 400 << 20;
 #[must_use]
 pub fn platform_file() -> Option<&'static str> {
     if cfg!(target_os = "android") {
-        Some("BlackBoxus-android-arm64.apk")
+        Some("BlackBoxus-android.apk")
     } else if cfg!(target_os = "windows") {
         Some("BlackBoxus-windows-x64-setup.exe")
     } else if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some() {
@@ -58,7 +58,7 @@ pub struct Feed {
 /// One file in the feed.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct FeedFile {
-    /// Its name in the release, such as `BlackBoxus-android-arm64.apk`.
+    /// Its name in the release, such as `BlackBoxus-android.apk`.
     pub name: String,
     /// Its SHA-256, lowercase hex.
     pub sha256: String,
@@ -214,7 +214,7 @@ mod tests {
 
     fn feed(version: &str) -> Vec<u8> {
         format!(
-            r#"{{"version":"{version}","files":[{{"name":"BlackBoxus-android-arm64.apk","sha256":"{}","size":42}}]}}"#,
+            r#"{{"version":"{version}","files":[{{"name":"BlackBoxus-android.apk","sha256":"{}","size":42}}]}}"#,
             "ab".repeat(32)
         )
         .into_bytes()
@@ -224,7 +224,7 @@ mod tests {
     fn only_a_signed_newer_feed_is_offered() {
         let key = SigningKey::from_bytes(&[7; 32]);
         let public = key.verifying_key();
-        let file = "BlackBoxus-android-arm64.apk";
+        let file = "BlackBoxus-android.apk";
         let new = feed("1.0.0");
         let offer = read_feed(&public, &new, &sign(&key, &new), "0.3.0", file)
             .unwrap()
@@ -250,7 +250,7 @@ mod tests {
     fn a_changed_or_foreign_feed_is_refused() {
         let key = SigningKey::from_bytes(&[7; 32]);
         let public = key.verifying_key();
-        let file = "BlackBoxus-android-arm64.apk";
+        let file = "BlackBoxus-android.apk";
         let new = feed("1.0.0");
         let signature = sign(&key, &new);
         let mut changed = new.clone();
