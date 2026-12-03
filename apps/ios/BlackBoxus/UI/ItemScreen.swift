@@ -51,7 +51,7 @@ struct ItemScreen: View {
             }
             if let summary {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu { ItemActions(item: summary, openLink: openLink) } label: { Label("More actions", systemImage: "ellipsis") }
+                    Menu { ItemActions(item: summary, openLink: openLink) } label: { Label("More actions", image: "more") }
                 }
             }
         }
@@ -94,7 +94,7 @@ struct ItemScreen: View {
                 LetterBadge(name: item.title, size: 60, icon: item.type == "login" ? nil : typeIcon(item.type))
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        if item.favorite { Image(systemName: "star.fill").foregroundStyle(Color.bbAccent).accessibilityLabel("Favourite") }
+                        if item.favorite { Image("star-fill").sized(18).foregroundStyle(Color.bbAccent).accessibilityLabel("Favourite") }
                         Text(item.title).font(.title2.weight(.semibold))
                     }
                     Text("\(typeNames[item.type] ?? "Item") · \(store.vault?.name ?? "")").font(.subheadline).foregroundStyle(Color.bbMuted)
@@ -154,7 +154,7 @@ struct ItemScreen: View {
                         Task {
                             do { try await Api.copyText(c.code); store.notify("Code copied · clears in 30 s") } catch { store.notify(errorMessage(error)) }
                         }
-                    } label: { Image(systemName: "doc.on.doc") }
+                    } label: { Image("copy") }
                     .buttonStyle(.glass)
                     .accessibilityLabel("Copy one-time code")
                 }
@@ -174,7 +174,7 @@ struct ItemScreen: View {
                             Text(host(url.element.value ?? "")).foregroundStyle(Color.bbText)
                         }
                         Spacer()
-                        Image(systemName: "arrow.up.right.square").foregroundStyle(Color.bbMuted)
+                        Image("open").foregroundStyle(Color.bbMuted)
                     }
                 }
             }
@@ -210,17 +210,17 @@ struct ItemScreen: View {
             if f.concealed {
                 Button {
                     toggle(index)
-                } label: { Image(systemName: revealed[index] == nil ? "eye" : "eye.slash") }
+                } label: { Image(revealed[index] == nil ? "eye" : "eye-off") }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.bbSoft)
                 .accessibilityLabel(revealed[index] == nil ? "Show \(label(f))" : "Hide \(label(f))")
             }
             if f.kind == "password" {
-                Button { copy(f, index) } label: { Image(systemName: "doc.on.doc") }
+                Button { copy(f, index) } label: { Image("copy") }
                     .buttonStyle(.glassProminent)
                     .accessibilityLabel("Copy \(label(f))")
             } else {
-                Button { copy(f, index) } label: { Image(systemName: "doc.on.doc") }
+                Button { copy(f, index) } label: { Image("copy") }
                     .buttonStyle(.glass)
                     .accessibilityLabel("Copy \(label(f))")
             }
@@ -243,19 +243,19 @@ struct ItemScreen: View {
                                 if oldShown[n] != nil { oldShown[n] = nil } else {
                                     Task { oldShown[n] = try? await Api.revealOldPassword(vault, itemId, n) }
                                 }
-                            } label: { Image(systemName: oldShown[n] == nil ? "eye" : "eye.slash") }
+                            } label: { Image(oldShown[n] == nil ? "eye" : "eye-off") }
                             .buttonStyle(.borderless).accessibilityLabel(oldShown[n] == nil ? "Show" : "Hide")
                             Button {
                                 Task {
                                     do { try await Api.copyOldPassword(vault, itemId, n); store.notify("Old password copied. It clears in 30 seconds.") }
                                     catch { store.notify(errorMessage(error)) }
                                 }
-                            } label: { Image(systemName: "doc.on.doc") }
+                            } label: { Image("copy") }
                             .buttonStyle(.glass).accessibilityLabel("Copy old password")
                         }
                     }
                 } label: {
-                    Label("Password history · \(item.passwordHistory.count) old", systemImage: "clock.arrow.circlepath")
+                    Label("Password history · \(item.passwordHistory.count) old", image: "history")
                 }
             }
             .listRowBackground(Color.bbPanel)
@@ -273,7 +273,7 @@ struct ItemScreen: View {
                             Text(fileSize(file.size)).font(.footnote).foregroundStyle(Color.bbMuted)
                         }
                         Spacer()
-                        Button { saveFile(n, file.name) } label: { Image(systemName: "square.and.arrow.down") }
+                        Button { saveFile(n, file.name) } label: { Image("save") }
                             .buttonStyle(.glass).disabled(filing).accessibilityLabel("Save \(file.name)")
                         if canFile {
                             Button(confirmRemove == n ? "Tap again" : "Remove", role: .destructive) {
@@ -284,7 +284,7 @@ struct ItemScreen: View {
                     }
                 }
                 if canFile {
-                    Button { picking = true } label: { Label(filing ? "Working…" : "Attach a file", systemImage: "paperclip") }
+                    Button { picking = true } label: { Label(filing ? "Working…" : "Attach a file", image: "paperclip") }
                         .disabled(filing)
                 }
             } header: {

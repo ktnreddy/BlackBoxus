@@ -16,7 +16,7 @@ struct BlackBoxusApp: App {
                     if phase != .active && !Preview.isOn {
                         ZStack {
                             Color.bbBackground.ignoresSafeArea()
-                            Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(Color.bbAccent)
+                            Logo(size: 72)
                         }
                     }
                 }
@@ -102,7 +102,7 @@ struct Root: View {
     var body: some View {
         Group {
             if let failed = model.failed {
-                ContentUnavailableView("BlackBoxus couldn't start", systemImage: "exclamationmark.triangle", description: Text(failed))
+                ContentUnavailableView("BlackBoxus couldn't start", image: "alert", description: Text(failed))
             } else if let status = model.status {
                 if let kit = model.kit {
                     KitScreen(shown: kit) { model.kitDone() }

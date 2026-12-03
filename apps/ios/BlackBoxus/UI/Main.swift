@@ -162,10 +162,10 @@ struct MainScreen: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            Tab("Vaults", systemImage: "lock.rectangle.stack", value: .vaults) { VaultsTab() }
-            Tab("Generator", systemImage: "wand.and.stars", value: .generator) { GeneratorTab() }
-            Tab("Security", systemImage: "checkmark.shield", value: .security) { SecurityTab(goEdit: openForEdit) }
-            Tab("Settings", systemImage: "gearshape", value: .settings) {
+            Tab("Vaults", image: "vault", value: .vaults) { VaultsTab() }
+            Tab("Generator", image: "wand", value: .generator) { GeneratorTab() }
+            Tab("Security", image: "shield", value: .security) { SecurityTab(goEdit: openForEdit) }
+            Tab("Settings", image: "settings", value: .settings) {
                 SettingsTab(status: status, showKit: { kit = KitShown(kit: $0, step: nil, again: $0.recoveryKey == nil) })
             }
         }

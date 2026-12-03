@@ -52,7 +52,7 @@ struct ImportScreen: View {
                                 Text(step == "preview" ? "\(preview?.source ?? "") format · tap to change" : "Bitwarden, 1Password, KeePass, Chrome, Firefox, LastPass and more")
                                     .font(.footnote).foregroundStyle(Color.bbMuted)
                             }
-                        } icon: { Image(systemName: "doc") }
+                        } icon: { Image("file") }
                     }
                     .disabled(busy)
                 }
@@ -84,7 +84,7 @@ struct ImportScreen: View {
                     }
                     if let e = progress?.error { ErrorText(text: e) }
                     if step == "done" && !ownExport {
-                        Label("Now delete \(fileName) in the Files app. It still holds your passwords in plain text.", systemImage: "exclamationmark.triangle")
+                        Label("Now delete \(fileName) in the Files app. It still holds your passwords in plain text.", image: "alert")
                             .foregroundStyle(Color.bbAccentSoft)
                     }
                 }
@@ -195,7 +195,7 @@ struct ExportScreen: View {
                 .listRowBackground(Color.clear)
             } else {
                 Section {
-                    Label("Anyone who gets the CSV can read every password in it. Import it right away, then delete it.", systemImage: "exclamationmark.triangle")
+                    Label("Anyone who gets the CSV can read every password in it. Import it right away, then delete it.", image: "alert")
                         .foregroundStyle(Color.bbAccentSoft)
                     Toggle("I understand this file isn't encrypted", isOn: $understood)
                 }
@@ -234,7 +234,7 @@ struct ExportScreen: View {
     }
 }
 
-/// Items changed both on this \(Device.name) while offline and somewhere else, one
+/// Items changed both on this device while offline and somewhere else, one
 /// at a time (`ConflictPage.svelte`).
 struct ConflictsScreen: View {
     let onDone: () -> Void
@@ -257,7 +257,7 @@ struct ConflictsScreen: View {
                     Section {
                         Button { keepMine = mine } label: {
                             HStack {
-                                Image(systemName: keepMine == mine ? "largecircle.fill.circle" : "circle").foregroundStyle(Color.bbAccent)
+                                Image(keepMine == mine ? "circle-dot" : "circle").foregroundStyle(Color.bbAccent)
                                 VStack(alignment: .leading) {
                                     Text(mine ? "This \(Device.name)" : "Another device").foregroundStyle(Color.bbText)
                                     Text((mine ? "Edited offline" : "Edited") + (v.changedMs > 0 ? " · \(Dates.dayTime(v.changedMs))" : ""))

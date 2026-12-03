@@ -72,7 +72,7 @@ struct VaultsTab: View {
                             .swipeActions(edge: .leading) {
                                 if item.trashedMs == nil && (item.type == "login" || item.type == "card") {
                                     Button { store.copy(item, kind: item.type == "card" ? "card_number" : "password") } label: {
-                                        Label("Copy", systemImage: "doc.on.doc")
+                                        Label("Copy", image: "copy")
                                     }
                                     .tint(.bbAccent)
                                 }
@@ -80,7 +80,7 @@ struct VaultsTab: View {
                             .swipeActions(edge: .trailing) {
                                 if store.writable && item.trashedMs == nil {
                                     Button(role: .destructive) { Task { await store.mark(item, "trash") } } label: {
-                                        Label("Move to trash", systemImage: "trash")
+                                        Label("Move to trash", image: "trash")
                                     }
                                 }
                             }
@@ -107,11 +107,11 @@ struct VaultsTab: View {
                             Text("A–Z").tag(true)
                         }
                     } label: {
-                        Label("Show and sort", systemImage: filter == "all" ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                        Label("Show and sort", image: "filter")
                     }
                     if store.writable && filter != "trash" && filter != "archive" {
                         Button { store.editing = EditRequest(item: nil, type: "login") } label: {
-                            Label("Add an item", systemImage: "plus")
+                            Label("Add an item", image: "plus")
                         }
                         .buttonStyle(.glassProminent)
                     }
@@ -148,19 +148,19 @@ struct VaultsTab: View {
                     Button {
                         store.choose(v.id)
                     } label: {
-                        if v.id == store.vaultId { Label("\(v.name) · \(v.items)", systemImage: "checkmark") } else { Text("\(v.name) · \(v.items)") }
+                        if v.id == store.vaultId { Label("\(v.name) · \(v.items)", image: "check") } else { Text("\(v.name) · \(v.items)") }
                     }
                 }
             }
-            Button { path.append(.newVault) } label: { Label("New vault", systemImage: "folder.badge.plus") }
+            Button { path.append(.newVault) } label: { Label("New vault", image: "folder-plus") }
                 .disabled(store.offline)
             if let v = store.vault {
-                Button { path.append(.members) } label: { Label("Share \(v.name)", systemImage: "person.2") }
+                Button { path.append(.members) } label: { Label("Share \(v.name)", image: "users") }
                     .disabled(store.offline)
             }
-            Button { Task { await store.lockNow() } } label: { Label("Lock now", systemImage: "lock") }
+            Button { Task { await store.lockNow() } } label: { Label("Lock now", image: "lock") }
         } label: {
-            Label("Vaults", systemImage: "lock.rectangle.stack")
+            Label("Vaults", image: "vault")
         }
     }
 
@@ -176,7 +176,7 @@ struct VaultsTab: View {
                             .font(.footnote).foregroundStyle(Color.bbSoft)
                         Button(store.syncing ? "Trying…" : "Try again") { Task { await store.sync() } }.disabled(store.syncing)
                     }
-                } icon: { Image(systemName: "wifi.slash").foregroundStyle(Color.bbAccent) }
+                } icon: { Image("offline").foregroundStyle(Color.bbAccent) }
             }
             .listRowBackground(Color.bbAccent.opacity(0.1))
         }
@@ -188,7 +188,7 @@ struct VaultsTab: View {
                             Text(store.conflicts == 1 ? "An item was changed in two places" : "\(store.conflicts) items were changed in two places")
                             Text("Choose which version to keep.").font(.footnote).foregroundStyle(Color.bbSoft)
                         }
-                    } icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(Color.bbAccent) }
+                    } icon: { Image("alert").foregroundStyle(Color.bbAccent) }
                 }
             }
             .listRowBackground(Color.bbAccent.opacity(0.1))
@@ -221,7 +221,7 @@ struct VaultsTab: View {
                         Text("A device key you didn't add")
                         Text("If you didn't sign in on a new device, change your master password.").font(.footnote).foregroundStyle(Color.bbSoft)
                     }
-                } icon: { Image(systemName: "exclamationmark.shield").foregroundStyle(Color.bbError) }
+                } icon: { Image("shield-alert").foregroundStyle(Color.bbError) }
             }
             .listRowBackground(Color.bbError.opacity(0.1))
         }
@@ -232,7 +232,7 @@ struct VaultsTab: View {
             ContentUnavailableView.search(text: query)
         } else if active.isEmpty && filter == "all" {
             ContentUnavailableView {
-                Label("Nothing here yet", systemImage: "key")
+                Label("Nothing here yet", image: "key")
             } description: {
                 Text(store.writable ? "Add a login, card or note, or import your passwords in Settings." : "Items shared into this vault show here.")
             } actions: {
@@ -241,7 +241,7 @@ struct VaultsTab: View {
                 }
             }
         } else {
-            ContentUnavailableView("No items here", systemImage: "line.3.horizontal.decrease")
+            ContentUnavailableView("No items here", image: "filter")
         }
     }
 
@@ -266,7 +266,7 @@ struct ItemRow: View {
             LetterBadge(name: item.title, size: 40, icon: typeIcon(item.type))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    if item.favorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(Color.bbAccent).accessibilityLabel("Favourite") }
+                    if item.favorite { Image("star-fill").sized(13).foregroundStyle(Color.bbAccent).accessibilityLabel("Favourite") }
                     Text(item.title).font(.body.weight(.medium)).lineLimit(1)
                 }
                 Text(item.subtitle).font(.footnote).foregroundStyle(Color.bbMuted).lineLimit(1)
@@ -277,7 +277,7 @@ struct ItemRow: View {
                     .font(.caption2.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Color.bbAccent.opacity(0.15), in: .capsule).foregroundStyle(Color.bbAccentSoft)
             }
-            if item.hasCode { Image(systemName: "clock").font(.caption).foregroundStyle(Color.bbMuted).accessibilityLabel("Has a one-time code") }
+            if item.hasCode { Image("clock").sized(14).foregroundStyle(Color.bbMuted).accessibilityLabel("Has a one-time code") }
         }
         .padding(.vertical, 4)
     }
@@ -291,30 +291,30 @@ struct ItemActions: View {
 
     var body: some View {
         if item.type == "login" {
-            Button { store.copy(item, kind: "password") } label: { Label("Copy password", systemImage: "key") }
-            Button { store.copy(item, kind: "username") } label: { Label("Copy username", systemImage: "person") }
+            Button { store.copy(item, kind: "password") } label: { Label("Copy password", image: "key") }
+            Button { store.copy(item, kind: "username") } label: { Label("Copy username", image: "user") }
         } else if item.type == "card" {
-            Button { store.copy(item, kind: "card_number") } label: { Label("Copy card number", systemImage: "creditcard") }
+            Button { store.copy(item, kind: "card_number") } label: { Label("Copy card number", image: "card") }
         }
         if store.writable {
             if item.trashedMs != nil {
-                Button { Task { await store.mark(item, "restore") } } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
-                Button(role: .destructive) { Task { await store.delete(item) } } label: { Label("Delete for good", systemImage: "trash") }
+                Button { Task { await store.mark(item, "restore") } } label: { Label("Restore", image: "restore") }
+                Button(role: .destructive) { Task { await store.delete(item) } } label: { Label("Delete for good", image: "trash") }
             } else {
                 Button { Task { await store.mark(item, item.favorite ? "unfavorite" : "favorite") } } label: {
-                    Label(item.favorite ? "Remove from favourites" : "Add to favourites", systemImage: item.favorite ? "star.slash" : "star")
+                    Label(item.favorite ? "Remove from favourites" : "Add to favourites", image: item.favorite ? "star" : "star")
                 }
                 Button {
                     guard let id = store.vault?.id else { return }
                     Task {
                         if let full = try? await Api.getItem(id, item.id) { store.editing = EditRequest(item: full, type: editType(full.type)) }
                     }
-                } label: { Label("Edit", systemImage: "pencil") }
-                Button(action: openLink) { Label("Share by link", systemImage: "link") }.disabled(store.offline)
+                } label: { Label("Edit", image: "edit") }
+                Button(action: openLink) { Label("Share by link", image: "link") }.disabled(store.offline)
                 Button { Task { await store.mark(item, item.archivedMs != nil ? "unarchive" : "archive") } } label: {
-                    Label(item.archivedMs != nil ? "Take out of the archive" : "Archive", systemImage: "archivebox")
+                    Label(item.archivedMs != nil ? "Take out of the archive" : "Archive", image: "archive")
                 }
-                Button(role: .destructive) { Task { await store.mark(item, "trash") } } label: { Label("Move to trash", systemImage: "trash") }
+                Button(role: .destructive) { Task { await store.mark(item, "trash") } } label: { Label("Move to trash", image: "trash") }
             }
         }
     }

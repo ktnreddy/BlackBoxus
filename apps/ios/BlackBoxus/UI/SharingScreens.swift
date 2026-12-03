@@ -23,7 +23,7 @@ struct MembersScreen: View {
                     HStack {
                         TextField("Add someone by sharing ID", text: $sharingId).font(.body.monospaced())
                             .textInputAutocapitalization(.never).autocorrectionDisabled().onSubmit(lookUp)
-                        Button(action: lookUp) { Image(systemName: "plus") }.buttonStyle(.glassProminent)
+                        Button(action: lookUp) { Image("plus") }.buttonStyle(.glassProminent)
                             .disabled(busy || sharingId.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityLabel("Look up")
                     }
                 } footer: { Text("They'll find their sharing ID in their BlackBoxus Settings.") }
@@ -75,18 +75,18 @@ struct MembersScreen: View {
                     .contextMenu {
                         if !m.you {
                             Button { run { found = nil; comparing = try await Api.compareSafetyNumber(m.sharingId) } } label: {
-                                Label("Safety number", systemImage: "number")
+                                Label("Safety number", image: "hash")
                             }
                         }
                         if owner && !m.you {
                             ForEach(["editor", "viewer"].filter { $0 != m.role }, id: \.self) { r in
                                 Button { run { members = try await Api.changeMemberRole(vault.id, m.sharingId, role: r); store.notify("Role changed.") } } label: {
-                                    Label("Make “\(roles[r] ?? r)”", systemImage: "person.badge.key")
+                                    Label("Make “\(roles[r] ?? r)”", image: "key")
                                 }
                             }
                             Button(role: .destructive) {
                                 run { members = try await Api.removeMember(vault.id, m.sharingId); store.notify("Removed. The vault key was replaced and items re-encrypted.") }
-                            } label: { Label("Remove", systemImage: "person.badge.minus") }
+                            } label: { Label("Remove", image: "user-minus") }
                         }
                         if m.you && !owner {
                             Button(role: .destructive) {
@@ -96,7 +96,7 @@ struct MembersScreen: View {
                                     await store.sync()
                                     dismiss()
                                 }
-                            } label: { Label("Leave this vault", systemImage: "rectangle.portrait.and.arrow.right") }
+                            } label: { Label("Leave this vault", image: "logout") }
                         }
                     }
                 }

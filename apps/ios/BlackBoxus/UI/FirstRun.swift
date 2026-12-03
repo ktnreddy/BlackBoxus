@@ -23,9 +23,22 @@ struct FirstRun: View {
     }
 }
 
+/// One line of the welcome screen's promises.
+private struct Fact: View {
+    let icon: String
+    let text: String
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(icon).sized(20).foregroundStyle(Color.bbAccent).accessibilityHidden(true)
+            Text(text).foregroundStyle(Color.bbSoft)
+        }
+    }
+}
+
 /// A flow page: big title, words, fields; buttons at the bottom.
 struct FlowPage<Content: View, Footer: View>: View {
     var step: String?
+    var logo = false
     let title: String
     let lede: String
     @ViewBuilder var content: Content
@@ -34,6 +47,7 @@ struct FlowPage<Content: View, Footer: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if logo { Logo(size: 72).padding(.bottom, 4) }
                 if let step { Text(step).font(.subheadline.weight(.medium)).foregroundStyle(Color.bbAccent) }
                 Text(title).font(.largeTitle.weight(.light))
                 Text(lede).foregroundStyle(Color.bbSoft)
@@ -96,19 +110,16 @@ private struct Welcome: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Spacer()
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 44)).foregroundStyle(Color.bbAccent)
-                .accessibilityHidden(true)
+            Logo(size: 64)
             Text("Your passwords, \(Text("sealed.").foregroundStyle(Color.bbAccent))")
                 .font(.system(size: 40, weight: .light))
             Text("Everything is encrypted on this \(Device.name) before it goes anywhere. Not even we can read it.")
                 .foregroundStyle(Color.bbSoft)
-            VStack(alignment: .leading, spacing: 12) {
-                Label("Only you hold the keys", systemImage: "key.fill")
-                Label("Catches a server that lies", systemImage: "checkmark.shield")
-                Label("Free and open source", systemImage: "chevron.left.forwardslash.chevron.right")
+            VStack(alignment: .leading, spacing: 14) {
+                Fact(icon: "lock", text: "Only you hold the keys")
+                Fact(icon: "shield", text: "Catches a server that lies")
+                Fact(icon: "api", text: "Free and open source")
             }
-            .foregroundStyle(Color.bbSoft)
             if !model.lockNotice.isEmpty {
                 Text(model.lockNotice).font(.callout).foregroundStyle(Color.bbAccentSoft)
             }
@@ -259,7 +270,7 @@ private struct ForgotStep: View {
                             Text("Works straight away").font(.footnote).foregroundStyle(Color.bbMuted)
                         }
                         Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(Color.bbMuted)
+                        Image("next").foregroundStyle(Color.bbMuted)
                     }
                     .padding(16)
                 }

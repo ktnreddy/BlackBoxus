@@ -36,14 +36,14 @@ struct GeneratorTab: View {
                         }
                         ErrorText(text: error)
                         HStack(spacing: 12) {
-                            Button { round += 1 } label: { Label("New one", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity) }
+                            Button { round += 1 } label: { Label("New one", image: "refresh").frame(maxWidth: .infinity) }
                                 .buttonStyle(.glass)
                             Button {
                                 guard let r = result else { return }
                                 Task {
                                     do { try await Api.copyText(r.password); store.notify("Copied · clears in 30 s") } catch { store.notify(errorMessage(error)) }
                                 }
-                            } label: { Label("Copy", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
+                            } label: { Label("Copy", image: "copy").frame(maxWidth: .infinity) }
                             .buttonStyle(.glassProminent)
                             .disabled(result == nil)
                         }

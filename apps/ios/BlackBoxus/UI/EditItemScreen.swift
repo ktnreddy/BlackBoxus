@@ -93,7 +93,7 @@ struct EditItemScreen: View {
                     .listRowBackground(Color.clear)
                 }
                 Section {
-                    TextField("Name", text: $title).textInputAutocapitalization(.words)
+                    Captioned("Name") { TextField("Name", text: $title).textInputAutocapitalization(.words) }
                     ForEach(specs.filter(visible), id: \.self) { s in specRow(s) }
                 }
                 .listRowBackground(Color.bbPanel)
@@ -123,11 +123,11 @@ struct EditItemScreen: View {
                             added.insert(s.kind)
                             if s.kind == "totp" { scanning = DataScannerViewController.isSupported }
                         } label: {
-                            Label(s.kind == "totp" ? "Add one-time code" : "Add note", systemImage: s.kind == "totp" ? "clock" : "plus")
+                            Label(s.kind == "totp" ? "Add one-time code" : "Add note", image: s.kind == "totp" ? "clock" : "plus")
                         }
                     }
                     Button { extra.append(Extra(kind: "text", label: "", value: "")) } label: {
-                        Label("Add custom field", systemImage: "plus")
+                        Label("Add custom field", image: "plus")
                     }
                 }
                 .listRowBackground(Color.bbPanel)
@@ -160,10 +160,10 @@ struct EditItemScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .cancel) { dismiss() } label: { Label("Close", systemImage: "xmark") }.disabled(busy)
+                    Button(role: .cancel) { dismiss() } label: { Label("Close", image: "x") }.disabled(busy)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(role: .confirm, action: save) { Label(busy ? "Saving…" : "Save", systemImage: "checkmark") }
+                    Button(role: .confirm, action: save) { Label(busy ? "Saving…" : "Save", image: "check") }
                         .disabled(!enabled || title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -185,7 +185,11 @@ struct EditItemScreen: View {
         .interactiveDismissDisabled(busy)
     }
 
-    @ViewBuilder private func specRow(_ s: Spec) -> some View {
+    private func specRow(_ s: Spec) -> some View {
+        Captioned(s.label) { specField(s) }
+    }
+
+    @ViewBuilder private func specField(_ s: Spec) -> some View {
         let binding = Binding(get: { values[s.kind] ?? "" }, set: { values[s.kind] = $0 })
         if s.kind == "password" {
             VStack(alignment: .leading, spacing: 8) {
@@ -195,7 +199,7 @@ struct EditItemScreen: View {
                         Task {
                             do { values["password"] = try await Api.passphrase().password } catch { self.error = errorMessage(error) }
                         }
-                    } label: { Image(systemName: "arrow.triangle.2.circlepath") }
+                    } label: { Image("refresh") }
                     .buttonStyle(.glass)
                     .accessibilityLabel("Make a new password")
                 }
@@ -208,7 +212,7 @@ struct EditItemScreen: View {
                 SecretField(title: s.label, text: binding, prompt: s.placeholder.isEmpty ? s.label : s.placeholder, contentType: nil)
                     .keyboardType(s.keyboard)
                 if s.kind == "totp" && DataScannerViewController.isSupported {
-                    Button { scanning = true } label: { Image(systemName: "qrcode.viewfinder") }
+                    Button { scanning = true } label: { Image("scan") }
                         .buttonStyle(.borderless).accessibilityLabel("Scan the QR code")
                 }
             }
@@ -310,5 +314,25 @@ struct QrScanner: UIViewControllerRepresentable {
                 }
             }
         }
+    }
+}
+
+/// A form field with its name in small type above it, so filled-in
+/// fields still say what they are.
+private struct Captioned<Field: View>: View {
+    let caption: String
+    @ViewBuilder var field: Field
+
+    init(_ caption: String, @ViewBuilder field: () -> Field) {
+        self.caption = caption
+        self.field = field()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(caption).font(.caption).foregroundStyle(Color.bbMuted)
+            field
+        }
+        .padding(.vertical, 2)
     }
 }

@@ -53,8 +53,9 @@ struct SettingsTab: View {
                             Text(store.syncing ? "Syncing…" : synced).font(.footnote).foregroundStyle(Color.bbMuted)
                         }
                         Spacer()
-                        Button(store.syncing ? "Syncing…" : "Sync now") { Task { await store.sync() } }
-                            .buttonStyle(.glass).disabled(store.syncing)
+                        Button { Task { await store.sync() } } label: { Image("refresh") }
+                            .buttonStyle(.glass).buttonBorderShape(.circle)
+                            .disabled(store.syncing).accessibilityLabel(store.syncing ? "Syncing" : "Sync now")
                     }
                 }
                 if let newer {
@@ -304,9 +305,9 @@ private struct RecoveryScreen: View {
                 Section {
                     Label(has ? "Your account has a recovery key. It was shown once, when it was made."
                               : "Your account has no recovery key. Without one, a forgotten password means losing your data.",
-                          systemImage: has ? "checkmark.circle" : "exclamationmark.triangle")
+                          image: has ? "circle-check" : "alert")
                         .foregroundStyle(has ? Color.bbSoft : Color.bbAccentSoft)
-                    Label("Anyone with this key can open your vaults.", systemImage: "info.circle").foregroundStyle(Color.bbSoft)
+                    Label("Anyone with this key can open your vaults.", image: "info").foregroundStyle(Color.bbSoft)
                 }
                 .listRowBackground(Color.bbPanel)
                 Section { SecretField(title: "Master password, to confirm", text: $password) }.listRowBackground(Color.bbPanel)

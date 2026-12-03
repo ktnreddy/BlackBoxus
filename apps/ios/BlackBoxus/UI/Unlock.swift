@@ -18,15 +18,15 @@ struct UnlockScreen: View {
 
     var body: some View {
         NavigationStack {
-            FlowPage(title: "Welcome back", lede: status.account?.email ?? "") {
+            FlowPage(logo: true, title: "Welcome back", lede: status.account?.email ?? "") {
                 if !model.lockNotice.isEmpty {
-                    Label(model.lockNotice, systemImage: "info.circle").font(.callout).foregroundStyle(Color.bbAccentSoft)
+                    Label(model.lockNotice, image: "info").font(.callout).foregroundStyle(Color.bbAccentSoft)
                 }
                 if faceReady && !usePassword {
                     Button(action: unlockWithFace) {
                         VStack(spacing: 14) {
-                            Image(systemName: status.hello.kind == "touch_id" ? "touchid" : "faceid")
-                                .font(.system(size: 56, weight: .light))
+                            Image(status.hello.kind == "touch_id" ? "fingerprint-large" : "face-large")
+                                .sized(56)
                             Text("Unlock with \(faceName)").font(.headline)
                         }
                         .frame(maxWidth: .infinity, minHeight: 150)
@@ -165,8 +165,8 @@ struct FaceIdOffer: View {
                  lede: model.faceIdChanged
                      ? "\(faceName) on this \(Device.name) changed, so \(faceName) unlock was turned off to keep your vault safe. Turn it back on with a quick check."
                      : "Faster than typing your master password every time. The key stays in this \(Device.name)'s secure chip and never leaves it.") {
-            Image(systemName: faceName == "Touch ID" ? "touchid" : "faceid")
-                .font(.system(size: 64, weight: .light)).foregroundStyle(Color.bbAccent)
+            Image(faceName == "Touch ID" ? "fingerprint-large" : "face-large")
+                .sized(72).foregroundStyle(Color.bbAccent)
                 .frame(maxWidth: .infinity).padding(.vertical, 32)
                 .accessibilityHidden(true)
             Text("You'll still type your master password once every 14 days, so you don't forget it.")

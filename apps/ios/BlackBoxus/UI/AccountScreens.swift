@@ -31,7 +31,7 @@ struct DevicesScreen: View {
                 Section {
                     ForEach(devices) { d in
                         HStack(spacing: 14) {
-                            Image(systemName: d.readOnly ? "person.2" : d.current ? "iphone" : "desktopcomputer")
+                            Image(d.readOnly ? "users" : d.current ? "phone" : "monitor")
                                 .foregroundStyle(d.current ? Color.bbAccent : Color.bbMuted).frame(width: 32)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(deviceName(d)).font(.body.weight(.medium))
@@ -109,7 +109,7 @@ struct LinksScreen: View {
                 } footer: { Text("Swipe left on a link to stop it.") }
                 .listRowBackground(Color.bbPanel)
             } else if links != nil {
-                ContentUnavailableView("No share links", systemImage: "link", description: Text("Make one from an item's menu.")).listRowBackground(Color.clear)
+                ContentUnavailableView("No share links", image: "link", description: Text("Make one from an item's menu.")).listRowBackground(Color.clear)
             } else if error.isEmpty {
                 ProgressView().listRowBackground(Color.clear)
             }
@@ -199,7 +199,7 @@ struct DeleteAccountScreen: View {
         } content: {
             Section {
                 Label("You'll leave the vaults others shared with you. If you're the only owner of a vault you've shared, make someone else an owner first. Export your vaults first if you want a copy.",
-                      systemImage: "exclamationmark.triangle").foregroundStyle(Color.bbAccentSoft)
+                      image: "alert").foregroundStyle(Color.bbAccentSoft)
             }
             .listRowBackground(Color.bbAccent.opacity(0.1))
             Section { SecretField(title: "Master password", text: $password) }.listRowBackground(Color.bbPanel)
@@ -257,7 +257,7 @@ struct TrustedScreen: View {
                                     .buttonStyle(.glassProminent)
                             }
                         } else if c.stage == "released" {
-                            Label("They can read your vaults now. Remove them to stop that.", systemImage: "exclamationmark.triangle")
+                            Label("They can read your vaults now. Remove them to stop that.", image: "alert")
                                 .foregroundStyle(Color.bbAccentSoft)
                         }
                         Button(confirmRemove ? "Tap again to remove" : "Remove trusted contact", role: .destructive) {

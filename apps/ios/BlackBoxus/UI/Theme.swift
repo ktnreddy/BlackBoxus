@@ -34,6 +34,23 @@ extension View {
     }
 }
 
+extension Image {
+    /// An icon from the app's set (Assets.xcassets/Icons), drawn [size] points wide.
+    func sized(_ size: CGFloat) -> some View {
+        resizable().scaledToFit().frame(width: size, height: size)
+    }
+}
+
+/// The BlackBoxus logo, with rounded corners like the app icon.
+struct Logo: View {
+    var size: CGFloat = 64
+    var body: some View {
+        Image("Logo").resizable().frame(width: size, height: size)
+            .clipShape(.rect(cornerRadius: size * 0.225, style: .continuous))
+            .accessibilityLabel("BlackBoxus")
+    }
+}
+
 /// What to call this device in text: "iPhone" or "iPad".
 enum Device {
     @MainActor static let name = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
@@ -63,7 +80,7 @@ struct LetterBadge: View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(Color.bbPanel2)
             if let icon {
-                Image(systemName: icon).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(Color.tint(for: name))
+                Image(icon).sized(size * 0.46).foregroundStyle(Color.tint(for: name))
             } else {
                 Text(name.first.map { String($0).uppercased() } ?? "?")
                     .font(.system(size: size * 0.42, weight: .semibold))
@@ -129,7 +146,7 @@ struct SecretField: View {
             Button {
                 shown.toggle()
             } label: {
-                Image(systemName: shown ? "eye.slash" : "eye")
+                Image(shown ? "eye-off" : "eye")
             }
             .buttonStyle(.borderless)
             .foregroundStyle(Color.bbMuted)
@@ -160,7 +177,7 @@ struct ToastView: View {
         VStack {
             Spacer()
             if !toaster.text.isEmpty {
-                Label(toaster.text, systemImage: "checkmark.circle.fill")
+                Label(toaster.text, image: "circle-check")
                     .font(.callout.weight(.medium))
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
@@ -218,10 +235,10 @@ let typeNames = ["login": "Login", "note": "Secure note", "card": "Card", "ident
 
 func typeIcon(_ type: String) -> String? {
     switch type {
-    case "card": "creditcard"
-    case "note": "note.text"
-    case "identity": "person.text.rectangle"
-    case "api": "chevron.left.forwardslash.chevron.right"
+    case "card": "card"
+    case "note": "note"
+    case "identity": "identity"
+    case "api": "api"
     default: nil
     }
 }

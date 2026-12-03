@@ -14,11 +14,11 @@ private enum Kind: String, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
-        case .leaked: "exclamationmark.triangle"
+        case .leaked: "alert"
         case .reused: "repeat"
-        case .weak: "lock.open"
+        case .weak: "lock-open"
         case .due: "clock"
-        case .twoStep: "iphone"
+        case .twoStep: "phone"
         }
     }
     var color: Color { self == .leaked ? .bbError : self == .twoStep ? .bbSoft : .bbAccentSoft }
@@ -58,7 +58,7 @@ struct SecurityTab: View {
                         let n = count(k)
                         NavigationLink(value: k) {
                             HStack(spacing: 14) {
-                                Image(systemName: k.icon).foregroundStyle(k.color)
+                                Image(k.icon).foregroundStyle(k.color)
                                     .frame(width: 40, height: 40).background(k.color.opacity(0.14), in: .rect(cornerRadius: 12))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(k.title).font(.body.weight(.medium))
@@ -193,7 +193,7 @@ struct SecurityTab: View {
         }
     }
 
-    /// A quick check on this \(Device.name) first, then the leak check, which asks
+    /// A quick check on this device first, then the leak check, which asks
     /// Have I Been Pwned with only a 5-character hash prefix per password.
     private func check() async {
         if Preview.isOn || checking { return }
