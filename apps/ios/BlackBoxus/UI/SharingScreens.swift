@@ -63,7 +63,7 @@ struct MembersScreen: View {
             if let c = comparing {
                 Section("Safety number") { SafetyNumberView(found: c) }.listRowBackground(Color.bbPanel)
             }
-            Section("Members") {
+            Section {
                 ForEach(members) { m in
                     HStack(spacing: 12) {
                         LetterBadge(name: m.sharingId, size: 36)
@@ -100,6 +100,8 @@ struct MembersScreen: View {
                         }
                     }
                 }
+            } header: {
+                Text("Members")
             } footer: {
                 Text(owner ? "Touch and hold someone for their safety number, role or to remove them. Removing someone replaces the vault key, so they can't read anything added later. Change passwords they could see."
                            : "Touch and hold someone for their safety number.")
