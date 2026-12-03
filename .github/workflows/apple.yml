@@ -5,7 +5,8 @@ name: Apple
 #
 # macOS runners cost about ten times Linux ones against the monthly Actions
 # allowance, so this runs only when started by hand (Actions > Apple > Run
-# workflow) or when this file changes, not on every push.
+# workflow) or when the iPhone app or the Rust code under it changes, not
+# on every push.
 #
 # Nothing here is signed yet. The Mac app is ad-hoc signed, so macOS asks
 # you to allow it the first time (System Settings > Privacy & Security >
@@ -19,6 +20,10 @@ on:
     paths:
       - ".github/workflows/apple.yml"
       - "apps/ios/**"
+      # The shared Rust code the iPhone app is built from.
+      - "crates/app-core/**"
+      - "crates/app-bridge/**"
+      - "Cargo.lock"
   workflow_dispatch:
     inputs:
       build:
