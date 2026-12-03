@@ -55,14 +55,23 @@ struct VaultsTab: View {
             // The list and the open item side by side, like the desktop app.
             NavigationSplitView {
                 stack.navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 460)
+                    // The tab bar already has a sidebar button; one is enough.
+                    .toolbar(removing: .sidebarToggle)
             } detail: {
                 NavigationStack {
                     if let id = selected {
                         ItemScreen(itemId: id, openLink: { path.append(.link(id)) }).id(id)
                     } else {
-                        ContentUnavailableView("Choose an item", image: "vault",
-                                               description: Text("Its details show here."))
-                            .foregroundStyle(Color.bbMuted)
+                        ContentUnavailableView {
+                            Label {
+                                Text("Choose an item")
+                            } icon: {
+                                Image("vault").sized(44)
+                            }
+                        } description: {
+                            Text("Its details show here.")
+                        }
+                        .foregroundStyle(Color.bbMuted)
                     }
                 }
                 .background(Color.bbBackground.ignoresSafeArea())
