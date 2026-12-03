@@ -63,7 +63,9 @@ private struct ReadableWidth: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .contentMargins(.horizontal, margin, for: .scrollContent)
+            // Only on a wide screen; otherwise the list keeps its own
+            // margins and rounded sections.
+            .contentMargins(.horizontal, margin > 0 ? margin : nil, for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 margin = max(0, (width - 760) / 2)
             }
