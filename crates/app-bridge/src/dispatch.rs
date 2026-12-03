@@ -27,7 +27,8 @@ fn out<T: serde::Serialize>(value: T) -> Result<Value, AppError> {
 /// How to draw the named site logos; logos aren't secret.
 pub(crate) fn site_logos(a: &mut Map<String, Value>) -> Result<Value, AppError> {
     let names: Vec<String> = arg(a, "names")?;
-    out(api::site_logos(names))
+    let size: u32 = arg(a, "size")?;
+    out(api::site_logos(names, size))
 }
 
 /// Runs `command` with `args`. Commands that take a while hold the app's

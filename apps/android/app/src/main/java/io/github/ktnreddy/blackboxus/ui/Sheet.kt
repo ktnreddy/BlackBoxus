@@ -128,13 +128,19 @@ fun Toast(text: String, low: Boolean, modifier: Modifier = Modifier) {
 fun LetterBadge(name: String, size: Dp = 44.dp, icon: AppIcon? = null, radius: Dp = 12.dp, logo: String? = null) {
     val drawn by rememberSiteLogo(logo)
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(radius)).background(drawn?.tile ?: Palette.panel2),
+        Modifier.size(size).clip(RoundedCornerShape(radius)).background(
+            when (drawn?.light) {
+                true -> Color.White
+                false -> Color(0xFF2A2A2E)
+                null -> Palette.panel2
+            },
+        ),
         contentAlignment = Alignment.Center,
     ) {
         val tint = tintFor(name)
         val shown = drawn
         if (shown != null) {
-            androidx.compose.material3.Icon(shown.vector, contentDescription = null, modifier = Modifier.size(size * 0.52f), tint = shown.ink)
+            androidx.compose.foundation.Image(shown.image, contentDescription = null, modifier = Modifier.size(size * 0.62f))
         } else if (icon != null) {
             AppIconView(icon, size = 20.dp, tint = tint)
         } else {

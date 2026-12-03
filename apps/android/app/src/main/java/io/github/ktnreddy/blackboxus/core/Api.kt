@@ -47,9 +47,12 @@ suspend fun perform(command: String, args: JsonObject = JsonObject(emptyMap())) 
 @Serializable
 data class AccountView(val email: String)
 
-/** A site's logo as the core draws it (crates/app-core/src/logos.rs). */
+/**
+ * A site's logo as the core draws it (crates/app-core/src/logos.rs): a
+ * square PNG, base64, and its tile, "light" (white) or "dark".
+ */
 @Serializable
-data class SiteLogo(val path: String, val tile: String? = null, val ink: String = "#FFFFFF")
+data class SiteLogo(val png: String, val tile: String = "light")
 
 @Serializable
 data class HelloStatus(
@@ -407,9 +410,9 @@ object Api {
         ),
     )
 
-    /** How to draw the named site logos; unknown names are left out. */
-    suspend fun siteLogos(names: List<String>): Map<String, SiteLogo> =
-        request("site_logos", args("names" to kotlinx.serialization.json.JsonArray(names.map { JsonPrimitive(it) })))
+    /** The named site logos, drawn [size] pixels square; unknown names are left out. */
+    suspend fun siteLogos(names: List<String>, size: Int): Map<String, SiteLogo> =
+        request("site_logos", args("names" to kotlinx.serialization.json.JsonArray(names.map { JsonPrimitive(it) }), "size" to size))
 
     /** A four-word passphrase, as the edit form offers. */
     suspend fun passphrase(): Generated = request(

@@ -11,6 +11,10 @@ struct VaultsTab: View {
     @State private var byName = false
     @State private var confirmEmpty = false
     @State private var denying = false
+    /// On a wide screen (iPad), the open item, shown beside the list.
+    @State private var selected: String?
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var split: Bool { sizeClass == .regular }
 
     private var active: [ItemSummary] { store.items.filter { $0.trashedMs == nil && $0.archivedMs == nil } }
     private var archived: [ItemSummary] { store.items.filter { $0.trashedMs == nil && $0.archivedMs != nil } }
@@ -47,6 +51,36 @@ struct VaultsTab: View {
     }
 
     var body: some View {
+        if split {
+            // The list and the open item side by side, like the desktop app.
+            NavigationSplitView {
+                stack.navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 460)
+            } detail: {
+                NavigationStack {
+                    if let id = selected {
+                        ItemScreen(itemId: id, openLink: { path.append(.link(id)) }).id(id)
+                    } else {
+                        ContentUnavailableView("Choose an item", image: "vault",
+                                               description: Text("Its details show here."))
+                            .foregroundStyle(Color.bbMuted)
+                    }
+                }
+                .background(Color.bbBackground.ignoresSafeArea())
+            }
+            .navigationSplitViewStyle(.balanced)
+            // Anything that opens an item (a new one, a link) opens it here.
+            .onChange(of: path, initial: true) { _, now in
+                if case .item(let id) = now.last {
+                    selected = id
+                    path.removeLast()
+                }
+            }
+        } else {
+            stack
+        }
+    }
+
+    private var stack: some View {
         NavigationStack(path: $path) {
             List {
                 banners
@@ -67,8 +101,7 @@ struct VaultsTab: View {
                 }
                 Section {
                     ForEach(shown) { item in
-                        NavigationLink(value: VaultRoute.item(item.id)) { ItemRow(item: item) }
-                            .listRowBackground(Color.bbPanel)
+                        row(item)
                             .swipeActions(edge: .leading) {
                                 if item.trashedMs == nil && (item.type == "login" || item.type == "card") {
                                     Button { store.copy(item, kind: item.type == "card" ? "card_number" : "password") } label: {
@@ -138,6 +171,19 @@ struct VaultsTab: View {
                     }
                 }
             }
+        }
+    }
+
+    /// An item in the list: it opens beside the list on a wide screen,
+    /// or on its own page.
+    @ViewBuilder private func row(_ item: ItemSummary) -> some View {
+        if split {
+            Button { selected = item.id } label: { ItemRow(item: item) }
+                .buttonStyle(.plain)
+                .listRowBackground(selected == item.id ? Color.bbPanel2 : Color.bbPanel)
+        } else {
+            NavigationLink(value: VaultRoute.item(item.id)) { ItemRow(item: item) }
+                .listRowBackground(Color.bbPanel)
         }
     }
 
@@ -280,6 +326,7 @@ struct ItemRow: View {
             if item.hasCode { Image("clock").sized(14).foregroundStyle(Color.bbMuted).accessibilityLabel("Has a one-time code") }
         }
         .padding(.vertical, 4)
+        .contentShape(.rect)
     }
 }
 

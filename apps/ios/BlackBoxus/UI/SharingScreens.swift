@@ -21,7 +21,7 @@ struct MembersScreen: View {
             if owner {
                 Section {
                     HStack {
-                        TextField("Add someone by sharing ID", text: $sharingId).font(.body.monospaced())
+                        TextField("Add someone by sharing ID", text: $sharingId).font(sharingId.isEmpty ? .body : .body.monospaced())
                             .textInputAutocapitalization(.never).autocorrectionDisabled().onSubmit(lookUp)
                         Button(action: lookUp) { Image("plus") }.buttonStyle(.glassProminent)
                             .disabled(busy || sharingId.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityLabel("Look up")

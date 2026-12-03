@@ -575,12 +575,14 @@ pub(crate) fn generate_password(options: Options) -> Result<Generated, AppError>
     api::generate_password(options)
 }
 
-/// How to draw site logos for the list (`site_logos` in app-core).
+/// The site logos the list shows, drawn `size` pixels square
+/// (`site_logos` in app-core).
 #[tauri::command]
 pub(crate) fn site_logos(
     names: Vec<String>,
-) -> std::collections::HashMap<String, app_core::logos::SiteLogo> {
-    api::site_logos(names)
+    size: u32,
+) -> std::collections::HashMap<String, app_core::logos::LogoImage> {
+    api::site_logos(names, size)
 }
 
 /// This account's sharing ID, for others to share vaults with it.

@@ -69,11 +69,11 @@ struct ItemSummary: Codable, Hashable, Identifiable {
     var archivedMs: Int64?
 }
 
-/// A site's logo as the core draws it (crates/app-core/src/logos.rs).
+/// A site's logo as the core draws it (crates/app-core/src/logos.rs): a
+/// square PNG, base64, and its tile, "light" (white) or "dark".
 struct SiteLogo: Codable, Hashable {
-    var path: String
-    var tile: String?
-    var ink: String
+    var png: String
+    var tile: String
 }
 
 struct FieldView: Codable, Hashable {

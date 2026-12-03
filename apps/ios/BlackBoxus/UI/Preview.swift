@@ -52,7 +52,7 @@ enum Preview {
 
     static let items: [ItemSummary] = [
         ItemSummary(id: "1", type: "login", title: "GitHub", subtitle: "maya@example.com", modifiedMs: now, hasCode: true, logo: "github", favorite: true, tags: ["work"]),
-        ItemSummary(id: "2", type: "login", title: "Gmail", subtitle: "maya@example.com", modifiedMs: now - 1000, logo: "gmail"),
+        ItemSummary(id: "2", type: "login", title: "Gmail", subtitle: "maya@example.com", modifiedMs: now - 1000, logo: "google-gmail"),
         ItemSummary(id: "3", type: "card", title: "Visa", subtitle: "•••• 4242", modifiedMs: now - 2000),
         ItemSummary(id: "4", type: "note", title: "Wi-Fi at home", subtitle: "Secure note", modifiedMs: now - 3000, pending: "edited"),
         ItemSummary(id: "5", type: "login", title: "Bank of Example", subtitle: "maya", modifiedMs: now - 4000),

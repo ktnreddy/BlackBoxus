@@ -85,10 +85,10 @@ struct LetterBadge: View {
         let drawn = logos.logo(logo)
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-                .fill(drawn?.tile.map { Color(hex: $0) } ?? Color.bbPanel2)
+                .fill(drawn.map { $0.light ? Color.white : Color(red: 0.165, green: 0.165, blue: 0.18) } ?? Color.bbPanel2)
             if let drawn {
-                LogoShape(outline: drawn.path).fill(Color(hex: drawn.ink))
-                    .frame(width: size * 0.52, height: size * 0.52)
+                Image(uiImage: drawn.image).resizable().interpolation(.high).scaledToFit()
+                    .frame(width: size * 0.62, height: size * 0.62)
             } else if let icon {
                 Image(icon).sized(size * 0.46).foregroundStyle(Color.tint(for: name))
             } else {

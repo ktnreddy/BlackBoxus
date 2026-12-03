@@ -27,18 +27,16 @@
 
 <span
   class="mark"
-  class:logo={drawn !== null}
+  class:light={drawn?.tile === "light"}
+  class:dark={drawn?.tile === "dark"}
   style:width="{size}px"
   style:height="{size}px"
-  style:border-radius="{Math.round(size / 3)}px"
+  style:border-radius="{Math.round(size * 0.3)}px"
   style:font-size="{Math.round(size * 0.42)}px"
-  style:background={drawn?.tile ?? null}
   aria-hidden="true"
 >
   {#if drawn}
-    <svg viewBox="0 0 24 24" width={Math.round(size * 0.52)} height={Math.round(size * 0.52)}>
-      <path d={drawn.path} fill={drawn.ink} />
-    </svg>
+    <img src={drawn.src} alt="" width={Math.round(size * 0.62)} height={Math.round(size * 0.62)} />
   {:else}
     {title.slice(0, 1).toUpperCase()}
   {/if}
@@ -54,10 +52,15 @@
     font-weight: 500;
     flex: none;
   }
-  .mark.logo {
+  .mark.light {
+    background: #fff;
     border-color: transparent;
   }
-  svg {
+  .mark.dark {
+    background: #2a2a2e;
+    border-color: transparent;
+  }
+  img {
     display: block;
   }
 </style>

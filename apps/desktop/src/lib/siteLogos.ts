@@ -1,21 +1,24 @@
 import { invoke } from "@tauri-apps/api/core";
 
 /**
- * A site's logo, as the core draws it (crates/app-core/src/logos.rs): one
- * outline on a 24x24 grid, the tile's colour (null for the app's own
- * tile) and the logo's colour on it.
+ * A site's logo, drawn by the core (crates/app-core/src/logos.rs): a
+ * square PNG and the tile it sits on.
  */
 export interface SiteLogo {
-  path: string;
-  tile: string | null;
-  ink: string;
+  /** A data: URL of the picture. */
+  src: string;
+  /** "light" for a white tile, "dark" for a pale logo. */
+  tile: "light" | "dark";
 }
+
+// Drawn big enough for the item page's tile on a high-density screen.
+const SIZE = 128;
 
 // The logos ship inside the app; nothing is fetched from the internet.
 const known = new Map<string, Promise<SiteLogo | null>>();
 let waiting: { name: string; done: (logo: SiteLogo | null) => void }[] = [];
 
-/** The drawing for a logo name, asked for in one batch per screen update. */
+/** The picture for a logo name, asked for in one batch per screen update. */
 export function siteLogo(name: string): Promise<SiteLogo | null> {
   let logo = known.get(name);
   if (!logo) {
@@ -31,11 +34,14 @@ export function siteLogo(name: string): Promise<SiteLogo | null> {
 async function askForWaiting(): Promise<void> {
   const batch = waiting;
   waiting = [];
-  let found: Record<string, SiteLogo> = {};
+  let found: Record<string, { png: string; tile: "light" | "dark" }> = {};
   try {
-    found = await invoke<Record<string, SiteLogo>>("site_logos", { names: batch.map((w) => w.name) });
+    found = await invoke("site_logos", { names: batch.map((w) => w.name), size: SIZE });
   } catch {
     // The letter stays; nothing else depends on a logo.
   }
-  for (const w of batch) w.done(found[w.name] ?? null);
+  for (const w of batch) {
+    const f = found[w.name];
+    w.done(f ? { src: `data:image/png;base64,${f.png}`, tile: f.tile } : null);
+  }
 }

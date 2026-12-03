@@ -141,8 +141,10 @@ struct EditItemScreen: View {
                     .listRowBackground(Color.bbPanel)
                 }
                 Section {
-                    TextField("Work, Bank… separated by commas", text: $tagText).textInputAutocapitalization(.words)
-                } header: { Text("Tags") } footer: { Text("Tags group items like folders. They show as filters above your list.") }
+                    Captioned("Tags") {
+                        TextField("Work, Bank… separated by commas", text: $tagText).textInputAutocapitalization(.words)
+                    }
+                } footer: { Text("Tags group items like folders. They show as filters above your list.") }
                 .listRowBackground(Color.bbPanel)
                 if existing == nil && store.vaults.filter(\.writable).count > 1 {
                     Section {

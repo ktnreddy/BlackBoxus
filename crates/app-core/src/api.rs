@@ -558,11 +558,15 @@ pub fn open_attachment(
     })
 }
 
-/// How to draw the named site logos ([`crate::logos`]); names the app
-/// doesn't know are left out. Needs nothing unlocked: logos aren't secret.
+/// The named site logos ([`crate::logos`]), drawn `size` pixels square;
+/// names the app doesn't know are left out. Needs nothing unlocked: logos
+/// aren't secret.
 #[must_use]
-pub fn site_logos(names: Vec<String>) -> std::collections::HashMap<String, crate::logos::SiteLogo> {
-    crate::logos::logos(&names)
+pub fn site_logos(
+    names: Vec<String>,
+    size: u32,
+) -> std::collections::HashMap<String, crate::logos::LogoImage> {
+    crate::logos::logos(&names, size)
 }
 
 /// An item's website, to open in the browser: only http and https links.

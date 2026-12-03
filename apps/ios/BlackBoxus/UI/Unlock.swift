@@ -23,19 +23,11 @@ struct UnlockScreen: View {
                     Label(model.lockNotice, image: "info").font(.callout).foregroundStyle(Color.bbAccentSoft)
                 }
                 if faceReady && !usePassword {
-                    Button(action: unlockWithFace) {
-                        VStack(spacing: 14) {
-                            Image(status.hello.kind == "touch_id" ? "fingerprint-large" : "face-large")
-                                .sized(56)
-                            Text("Unlock with \(faceName)").font(.headline)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 150)
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.roundedRectangle(radius: 28))
-                    .frame(maxWidth: 340)
-                    .frame(maxWidth: .infinity)
-                    .disabled(busy)
+                    // The button is at the bottom, in reach; this shows what it does.
+                    Image(status.hello.kind == "touch_id" ? "fingerprint-large" : "face-large")
+                        .sized(64).foregroundStyle(Color.bbAccent)
+                        .frame(maxWidth: .infinity).padding(.top, 40)
+                        .accessibilityHidden(true)
                 } else {
                     if status.hello.needsPassword && status.hello.enabled {
                         Text("It's been 14 days, so type your master password this time. \(faceName) works again after that.")
@@ -50,14 +42,14 @@ struct UnlockScreen: View {
                 ErrorText(text: error)
             } footer: {
                 if faceReady && !usePassword {
+                    MainButton(title: busy ? "Waiting for \(faceName)…" : "Unlock with \(faceName)", busy: busy, enabled: true, action: unlockWithFace)
                     Button("Use master password") { usePassword = true; focused = true }
                 } else {
                     MainButton(title: busy ? "Unlocking…" : "Unlock", busy: busy, enabled: !password.isEmpty, action: unlockWithPassword)
                     if faceReady { Button("Use \(faceName)") { usePassword = false } }
                 }
-                HStack {
+                VStack(spacing: 10) {
                     Button("Forgot your master password?") { forgot = true }
-                    Spacer()
                     Button(confirmSignOut ? "Tap again to sign out" : "Not you? Sign out", role: .destructive) {
                         if confirmSignOut {
                             Task { if let s = try? await Api.signOut() { model.changed(s) } }

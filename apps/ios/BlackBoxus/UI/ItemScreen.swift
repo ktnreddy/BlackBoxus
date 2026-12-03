@@ -41,6 +41,8 @@ struct ItemScreen: View {
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
+        .contentMargins(.top, 4, for: .scrollContent)
         .bbScreen()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -99,7 +101,14 @@ struct ItemScreen: View {
                     }
                     Text("\(typeNames[item.type] ?? "Item") · \(store.vault?.name ?? "")").font(.subheadline).foregroundStyle(Color.bbMuted)
                     if !item.tags.isEmpty {
-                        HStack { ForEach(item.tags, id: \.self) { Text("# \($0)").font(.caption).padding(.horizontal, 8).padding(.vertical, 3).background(Color.bbPanel2, in: .capsule) } }
+                        HStack(spacing: 6) {
+                            ForEach(item.tags, id: \.self) {
+                                Text($0).font(.caption.weight(.medium)).foregroundStyle(Color.bbSoft)
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(Color.bbPanel2, in: .capsule)
+                            }
+                        }
+                        .padding(.top, 2)
                     }
                 }
             }

@@ -72,7 +72,7 @@ mod tests {
         let answer: Value = serde_json::from_str(&invoke::<NoHost>(
             None,
             "site_logos",
-            r#"{"names": ["github", "no-such-logo"]}"#,
+            r#"{"names": ["github", "no-such-logo"], "size": 48}"#,
         ))
         .unwrap_or_default();
         let logos = answer
