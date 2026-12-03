@@ -121,7 +121,7 @@ jobs:
           set -o pipefail
           xcodebuild -project BlackBoxus.xcodeproj -scheme BlackBoxus -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: .*BlackBoxus/|BUILD" || true
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: .*BlackBoxus/|BUILD" || true
           app=$(find build/dd/Build/Products -maxdepth 2 -name 'BlackBoxus.app' -type d | head -1)
           if [ -z "$app" ]; then
             # Each compile error as an annotation, readable on the run's page.
@@ -131,6 +131,10 @@ jobs:
             echo "::error::No .app was built"
             exit 1
           fi
+          # The Simulator only installs signed apps; "-" is a local signature, no account.
+          codesign --force --sign - --timestamp=none "$app"
+          codesign --verify --verbose "$app" 2>&1 | sed 's/^/::notice::/'
+          plutil -p "$app/Info.plist" | grep -E "CFBundle(Identifier|Executable|Version)|MinimumOS" | sed 's/^/::notice::/'
           echo "APP=$PWD/$app" >> "$GITHUB_ENV"
       # Each screen with made-up data (-BBPreview), on a standard iPhone and
       # an iPad, then again with Increase Contrast on, which makes Liquid
@@ -142,7 +146,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shots"
           # Reports what failed as annotations on the run's page.
           note() { echo "::warning::$*"; }
-          try() { out=$("$@" 2>&1); code=$?; [ $code -eq 0 ] || note "$* failed ($code): $(echo "$out" | tail -3 | tr '\n' ' ')"; return $code; }
+          try() { out=$("$@" 2>&1); code=$?; [ $code -eq 0 ] || note "$* failed ($code): $(echo "$out" | tail -12 | tr '\n' ' ' | cut -c1-1500)"; return $code; }
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
           python3 - "$RUNNER_TEMP/devices.json" > "$RUNNER_TEMP/picked.txt" <<'PY'
           import json, re, sys
