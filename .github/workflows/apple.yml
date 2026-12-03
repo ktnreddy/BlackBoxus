@@ -123,12 +123,12 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: .*BlackBoxus/|BUILD" || true
           app=$(find build/dd/Build/Products -maxdepth 2 -name 'BlackBoxus.app' -type d | head -1)
-          if [ -z "$app" ]; then
-            # Each compile error as an annotation, readable on the run's page.
-            grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u | head -60 | while IFS= read -r line; do
+          if [ -z "$app" ] || [ ! -f "$app/BlackBoxus" ]; then
+            # Each compile or link error as an annotation, readable on the run's page.
+            grep -E "error:|Undefined symbol|ld: |\*\* BUILD FAILED" "$RUNNER_TEMP/build.log" | sort -u | head -60 | while IFS= read -r line; do
               echo "::error::${line//$PWD\//}"
             done
-            echo "::error::No .app was built"
+            echo "::error::The app wasn't built"
             exit 1
           fi
           # The Simulator only installs signed apps; "-" is a local signature, no account.

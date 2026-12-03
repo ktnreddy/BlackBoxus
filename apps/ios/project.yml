@@ -23,6 +23,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.ktnreddy.blackboxus
         INFOPLIST_FILE: BlackBoxus/Info.plist
         TARGETED_DEVICE_FAMILY: "1,2"
+        # The Rust core is built for Apple chips only (build-rust.sh).
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         SWIFT_OBJC_BRIDGING_HEADER: BlackBoxus/Bridge.h
         HEADER_SEARCH_PATHS: $(PROJECT_DIR)/bridge/include
         LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/build/rust/$(PLATFORM_NAME)
