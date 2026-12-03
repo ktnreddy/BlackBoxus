@@ -101,7 +101,7 @@ private struct Welcome: View {
                 .accessibilityHidden(true)
             Text("Your passwords, \(Text("sealed.").foregroundStyle(Color.bbAccent))")
                 .font(.system(size: 40, weight: .light))
-            Text("Everything is encrypted on this iPhone before it goes anywhere. Not even we can read it.")
+            Text("Everything is encrypted on this \(Device.name) before it goes anywhere. Not even we can read it.")
                 .foregroundStyle(Color.bbSoft)
             VStack(alignment: .leading, spacing: 12) {
                 Label("Only you hold the keys", systemImage: "key.fill")
@@ -134,7 +134,7 @@ private struct EmailStep: View {
         FlowPage(step: "Step 1 of 4", title: "What's your email?",
                  lede: "It finds your account when you sign in. It's the only thing our server can read.") {
             FlowField(label: "Email") {
-                TextField("you@example.com", text: $email)
+                TextField(String("you@example.com"), text: $email)
                     .textContentType(.emailAddress).keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onSubmit { if valid { path.append(.password(email)) } }
@@ -215,10 +215,10 @@ private struct SignInStep: View {
     @State private var error = ""
 
     var body: some View {
-        FlowPage(title: "Sign in on this iPhone",
-                 lede: "You'll need your Emergency Kit. The Secret Key in it is typed only once on this iPhone.") {
+        FlowPage(title: "Sign in on this \(Device.name)",
+                 lede: "You'll need your Emergency Kit. The Secret Key in it is typed only once on this \(Device.name).") {
             FlowField(label: "Email") {
-                TextField("you@example.com", text: $email)
+                TextField(String("you@example.com"), text: $email)
                     .textContentType(.username).keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
@@ -291,7 +291,7 @@ private struct RecoverStep: View {
         FlowPage(title: "Choose a new master password",
                  lede: "Your vaults stay as they are. Other devices are signed out, and you'll get a new recovery key.") {
             FlowField(label: "Email") {
-                TextField("you@example.com", text: $email)
+                TextField(String("you@example.com"), text: $email)
                     .textContentType(.username).keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             }

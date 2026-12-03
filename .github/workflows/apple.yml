@@ -169,7 +169,7 @@ jobs:
               for s in $screens; do
                 xcrun simctl terminate "$id" io.github.ktnreddy.blackboxus >/dev/null 2>&1
                 try xcrun simctl launch "$id" io.github.ktnreddy.blackboxus -BBPreview "$s"
-                sleep 4
+                sleep 6
                 xcrun simctl spawn "$id" launchctl list 2>/dev/null | grep -q io.github.ktnreddy.blackboxus || note "$device $s: the app isn't running after launch"
                 suffix=""; [ "$contrast" = enabled ] && suffix="-contrast"
                 try xcrun simctl io "$id" screenshot "$RUNNER_TEMP/shots/${device// /-}-$s$suffix.png"

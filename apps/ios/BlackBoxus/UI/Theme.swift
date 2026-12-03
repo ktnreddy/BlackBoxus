@@ -30,7 +30,26 @@ extension Color {
 extension View {
     /// The solid content background, behind lists and forms.
     func bbScreen() -> some View {
-        scrollContentBackground(.hidden).background(Color.bbBackground.ignoresSafeArea())
+        modifier(ReadableWidth()).scrollContentBackground(.hidden).background(Color.bbBackground.ignoresSafeArea())
+    }
+}
+
+/// What to call this device in text: "iPhone" or "iPad".
+enum Device {
+    @MainActor static let name = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+}
+
+/// Keeps lists and forms a readable width on a big iPad screen, centred,
+/// while the background still fills it.
+private struct ReadableWidth: ViewModifier {
+    @State private var margin: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .contentMargins(.horizontal, margin, for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                margin = max(0, (width - 760) / 2)
+            }
     }
 }
 

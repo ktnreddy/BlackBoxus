@@ -29,9 +29,12 @@ struct UnlockScreen: View {
                                 .font(.system(size: 56, weight: .light))
                             Text("Unlock with \(faceName)").font(.headline)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 180)
+                        .frame(maxWidth: .infinity, minHeight: 150)
                     }
                     .buttonStyle(.glass)
+                    .buttonBorderShape(.roundedRectangle(radius: 28))
+                    .frame(maxWidth: 340)
+                    .frame(maxWidth: .infinity)
                     .disabled(busy)
                 } else {
                     if status.hello.needsPassword && status.hello.enabled {
@@ -160,8 +163,8 @@ struct FaceIdOffer: View {
         FlowPage(step: model.offerInSignup ? "Step 4 of 4" : nil,
                  title: model.faceIdChanged ? "Set up \(faceName) unlock again?" : "Unlock with \(faceName)?",
                  lede: model.faceIdChanged
-                     ? "\(faceName) on this iPhone changed, so \(faceName) unlock was turned off to keep your vault safe. Turn it back on with a quick check."
-                     : "Faster than typing your master password every time. The key stays in this iPhone's secure chip and never leaves it.") {
+                     ? "\(faceName) on this \(Device.name) changed, so \(faceName) unlock was turned off to keep your vault safe. Turn it back on with a quick check."
+                     : "Faster than typing your master password every time. The key stays in this \(Device.name)'s secure chip and never leaves it.") {
             Image(systemName: faceName == "Touch ID" ? "touchid" : "faceid")
                 .font(.system(size: 64, weight: .light)).foregroundStyle(Color.bbAccent)
                 .frame(maxWidth: .infinity).padding(.vertical, 32)

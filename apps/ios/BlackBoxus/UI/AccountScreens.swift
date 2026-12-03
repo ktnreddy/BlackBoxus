@@ -35,7 +35,7 @@ struct DevicesScreen: View {
                                 .foregroundStyle(d.current ? Color.bbAccent : Color.bbMuted).frame(width: 32)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(deviceName(d)).font(.body.weight(.medium))
-                                Text(d.current ? "This iPhone · active now" : lastUsed(d.lastUsedMs)).font(.footnote).foregroundStyle(Color.bbMuted)
+                                Text(d.current ? "This \(Device.name) · active now" : lastUsed(d.lastUsedMs)).font(.footnote).foregroundStyle(Color.bbMuted)
                                 Text("Signed in \(Dates.day(d.signedInMs))").font(.footnote).foregroundStyle(Color.bbMuted)
                             }
                         }

@@ -171,8 +171,8 @@ struct VaultsTab: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("You're offline").font(.headline)
                         Text(store.waiting > 0
-                             ? "\(store.waiting) \(store.waiting == 1 ? "change is" : "changes are") kept safe on this iPhone and sync by themselves when you're back online."
-                             : "Everything still works. New and edited items are kept safe on this iPhone and sync by themselves when you're back online.")
+                             ? "\(store.waiting) \(store.waiting == 1 ? "change is" : "changes are") kept safe on this \(Device.name) and sync by themselves when you're back online."
+                             : "Everything still works. New and edited items are kept safe on this \(Device.name) and sync by themselves when you're back online.")
                             .font(.footnote).foregroundStyle(Color.bbSoft)
                         Button(store.syncing ? "Trying…" : "Try again") { Task { await store.sync() } }.disabled(store.syncing)
                     }

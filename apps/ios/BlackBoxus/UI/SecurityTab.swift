@@ -89,7 +89,7 @@ struct SecurityTab: View {
                     }
                     .listRowBackground(Color.bbAccent.opacity(0.1))
                 }
-                Text("Leak checks use Have I Been Pwned. Only the first 5 characters of a scrambled fingerprint leave your iPhone, never the password.")
+                Text("Leak checks use Have I Been Pwned. Only the first 5 characters of a scrambled fingerprint leave your \(Device.name), never the password.")
                     .font(.footnote).foregroundStyle(Color.bbMuted).listRowBackground(Color.clear)
             }
             .listStyle(.insetGrouped)
@@ -193,7 +193,7 @@ struct SecurityTab: View {
         }
     }
 
-    /// A quick check on this iPhone first, then the leak check, which asks
+    /// A quick check on this \(Device.name) first, then the leak check, which asks
     /// Have I Been Pwned with only a 5-character hash prefix per password.
     private func check() async {
         if Preview.isOn || checking { return }

@@ -180,7 +180,7 @@ struct ShareLinkScreen: View {
     var body: some View {
         FormPage(title: "Share by link",
                  lede: made.map { m in "Anyone with this link can see what you chose, until \(Dates.dayTime(m.expiresMs)) or \(m.maxViews == 1 ? "it's opened once" : "it's opened \(m.maxViews) times"). It's only shown now: send it straight away." }
-                     ?? "Send \(item?.title ?? "this item") to someone without BlackBoxus. It's encrypted on this iPhone; the key is only in the link, so we can't read it.",
+                     ?? "Send \(item?.title ?? "this item") to someone without BlackBoxus. It's encrypted on this \(Device.name); the key is only in the link, so we can't read it.",
                  button: made != nil ? "Copy link" : busy ? "Making the link…" : "Make the link",
                  busy: busy, enabled: made != nil || (item != nil && !chosen.isEmpty)) {
             if let m = made {

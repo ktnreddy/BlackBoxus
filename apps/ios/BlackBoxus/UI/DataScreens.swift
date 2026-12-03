@@ -234,7 +234,7 @@ struct ExportScreen: View {
     }
 }
 
-/// Items changed both on this iPhone while offline and somewhere else, one
+/// Items changed both on this \(Device.name) while offline and somewhere else, one
 /// at a time (`ConflictPage.svelte`).
 struct ConflictsScreen: View {
     let onDone: () -> Void
@@ -248,7 +248,7 @@ struct ConflictsScreen: View {
     var body: some View {
         let current = list.first
         Form {
-            Text("You edited it on this iPhone while offline, and it was also changed on another device. Pick the one to keep, or keep both.")
+            Text("You edited it on this \(Device.name) while offline, and it was also changed on another device. Pick the one to keep, or keep both.")
                 .foregroundStyle(Color.bbSoft).listRowBackground(Color.clear)
             ErrorText(text: error).listRowBackground(Color.clear)
             if let c = current {
@@ -259,7 +259,7 @@ struct ConflictsScreen: View {
                             HStack {
                                 Image(systemName: keepMine == mine ? "largecircle.fill.circle" : "circle").foregroundStyle(Color.bbAccent)
                                 VStack(alignment: .leading) {
-                                    Text(mine ? "This iPhone" : "Another device").foregroundStyle(Color.bbText)
+                                    Text(mine ? "This \(Device.name)" : "Another device").foregroundStyle(Color.bbText)
                                     Text((mine ? "Edited offline" : "Edited") + (v.changedMs > 0 ? " · \(Dates.dayTime(v.changedMs))" : ""))
                                         .font(.footnote).foregroundStyle(Color.bbMuted)
                                 }
@@ -287,7 +287,7 @@ struct ConflictsScreen: View {
                     }
                     .listRowBackground(keepMine == mine ? Color.bbAccent.opacity(0.1) : Color.bbPanel)
                 }
-                Button(keepMine ? "Keep this iPhone's version" : "Keep the other version") { keep(keepMine ? "mine" : "theirs") }
+                Button(keepMine ? "Keep this \(Device.name)'s version" : "Keep the other version") { keep(keepMine ? "mine" : "theirs") }
                     .buttonStyle(.glassProminent).frame(maxWidth: .infinity).disabled(busy).listRowBackground(Color.clear)
                 if !c.mine.deleted {
                     Button("Keep both as separate items") { keep("both") }.frame(maxWidth: .infinity).disabled(busy).listRowBackground(Color.clear)

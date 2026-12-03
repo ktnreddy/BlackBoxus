@@ -71,7 +71,7 @@ struct SettingsTab: View {
                                 !status.hello.available ? "Set up \(faceName) in Settings first"
                                     : store.offline && !status.hello.enabled ? "Needs a connection to turn on"
                                     : status.hello.enabled ? "Master password still needed every 14 days"
-                                    : "Uses the \(faceName == "Face ID" ? "face" : "fingerprints") saved on this iPhone")
+                                    : "Uses the \(faceName == "Face ID" ? "face" : "fingerprints") saved on this \(Device.name)")
                         }
                         .disabled(busy || !status.hello.available || (store.offline && !status.hello.enabled))
                     }
@@ -82,7 +82,7 @@ struct SettingsTab: View {
                     }
                 } header: { Text("Unlocking") } footer: {
                     if status.hello.available || status.hello.setupNeeded {
-                        Text("If \(faceName) on this iPhone is reset or changed, \(faceName) unlock turns off until you turn it on again here.")
+                        Text("If \(faceName) on this \(Device.name) is reset or changed, \(faceName) unlock turns off until you turn it on again here.")
                     }
                 }
                 Section("Security") {
@@ -109,7 +109,7 @@ struct SettingsTab: View {
                         }
                     }
                     Button(role: .destructive) { confirmSignOut = true } label: {
-                        row("Sign out of this iPhone", "Your vaults stay safe on the server. Signing in again needs your email, Secret Key and master password.", danger: true)
+                        row("Sign out of this \(Device.name)", "Your vaults stay safe on the server. Signing in again needs your email, Secret Key and master password.", danger: true)
                     }
                     link(.delete, "Delete your account", "After 7 days, unless you sign in again before then.", online: true, danger: true)
                 }
@@ -125,7 +125,7 @@ struct SettingsTab: View {
             .listStyle(.insetGrouped)
             .bbScreen()
             .navigationTitle("Settings")
-            .confirmationDialog("Sign out of this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            .confirmationDialog("Sign out of this \(Device.name)?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) {
                     Task { do { model.changed(try await Api.signOut()) } catch { store.notify(errorMessage(error)) } }
                 }
@@ -295,7 +295,7 @@ private struct RecoveryScreen: View {
 
     var body: some View {
         FormPage(title: "Recovery key",
-                 lede: "If you forget your master password, a recovery key lets you choose a new one. Keep it on paper, away from your iPhone.",
+                 lede: "If you forget your master password, a recovery key lets you choose a new one. Keep it on paper, away from your \(Device.name).",
                  button: has == true ? "Make a new key (old one stops working)" : "Make a recovery key",
                  busy: busy, enabled: has != nil && !password.isEmpty, destructive: has == true) {
             run { onKit(try await Api.createRecoveryKey($0)) }

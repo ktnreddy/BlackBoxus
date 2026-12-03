@@ -30,7 +30,7 @@ final class VaultStore: ObservableObject {
             notify("Signing in cancelled your account's deletion. Your account and vaults stay.", seconds: 12)
         }
         if let s = try? await Api.settings() { autoLockMinutes = s.autoLockMinutes }
-        // This iPhone's copy straight away; the sync then brings it up to date.
+        // This device's copy straight away; the sync then brings it up to date.
         if let local = try? await Api.localVaults(), vaults.isEmpty, !local.vaults.isEmpty {
             vaults = local.vaults
             waiting = local.waiting
@@ -129,7 +129,7 @@ final class VaultStore: ObservableObject {
         do {
             try await Api.deleteItem(id, item.id)
             await changed()
-            notify(offline ? "Deleted on this iPhone. It syncs when you're back online." : "Deleted.")
+            notify(offline ? "Deleted on this \(Device.name). It syncs when you're back online." : "Deleted.")
         } catch { notify(errorMessage(error)) }
     }
 
@@ -139,7 +139,7 @@ final class VaultStore: ObservableObject {
         await changed()
         if offline {
             await refreshPending()
-            notify("Saved on this iPhone. It syncs when you're back online.")
+            notify("Saved on this \(Device.name). It syncs when you're back online.")
         } else {
             syncedAt = Date()
             notify("Saved and synced.")
