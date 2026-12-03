@@ -1,7 +1,8 @@
 # Passkeys: design
 
-Status: proposal, no code yet. Targets the release after the item format
-change (schema version 2, see "Order of work").
+Status: proposal for review before building (1.0). The item format change
+it needed (schema version 2) shipped in 0.3, so imported passkeys are
+already kept. Changes since the first draft are marked *(updated)*.
 
 ## What we want
 
@@ -34,15 +35,20 @@ have (the autofill service's question broker; the extension's pairing).
 
 ## Storage
 
-A passkey is a new item type, `Passkey`, with new field kinds:
+*(updated)* Schema version 2 added the passkey as fields of a login, not a
+separate item type, so a site's password and passkey live in one item:
 
-- `RpId`: the site, such as `github.com`.
-- `CredentialId`: random, 16 bytes, base64url.
-- `UserHandle`: the site's ID for the account, base64url.
-- `UserName` / `UserDisplayName`: shown in the picker.
-- `PrivateKey`: a P-256 (ES256) private key, PKCS#8, concealed. Ed25519
-  (EdDSA) too, for sites that ask for it.
-- `Created`: when it was made.
+- `PasskeyRpId`: the site, such as `github.com`.
+- `PasskeyCredentialId`: random, 16 bytes, base64url.
+- `PasskeyUserHandle`: the site's ID for the account, base64url.
+- `PasskeyUserName` / `PasskeyUserDisplayName`: shown in the picker.
+- `PasskeyPrivateKey`: a P-256 (ES256) private key, PKCS#8, concealed.
+  Ed25519 (EdDSA) too, for sites that ask for it.
+- `PasskeyAlgorithm`: `-7` or `-8`.
+
+A new passkey goes into the existing login for the same site and account
+name if there is one (in a vault the person can change), otherwise into a
+new login.
 
 Like every item, it is encrypted on the device with the vault key before
 it is synced, so the server never sees a private key. A passkey can sit
@@ -95,28 +101,46 @@ passkey is synced.
 
 ## Order of work
 
-1. Item schema version 2 (already planned for trash, password history
-   and favourites), adding the `Passkey` type and its fields. Clients from
-   v0.1.1 on keep items they can't read instead of failing the vault.
-2. Rust: key generation, signing, WebAuthn data (authenticatorData,
-   attestation object, CBOR/COSE keys) with test vectors from the WebAuthn
-   specification. Use RustCrypto `p256` and `ed25519-dalek`; no custom
+1. ~~Item schema version 2~~ (done in 0.3).
+2. Rust, in `crates/app-core/src/passkey.rs` *(updated: the shared core
+   now runs on every platform)*: key generation, signing, WebAuthn data
+   (authenticatorData, attestation object, CBOR/COSE keys) with test
+   vectors from the WebAuthn specification. RustCrypto `p256` and
+   `ed25519-dalek` (both already used), `ciborium` for CBOR; no custom
    crypto.
-3. Android provider (Credential Manager), then the browser extension.
-4. iOS/macOS extension and Windows plugin, after the open questions.
+3. Android provider (Credential Manager) in the native app, next to the
+   autofill service; the RP ID checks reuse `app_core::matching`, which
+   already decides which site's passwords autofill offers.
+4. The browser extension, then the iPhone extension; the Windows plugin
+   after the open question below.
+5. The item page shows a login's passkey (site, account name, created)
+   and can delete it; the private key is never shown or copied.
 
 ## Open questions
 
 - iOS/macOS extensions run without the main app. They need the vault keys:
   either the person unlocks in the extension (master password or Face ID
   unlocking a key in the Keychain shared with the app), or the app leaves
-  a short-lived key in the shared Keychain. The first is safer; decide
-  before building.
+  a short-lived key in the shared Keychain. The first is safer.
+  *(updated)* Recommended: the first, reusing the Face ID key the app
+  already keeps; new passkeys made in the extension go into the offline
+  queue and sync when the app next opens.
 - Windows: whether the plugin authenticator needs package identity
   (MSIX). If it does, the Windows build needs an MSIX package as well as
   the installer.
 - Whether to offer "Use BlackBoxus for passwords too" in Android's
   Credential Manager (password credentials), on top of autofill.
+
+## For review
+
+1. Algorithms: ES256 and EdDSA (recommended), or ES256 only?
+2. A new passkey joins the existing login for the same site and account
+   (recommended), or always a new item?
+3. Order: Android, then the browser extension, then iPhone (recommended)?
+4. iPhone extension unlock: in the extension with Face ID or the master
+   password (recommended), or a short-lived key left by the app?
+5. Android: also offer BlackBoxus for passwords through Credential
+   Manager, on top of autofill? (Recommended: yes, it's the same service.)
 
 ## Sources
 

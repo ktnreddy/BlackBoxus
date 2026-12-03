@@ -31,6 +31,24 @@ publishes it.
    as an encrypted USB stick and a printed copy of the password. Without
    the secrets, the Release workflow stops rather than sign with a
    throwaway key.
+4. **The update key.** The apps install updates themselves only if the
+   release's update feed is signed with this key, so whoever holds it can
+   ship code to every phone and computer: keep it as carefully as the
+   Android key. Make it once, on your own computer:
+
+   ```sh
+   openssl genpkey -algorithm ed25519 -out blackboxus-update.pem
+   # The public half, for the apps:
+   openssl pkey -in blackboxus-update.pem -pubout -outform DER | tail -c 32 \
+     | basenc --base64url -w0 | tr -d '='
+   ```
+
+   Add the whole `.pem` file's text as the Actions secret
+   `UPDATE_SIGNING_KEY`. Paste the public half below the comments in
+   `crates/app-core/update-key.txt` and commit it. From then on, every
+   release must be signed: the Release workflow stops without the secret.
+   Until a public key is in that file, the apps point to the download page
+   instead of installing updates.
 
 ## Each release
 

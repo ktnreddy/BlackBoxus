@@ -53,24 +53,24 @@ fn clear_if_ours(last: &mut Option<Zeroizing<String>>) {
 
 /// The app's clipboard for secrets.
 #[derive(Default)]
-pub struct SecretClipboard {
+pub struct SystemClipboard {
     last: Arc<Mutex<Option<Zeroizing<String>>>>,
     generation: Arc<AtomicU64>,
 }
 
-impl core::fmt::Debug for SecretClipboard {
+impl core::fmt::Debug for SystemClipboard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("SecretClipboard").finish_non_exhaustive()
+        f.debug_struct("SystemClipboard").finish_non_exhaustive()
     }
 }
 
-impl SecretClipboard {
+impl app_core::clipboard::SecretClipboard for SystemClipboard {
     /// Copies `secret` and schedules clearing it.
     ///
     /// # Errors
     ///
     /// Returns [`AppError::Clipboard`] if the clipboard is unavailable.
-    pub fn copy(&self, secret: Zeroizing<String>) -> Result<(), AppError> {
+    fn copy(&self, secret: Zeroizing<String>) -> Result<(), AppError> {
         let app = APP.get().ok_or(AppError::Clipboard)?;
         {
             let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
@@ -96,7 +96,7 @@ impl SecretClipboard {
     }
 
     /// Clears the last secret copied now, if it is still on the clipboard.
-    pub fn clear_now(&self) {
+    fn clear_now(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
         clear_if_ours(&mut self.last.lock().unwrap_or_else(PoisonError::into_inner));
     }

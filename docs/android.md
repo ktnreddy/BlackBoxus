@@ -1,6 +1,11 @@
 # Android app
 
-The Android app is the desktop app built for phones. Tauri 2 compiles the
+> From 1.0 the Android app is native (Kotlin and Jetpack Compose, in
+> `apps/android`); see [native-android.md](native-android.md). This page
+> describes the app up to 0.3, built from the desktop app, and the phone
+> behaviour both share.
+
+Up to 0.3, the Android app was the desktop app built for phones. Tauri 2 compiles the
 same Rust code (`apps/desktop/src-tauri`) into a library that Android loads,
 and shows the same Svelte screens in Android's WebView. Everything that
 touches keys stays in Rust, exactly as on the desktop, so the two apps

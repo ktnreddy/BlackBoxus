@@ -45,14 +45,14 @@ impl Inner {
 
 /// The app's clipboard for secrets.
 #[derive(Default)]
-pub struct SecretClipboard {
+pub struct SystemClipboard {
     inner: Arc<Mutex<Inner>>,
     generation: Arc<AtomicU64>,
 }
 
-impl core::fmt::Debug for SecretClipboard {
+impl core::fmt::Debug for SystemClipboard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("SecretClipboard").finish_non_exhaustive()
+        f.debug_struct("SystemClipboard").finish_non_exhaustive()
     }
 }
 
@@ -86,13 +86,13 @@ fn set(clipboard: &mut arboard::Clipboard, text: &str) -> Result<(), arboard::Er
     }
 }
 
-impl SecretClipboard {
+impl app_core::clipboard::SecretClipboard for SystemClipboard {
     /// Copies `secret` and schedules clearing it.
     ///
     /// # Errors
     ///
     /// Returns [`AppError::Clipboard`] if the clipboard is unavailable.
-    pub fn copy(&self, secret: Zeroizing<String>) -> Result<(), AppError> {
+    fn copy(&self, secret: Zeroizing<String>) -> Result<(), AppError> {
         {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             if inner.clipboard.is_none() {
@@ -122,7 +122,7 @@ impl SecretClipboard {
     }
 
     /// Clears the last secret copied now, if it is still on the clipboard.
-    pub fn clear_now(&self) {
+    fn clear_now(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.inner
             .lock()

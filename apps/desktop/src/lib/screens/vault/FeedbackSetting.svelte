@@ -2,18 +2,19 @@
   /** Settings: send feedback (spec section 12.6). It goes without the
    *  account's session, so it isn't linked to the account. */
   import Icon from "../../components/Icon.svelte";
+  import Select from "../../components/Select.svelte";
   import { errorMessage, sendFeedback } from "../../api";
 
   let { offline, onnotice }: { offline: boolean; onnotice: (text: string) => void } = $props();
 
   const KINDS = [
-    { id: "problem", label: "Something's wrong" },
-    { id: "idea", label: "An idea" },
-    { id: "other", label: "Something else" },
+    ["problem", "Something's wrong"],
+    ["idea", "An idea"],
+    ["other", "Something else"],
   ] as const;
   const MAX = 4000;
 
-  let kind = $state<(typeof KINDS)[number]["id"]>("problem");
+  let kind = $state<(typeof KINDS)[number][0]>("problem");
   let message = $state("");
   let error = $state("");
   let busy = $state(false);
@@ -43,10 +44,8 @@
       not your account. Never include a password, your Secret Key or anything from your vaults.
     </span>
   </div>
-  <div class="seg" role="group" aria-label="What it's about">
-    {#each KINDS as k (k.id)}
-      <button type="button" aria-pressed={kind === k.id} onclick={() => (kind = k.id)}>{k.label}</button>
-    {/each}
+  <div class="kind">
+    <Select id="feedback-kind" label="What it's about" bind:value={kind} options={KINDS} disabled={busy} />
   </div>
   <label class="visually-hidden" for="feedback-text">Your feedback</label>
   <textarea
@@ -96,30 +95,8 @@
     font-size: 16px;
     font-weight: 500;
   }
-  .seg {
-    align-self: flex-start;
-    display: inline-flex;
-    padding: 4px;
-    border-radius: 999px;
-    background: #111113;
-    border: 1px solid var(--line);
-    gap: 2px;
-    flex-wrap: wrap;
-  }
-  .seg button {
-    height: 32px;
-    padding: 0 14px;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .seg button[aria-pressed="true"] {
-    background: var(--text);
-    color: #111113;
+  .kind {
+    width: 240px;
   }
   textarea {
     width: 100%;

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BlackBoxus</string>
+
+    <!-- Autofill in other apps -->
+    <string name="autofill_service_label">BlackBoxus</string>
+    <string name="autofill_offer">Fill with BlackBoxus</string>
+    <string name="autofill_title">Choose a login</string>
+    <string name="autofill_cancel">Cancel</string>
+    <string name="autofill_for_site">For %1$s</string>
+    <string name="autofill_for_app">Asked by the app %1$s</string>
+    <string name="autofill_app_warning">This isn\'t a browser, so BlackBoxus can\'t check which site this is for. Only fill a login that belongs to this app.</string>
+    <string name="autofill_search">Search logins</string>
+    <string name="autofill_loading">Looking for logins…</string>
+    <string name="autofill_locked">BlackBoxus is locked. Unlock it and you\'ll come straight back here to fill.</string>
+    <string name="autofill_open">Unlock BlackBoxus</string>
+    <string name="autofill_unlock_offer">Unlock BlackBoxus to fill</string>
+    <string name="autofill_no_username">No username</string>
+    <string name="autofill_more">%1$d more saved for this site</string>
+    <string name="autofill_filling">Filling…</string>
+    <string name="autofill_waiting">Waiting for you to unlock BlackBoxus…</string>
+    <string name="autofill_none_for_site">No logins saved for %1$s.</string>
+    <string name="autofill_none">No logins with a password yet.</string>
+    <string name="autofill_no_results">No logins match.</string>
+    <string name="autofill_nothing">This login has nothing to fill into these fields.</string>
+
+    <!-- Saving a login typed into another app -->
+    <string name="save_title">Save to BlackBoxus?</string>
+    <string name="save_for_site">You signed in to %1$s.</string>
+    <string name="save_for_app">You signed in to the app %1$s.</string>
+    <string name="save_name">Name</string>
+    <string name="save_username">Username</string>
+    <string name="save_password">Password · %1$d characters, hidden</string>
+    <string name="save_explain">It\'s encrypted on this phone before it\'s stored or synced. If you already have this login, its password is updated instead.</string>
+    <string name="save_button">Save</string>
+    <string name="save_not_now">Not now</string>
+    <string name="save_saving">Saving…</string>
+    <string name="save_saved">Saved to %1$s.</string>
+    <string name="save_updated">Password updated in %1$s.</string>
+    <string name="save_locked">BlackBoxus is locked. Unlock it and you\'ll come straight back here, and it saves by itself.</string>
+    <string name="save_failed">Couldn\'t save: %1$s</string>
+    <string name="save_expired">This sign-in is too old to save now. Sign in again to be asked again.</string>
+</resources>

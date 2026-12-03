@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "../../components/Icon.svelte";
+  import Select from "../../components/Select.svelte";
   import NewPasswordFields from "../../components/NewPasswordFields.svelte";
   import PasswordField from "../../components/PasswordField.svelte";
   import DeleteAccountSetting from "./DeleteAccountSetting.svelte";
@@ -48,7 +49,7 @@
   } = $props();
   const w = $derived(unlockWords(status));
 
-  const CHOICES = [1, 5, 10, 15, 30, 60];
+  const CHOICES = [1, 5, 10, 15, 30, 60].map((m) => [m, m === 60 ? "1 hour" : m === 1 ? "1 minute" : `${m} minutes`] as const);
 
   let busy = $state(false);
   let error = $state("");
@@ -264,15 +265,8 @@
         <span class="name"><Icon name="lock" size={18} />Lock after</span>
         <span class="small">Your vaults lock when you haven't used BlackBoxus for this long.</span>
       </div>
-      <div class="seg" role="group" aria-label="Lock after">
-        {#each CHOICES as minutes (minutes)}
-          <button
-            type="button"
-            aria-pressed={autoLock === minutes}
-            onclick={() => chooseAutoLock(minutes)}
-            >{minutes === 60 ? "1 hour" : `${minutes} min`}</button
-          >
-        {/each}
+      <div class="pick">
+        <Select id="lock-after" label="Lock after" value={autoLock} options={CHOICES} onchange={chooseAutoLock} />
       </div>
     </div>
 
@@ -571,29 +565,8 @@
     gap: 14px;
     width: 100%;
   }
-  .seg {
-    display: inline-flex;
-    padding: 4px;
-    border-radius: 999px;
-    background: #111113;
-    border: 1px solid var(--line);
-    gap: 2px;
-    flex-wrap: wrap;
-  }
-  .seg button {
-    height: 32px;
-    padding: 0 14px;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .seg button[aria-pressed="true"] {
-    background: var(--text);
-    color: #111113;
+  .pick {
+    width: 200px;
   }
   .switch input {
     appearance: none;

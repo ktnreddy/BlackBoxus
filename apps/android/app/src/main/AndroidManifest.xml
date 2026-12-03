@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Talking to the BlackBoxus server. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Scanning a one-time code's QR code, only when asked. The pictures
+         stay on the phone and aren't kept. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Installing updates the app downloaded and checked itself. Android
+         asks the person each time, and only installs an APK signed with
+         this app's key. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- No backups: the vault copies on this phone are encrypted with keys
+         kept in the Keystore, which are never backed up, so a restored copy
+         could not be opened. Vaults come back from the server instead. -->
+    <application
+        android:name=".BlackBoxusApp"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.BlackBoxus"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:usesCleartextTraffic="${usesCleartextTraffic}"
+        android:enableOnBackInvokedCallback="true">
+        <activity
+            android:name=".MainActivity"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Autofill in other apps. Only Android can bind the service, and the
+             picker and save screens can't be started by other apps. -->
+        <service
+            android:name=".autofill.BlackBoxusAutofillService"
+            android:label="@string/autofill_service_label"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_service" />
+        </service>
+        <activity
+            android:name=".autofill.AutofillPickerActivity"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="false" />
+        <!-- Confirms saving a login typed into another app, as a sheet over it. -->
+        <activity
+            android:name=".autofill.AutofillSaveActivity"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="false" />
+
+        <!-- Android's answers about installing an update. -->
+        <receiver android:name=".update.InstallResult" android:exported="false" />
+    </application>
+</manifest>

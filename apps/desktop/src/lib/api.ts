@@ -890,6 +890,15 @@ const UPDATE_KEY = "blackboxus.update-check";
  * Checks for a newer version at most once a day, remembering the answer on
  * this device. Never throws: a failed check just finds nothing.
  */
+/**
+ * Downloads, checks and runs the newest version itself, where this app
+ * can (Windows, the Linux AppImage); the app then closes. False when it can't, and the
+ * download page should open instead.
+ */
+export function installUpdate(): Promise<boolean> {
+  return invoke<boolean>("install_update");
+}
+
 export async function dailyUpdateCheck(): Promise<string | null> {
   let kept: { at: number; version: string | null } | null = null;
   try {

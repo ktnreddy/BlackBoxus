@@ -108,6 +108,14 @@ fn api(env: &Env) -> Result<&'static Api, ApiError> {
 #[event(fetch)]
 async fn fetch(mut req: Request, env: Env, _ctx: Context) -> worker::Result<Response> {
     let now = Date::now().as_millis();
+    // Update files, passed through from the latest GitHub release so the
+    // apps never contact GitHub themselves. Their signature is checked by
+    // the apps, so nothing here needs trusting.
+    if req.method() == Method::Get
+        && let Some(name) = req.path().strip_prefix("/v1/update/").map(str::to_owned)
+    {
+        return update_file(&name).await;
+    }
     let outcome = if req.path() == "/v1/notifications" {
         match notifications(&req, &env, now).await {
             Ok(upgraded) => return Ok(upgraded),
@@ -2071,6 +2079,55 @@ async fn feedback(req: &mut Request, db: &D1Database, ip: &str, now: u64) -> Ans
     )
     .await?;
     Ok("{}".into())
+}
+
+/// The files the apps may fetch through `/v1/update/`.
+const UPDATE_FILES: &[&str] = &[
+    "latest.json",
+    "latest.json.sig",
+    "BlackBoxus-android-arm64.apk",
+    "BlackBoxus-windows-x64-setup.exe",
+    "BlackBoxus-linux-x86_64.AppImage",
+];
+
+/// `GET /v1/update/{name}`: one file of the latest release, streamed from
+/// GitHub. Anything not in [`UPDATE_FILES`] is not found.
+async fn update_file(name: &str) -> worker::Result<Response> {
+    let not_found = || {
+        let (status, body, _) = parts(Err(ApiError::NotFound));
+        Ok(Response::builder()
+            .with_status(status)
+            .fixed(body.into_bytes()))
+    };
+    if !UPDATE_FILES.contains(&name) {
+        return not_found();
+    }
+    let headers = Headers::new();
+    headers.set("User-Agent", "BlackBoxus-server")?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get).with_headers(headers);
+    let request = Request::new_with_init(
+        &format!("https://github.com/ktnreddy/BlackBoxus/releases/latest/download/{name}"),
+        &init,
+    )?;
+    let mut upstream = worker::Fetch::Request(request).send().await?;
+    if upstream.status_code() != 200 {
+        return not_found();
+    }
+    let mut builder = Response::builder()
+        .with_status(200)
+        .with_header("Content-Type", "application/octet-stream")?
+        .with_header("Cache-Control", "no-store")?;
+    for (k, v) in http::SECURITY_HEADERS {
+        builder = builder.with_header(k, v)?;
+    }
+    if let Some(length) = upstream.headers().get("Content-Length")? {
+        builder = builder.with_header("Content-Length", &length)?;
+    }
+    match upstream.stream() {
+        Ok(body) => Ok(builder.from_stream(body)?),
+        Err(_) => not_found(),
+    }
 }
 
 /// How long the latest version is kept before GitHub is asked again.

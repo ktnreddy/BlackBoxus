@@ -1,0 +1,35 @@
+# The iPhone and iPad app's Xcode project, generated with XcodeGen
+# (`xcodegen generate` here), so only this file is kept, not the project.
+name: BlackBoxus
+options:
+  bundleIdPrefix: io.github.ktnreddy
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3000"
+    DEVELOPMENT_TEAM: ""
+targets:
+  BlackBoxus:
+    type: application
+    platform: iOS
+    sources:
+      - path: BlackBoxus
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.ktnreddy.blackboxus
+        INFOPLIST_FILE: BlackBoxus/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_OBJC_BRIDGING_HEADER: BlackBoxus/Bridge.h
+        HEADER_SEARCH_PATHS: $(PROJECT_DIR)/bridge/include
+        LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/build/rust/$(PLATFORM_NAME)
+        OTHER_LDFLAGS: -lblackboxus
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    preBuildScripts:
+      - name: Build the Rust core
+        script: bash "$PROJECT_DIR/build-rust.sh"
+        basedOnDependencyAnalysis: false

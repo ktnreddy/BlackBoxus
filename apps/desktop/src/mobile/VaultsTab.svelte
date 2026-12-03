@@ -65,7 +65,7 @@
     [...new Set(active.flatMap((i) => i.tags))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
   );
   const filters = $derived([
-    { id: "all", label: "All" },
+    { id: "all", label: "All items" },
     ...(active.some((i) => i.favorite) ? [{ id: "favorite", label: "Favourites" }] : []),
     { id: "login", label: "Logins" },
     { id: "card", label: "Cards" },
@@ -181,12 +181,24 @@
       bind:value={query}
     />
   </label>
-  <div class="chips" role="group" aria-label="Show">
-    {#each filters as f (f.id)}
-      <button type="button" class="chip" class:on={filter === f.id} aria-pressed={filter === f.id} onclick={() => (filter = f.id)}>
-        {f.label}
-      </button>
-    {/each}
+  <div class="picks">
+    <label class="pick show" class:on={filter !== "all"}>
+      <span class="sr">Show</span>
+      <span class="pv">{filters.find((f) => f.id === filter)?.label ?? "All items"}</span>
+      <Icon name="down" size={16} />
+      <select bind:value={filter}>
+        {#each filters as f (f.id)}<option value={f.id}>{f.label}</option>{/each}
+      </select>
+    </label>
+    <label class="pick">
+      <span class="sr">Sort</span>
+      <span class="pv">{sort === "name" ? "A–Z" : "Recent"}</span>
+      <Icon name="down" size={16} />
+      <select bind:value={sort}>
+        <option value="recent">Recent</option>
+        <option value="name">A–Z</option>
+      </select>
+    </label>
   </div>
 </header>
 
@@ -258,17 +270,6 @@
   {/if}
 
   {#if shown.length > 0}
-    <div class="labelrow">
-      <p class="label">{query.trim() ? "Matches" : sort === "name" ? "By name" : "Recently changed"}</p>
-      <button
-        type="button"
-        class="sortby"
-        aria-label={sort === "name" ? "Sort by recently changed" : "Sort by name"}
-        onclick={() => (sort = sort === "name" ? "recent" : "name")}
-      >
-        {sort === "name" ? "Sort: A–Z" : "Sort: Recent"}
-      </button>
-    </div>
     {#each shown as item (item.id)}
       <div
         class="row"
@@ -399,18 +400,6 @@
       transform: rotate(360deg);
     }
   }
-  .labelrow {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .sortby {
-    border: 0;
-    background: none;
-    color: #a1a1aa;
-    font: 500 13px "DM Sans Variable", sans-serif;
-    padding: 8px 4px;
-  }
   .fav {
     color: #ff6a1a;
     margin-right: 6px;
@@ -438,6 +427,49 @@
     place-items: center;
     color: #d4d4d8;
   }
+  .picks {
+    display: flex;
+    gap: 10px;
+  }
+  .pick {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 44px;
+    padding: 0 14px 0 16px;
+    border-radius: 22px;
+    border: 1px solid #2a2a2e;
+    background: #151517;
+    color: #d4d4d8;
+    font: 500 15px "DM Sans Variable", sans-serif;
+  }
+  .pick.on {
+    border-color: rgba(255, 106, 26, 0.38);
+    background: rgba(255, 106, 26, 0.1);
+    color: #ffb27f;
+  }
+  .pick.show {
+    flex: 1;
+    min-width: 0;
+  }
+  .pick .pv {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pick :global(svg) {
+    flex: none;
+    color: #a1a1aa;
+  }
+  .pick select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+  }
   .search {
     display: flex;
     align-items: center;
@@ -462,31 +494,6 @@
     font: 400 16px "DM Sans Variable", sans-serif;
     text-overflow: ellipsis;
   }
-  .chips {
-    display: flex;
-    gap: 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .chip {
-    flex: none;
-    min-height: 36px;
-    padding: 0 16px;
-    border-radius: 18px;
-    border: 1px solid #2a2a2e;
-    background: none;
-    color: #d4d4d8;
-    font: 500 14px "DM Sans Variable", sans-serif;
-    padding-top: 6px;
-    padding-bottom: 6px;
-    line-height: 1.2;
-    white-space: nowrap;
-  }
-  .chip.on {
-    border: 0;
-    background: #ff6a1a;
-    color: #140800;
-  }
   .list {
     flex: 1;
     overflow-y: auto;
@@ -498,11 +505,6 @@
   }
   .list > * {
     flex-shrink: 0;
-  }
-  .label {
-    margin: 8px 8px 6px;
-    font-size: 13px;
-    color: #a1a1aa;
   }
   .row {
     display: flex;

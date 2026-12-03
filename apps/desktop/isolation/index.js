@@ -20,6 +20,7 @@ const COMMANDS = new Set([
   "empty_trash",
   "list_devices",
   "check_for_update",
+  "install_update",
   "open_site_page",
   "send_feedback",
   "delete_account",

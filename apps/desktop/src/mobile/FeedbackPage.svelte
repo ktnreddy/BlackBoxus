@@ -2,18 +2,19 @@
   /** Settings › Send feedback (spec section 12.6). Sent without the
    *  account's session, so it isn't linked to the account. */
   import Page from "./Page.svelte";
+  import PickRow from "./PickRow.svelte";
   import { errorMessage, sendFeedback } from "../lib/api";
 
   let { onnotice, ondone }: { onnotice: (text: string) => void; ondone: () => void } = $props();
 
   const KINDS = [
-    { id: "problem", label: "Something's wrong" },
-    { id: "idea", label: "An idea" },
-    { id: "other", label: "Something else" },
+    ["problem", "Something's wrong"],
+    ["idea", "An idea"],
+    ["other", "Something else"],
   ] as const;
   const MAX = 4000;
 
-  let kind = $state<(typeof KINDS)[number]["id"]>("problem");
+  let kind = $state<(typeof KINDS)[number][0]>("problem");
   let message = $state("");
   let error = $state("");
   let busy = $state(false);
@@ -40,11 +41,7 @@
     Tell us what's wrong or what you'd like. It's sent with only the app's version and platform, not
     your account. Never include a password, your Secret Key or anything from your vaults.
   </p>
-  <div class="fb-kinds" role="group" aria-label="What it's about">
-    {#each KINDS as k (k.id)}
-      <button type="button" class="m-chip" aria-pressed={kind === k.id} onclick={() => (kind = k.id)}>{k.label}</button>
-    {/each}
-  </div>
+  <div class="fb-kind"><PickRow label="About" bind:value={kind} options={KINDS} disabled={busy} /></div>
   <label class="m-label" for="fb-text">Your feedback</label>
   <textarea
     id="fb-text"
@@ -62,14 +59,8 @@
 </Page>
 
 <style>
-  .fb-kinds {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+  .fb-kind {
     margin: 4px 0 20px;
-  }
-  .fb-kinds .m-chip {
-    padding: 0 16px;
   }
   .fb-text {
     width: 100%;

@@ -1,7 +1,7 @@
 name: Apple
 
-# Builds the Mac app (.dmg) and checks the iPhone app builds and starts in
-# the iOS Simulator, taking screenshots on a few iPhones and an iPad.
+# Builds the Mac app (.dmg) and the native iPhone and iPad app (apps/ios),
+# which it starts in the iOS Simulator to take pictures of each screen.
 #
 # macOS runners cost about ten times Linux ones against the monthly Actions
 # allowance, so this runs only when started by hand (Actions > Apple > Run
@@ -14,9 +14,11 @@ name: Apple
 
 on:
   push:
-    branches: [main]
+    # check-0.3 is where changes are tried on GitHub before main.
+    branches: [main, check-0.3]
     paths:
       - ".github/workflows/apple.yml"
+      - "apps/ios/**"
   workflow_dispatch:
     inputs:
       build:
@@ -68,10 +70,10 @@ jobs:
         working-directory: .
         env:
           RUSTFLAGS: -D warnings
-        run: cargo clippy -p blackboxus-desktop --all-targets --locked
+        run: cargo clippy -p app-core -p blackboxus-desktop --all-targets --locked
       - name: Tests (macOS)
         working-directory: .
-        run: cargo test -p blackboxus-desktop --locked
+        run: cargo test -p app-core -p blackboxus-desktop --locked
       # Apple silicon only; Intel Macs would need a second build.
       - name: Build the .dmg
         run: npx tauri build --ci --bundles app,dmg -- --locked
@@ -85,11 +87,11 @@ jobs:
   iphone:
     name: iPhone app (Simulator)
     if: github.event_name == 'push' || inputs.build != 'mac'
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 75
     defaults:
       run:
-        working-directory: apps/desktop
+        working-directory: apps/ios
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,79 +103,81 @@ jobs:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: desktop-ios
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
+          key: ios-native
       - name: Install build tools
         run: |
-          npm ci --no-audit --no-fund
           brew install xcodegen
-      - name: Build the screens
-        run: npm run build
+          xcodebuild -version
       - name: Clippy (iOS)
         working-directory: .
         env:
           RUSTFLAGS: -D warnings
-        run: cargo clippy -p blackboxus-desktop --lib --target aarch64-apple-ios --locked
-      # The Xcode project is generated here each time from tauri.conf.json,
-      # Info.ios.plist and icons/ios, so nothing Apple-specific is kept in
-      # the repository until the app is signed and shipped.
+        run: cargo clippy -p app-core -p app-bridge -p blackboxus-ios --lib --target aarch64-apple-ios --locked
+      # The Xcode project is generated from project.yml each time.
       - name: Generate the Xcode project
-        run: npx tauri ios init --ci
-      # Through the Tauri CLI: Xcode's build phase calls back into it to
-      # build the Rust code, so plain xcodebuild can't build the app.
+        run: xcodegen generate
       - name: Build for the Simulator
         run: |
-          npx tauri ios build --ci --debug --target aarch64-sim --no-sign
-          app=$(find src-tauri/gen/apple/build -maxdepth 3 -name '*.app' -type d | head -1)
-          [ -n "$app" ] || { echo "::error::No .app was built"; exit 1; }
-          echo "Built $app"
+          set -o pipefail
+          xcodebuild -project BlackBoxus.xcodeproj -scheme BlackBoxus -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: .*BlackBoxus/|BUILD" || true
+          app=$(find build/dd/Build/Products -maxdepth 2 -name 'BlackBoxus.app' -type d | head -1)
+          if [ -z "$app" ]; then
+            # Each compile error as an annotation, readable on the run's page.
+            grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u | head -60 | while IFS= read -r line; do
+              echo "::error::${line//$PWD\//}"
+            done
+            echo "::error::No .app was built"
+            exit 1
+          fi
           echo "APP=$PWD/$app" >> "$GITHUB_ENV"
-      # Starts the app on a few devices and takes a screenshot of each, to
-      # check the screens around the notch, Dynamic Island and home
-      # indicator, and on the iPad.
+      # Each screen with made-up data (-BBPreview), on a standard iPhone and
+      # an iPad, then again with Increase Contrast on, which makes Liquid
+      # Glass more solid.
       - name: Screenshots in the Simulator
         run: |
           mkdir -p "$RUNNER_TEMP/shots"
-          bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
-          # The runner's simulators change with each Xcode, so pick by kind:
-          # the smallest iPhone (an SE, mini or "e" model), a standard iPhone,
-          # a Pro Max and an iPad, whatever their exact names.
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
           python3 - "$RUNNER_TEMP/devices.json" > "$RUNNER_TEMP/picked.txt" <<'PY'
           import json, re, sys
           devices = [d for r in json.load(open(sys.argv[1]))["devices"].values() for d in r]
           names = {d["name"]: d["udid"] for d in devices}
-          phones = sorted(n for n in names if n.startswith("iPhone"))
-          def first(test):
-              return next((n for n in reversed(phones) if test(n)), None)
-          picks = [
-              first(lambda n: "SE" in n) or first(lambda n: "mini" in n)
-              or first(lambda n: re.fullmatch(r"iPhone \d+e", n) is not None),
-              first(lambda n: re.fullmatch(r"iPhone \d+", n) is not None),
-              first(lambda n: n.endswith("Pro Max")),
-              next((n for n in sorted(names, reverse=True) if n.startswith("iPad Air") or n.startswith("iPad (")), None),
-          ]
-          for n in dict.fromkeys(p for p in picks if p):
+          phones = sorted(n for n in names if re.fullmatch(r"iPhone \d+( Pro)?", n))
+          pads = sorted(n for n in names if n.startswith("iPad Air") or n.startswith("iPad Pro"))
+          for n in [p for p in (phones[-1:] + pads[-1:])]:
               print(f"{names[n]}\t{n}")
           PY
           cat "$RUNNER_TEMP/picked.txt"
+          screens="welcome signin unlock kit faceid vaults offline item edit generator security settings devices members"
           while IFS=$'\t' read -r id device; do
             xcrun simctl boot "$id" || true
             xcrun simctl bootstatus "$id" -b
             xcrun simctl install "$id" "$APP"
-            xcrun simctl launch "$id" "$bundle"
-            sleep 15
-            xcrun simctl io "$id" screenshot "$RUNNER_TEMP/shots/${device// /-}.png"
+            for contrast in disabled enabled; do
+              xcrun simctl ui "$id" increase_contrast "$contrast" || true
+              for s in $screens; do
+                xcrun simctl terminate "$id" io.github.ktnreddy.blackboxus 2>/dev/null || true
+                xcrun simctl launch "$id" io.github.ktnreddy.blackboxus -BBPreview "$s"
+                sleep 4
+                suffix=""; [ "$contrast" = enabled ] && suffix="-contrast"
+                xcrun simctl io "$id" screenshot "$RUNNER_TEMP/shots/${device// /-}-$s$suffix.png"
+              done
+              # On the iPad, the default look only.
+              case "$device" in iPad*) break ;; esac
+            done
             xcrun simctl shutdown "$id" || true
           done < "$RUNNER_TEMP/picked.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: blackboxus-ios-simulator-screenshots
+          name: blackboxus-ios-screenshots
           path: ${{ runner.temp }}/shots/*.png
           if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: blackboxus-ios-build-log
+          path: ${{ runner.temp }}/build.log
           retention-days: 14

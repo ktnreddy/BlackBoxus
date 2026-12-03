@@ -20,6 +20,7 @@
     "allow-empty-trash",
     "allow-list-devices",
     "allow-check-for-update",
+    "allow-install-update",
     "allow-open-site-page",
     "allow-send-feedback",
     "allow-delete-account",

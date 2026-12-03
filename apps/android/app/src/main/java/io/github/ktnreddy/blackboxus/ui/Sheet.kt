@@ -1,0 +1,139 @@
+package io.github.ktnreddy.blackboxus.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * `Sheet.svelte`: Android's own bottom sheet (drag to close, back closes
+ * it), in the app's panel colour.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Sheet(onClose: () -> Unit, gap: Dp = 8.dp, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Palette.panel,
+        contentColor = Palette.text,
+        scrimColor = Color(0x99000000),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Palette.line) },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(start = 12.dp, end = 12.dp, bottom = 16.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(gap),
+            content = content,
+        )
+    }
+}
+
+/** `.act`: one action in a sheet, with its icon. */
+@Composable
+fun SheetAction(
+    text: String,
+    icon: AppIcon,
+    onClick: () -> Unit,
+    accent: Boolean = false,
+    danger: Boolean = false,
+    enabled: Boolean = true,
+    note: String? = null,
+) {
+    val color = if (danger) Colors.errorText else Palette.text
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        AppIconView(
+            icon, size = 22.dp, weight = 1.8f,
+            tint = when {
+                danger -> Colors.errorText
+                accent -> Palette.accent
+                else -> Palette.soft
+            },
+        )
+        Text(
+            text, style = Type.body.copy(color = if (enabled) color else Palette.dim),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        if (note != null) Text(note, style = Type.small)
+    }
+}
+
+/** `.toast`: a white note near the bottom, for a few seconds. */
+@Composable
+fun Toast(text: String, low: Boolean, modifier: Modifier = Modifier) {
+    AnimatedVisibility(
+        visible = text.isNotEmpty(),
+        enter = slideInVertically { it / 2 } + fadeIn(),
+        exit = slideOutVertically { it / 2 } + fadeOut(),
+        modifier = modifier,
+    ) {
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = if (low) 28.dp else 96.dp).navigationBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.text)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIconView(AppIcon.Check, size = 18.dp, tint = Palette.bg)
+                Text(text, style = Type.toast)
+            }
+        }
+    }
+}
+
+/** A small square badge for a vault or item: a letter in its tint, or an icon. */
+@Composable
+fun LetterBadge(name: String, size: Dp = 44.dp, icon: AppIcon? = null, radius: Dp = 12.dp) {
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(radius)).background(Palette.panel2),
+        contentAlignment = Alignment.Center,
+    ) {
+        val tint = tintFor(name)
+        if (icon != null) {
+            AppIconView(icon, size = 20.dp, tint = tint)
+        } else {
+            Text(
+                name.firstOrNull()?.uppercase() ?: "?",
+                style = Type.rowMain.copy(fontSize = if (size >= 48.dp) 18.sp else 17.sp, color = tint, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+            )
+        }
+    }
+}

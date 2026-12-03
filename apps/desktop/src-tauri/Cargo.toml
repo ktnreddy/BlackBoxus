@@ -21,41 +21,21 @@ path = "src/main.rs"
 tauri-build = { version = "2.8.0", features = ["isolation"] }
 
 [dependencies]
-client-core = { version = "0.3.0", path = "../../../crates/client-core" }
-csv = "1.4.0"
+app-core = { version = "0.3.0", path = "../../../crates/app-core" }
 getrandom = "0.4.3"
 hkdf = "0.13.0"
-hmac = "0.13.0"
-keyring-core = "1.0.1"
-# The Public Suffix List, to match logins to sites (browser extension and
-# Android autofill).
-psl = "2.1.253"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha1 = "0.11.0"
 sha2 = "0.11.1"
 tauri = { version = "2.13.0", features = ["isolation"] }
 tauri-plugin-dialog = "2.8.4"
 # Opens an item's website in the browser; called only from Rust.
 tauri-plugin-opener = "2.7.2"
-thiserror = "2"
-# HTTPS with rustls and Mozilla's root certificates; no system TLS library.
-ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
-# The server's "something changed" hints, over the same rustls stack.
+# Reading the sites the browser extension asks about.
 url = "2.5.8"
-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 vault-core = { version = "0.3.0", path = "../../../crates/vault-core" }
 wire = { version = "0.3.0", path = "../../../crates/wire" }
 zeroize = { version = "1.9", features = ["serde"] }
-zxcvbn = "3.1.1"
-# Reading KeePass (.kdbx) and 1Password (.1pux) files to import.
-aes = "0.9.4"
-cbc = { version = "0.2.1", features = ["zeroize", "alloc"] }
-chacha20 = "0.10.2"
-salsa20 = "0.11.0"
-argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
-flate2 = "1.1.11"
-quick-xml = "0.42.0"
 
 # The browser extension, the system clipboard and single-instance launches
 # exist only on desktops.
@@ -86,27 +66,11 @@ tauri-plugin-barcode-scanner = "2.5.3"
 # Android the Keystore key that works only after a strong biometric check.
 tauri-plugin-biometric = "2.5.0"
 
-[target.'cfg(target_os = "android")'.dependencies]
-# Android's Keystore, which holds the key that encrypts stored entries.
-android-native-keyring-store = "1.0.0"
-
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
-# Touch ID and Face ID unlock: a keychain item the system releases only
-# after a biometric check with the fingers or face enrolled now.
-security-framework = { version = "3.7", features = ["OSX_10_15"] }
-
-[target.'cfg(target_os = "ios")'.dependencies]
-# The iPhone's keychain.
-apple-native-keyring-store = { version = "1.0.2", features = ["protected"] }
-
 [target.'cfg(windows)'.dependencies]
 # Where each browser finds the native messaging host.
 windows-registry = "0.100.0"
 # The access list of the named pipe to the native messaging host.
 widestring = "1.2"
-# The Windows Credential Manager, which encrypts entries for the signed-in
-# Windows user.
-windows-native-keyring-store = { version = "1.1.0", default-features = false }
 # Windows Hello, through its key credentials held in the TPM.
 windows = { version = "0.62.2", features = [
   "Foundation",
@@ -114,14 +78,6 @@ windows = { version = "0.62.2", features = [
   "Security_Cryptography",
   "Storage_Streams",
 ] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-# The desktop's Secret Service (GNOME Keyring, KWallet), over D-Bus in Rust.
-zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-# The macOS keychain.
-apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
 
 [lints]
 workspace = true

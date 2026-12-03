@@ -299,7 +299,7 @@ Members who aren't owners can leave a vault. Writes then pause until an
 owner's app replaces the key, which it does by itself on its next sync.
 
 The key transparency log's public key is built into the app from
-`src-tauri/log-key.txt`. It is printed in the Deploy job's summary after
+`crates/app-core/log-key.txt`. It is printed in the Deploy job's summary after
 the server's first deploy; until it is filled in, vaults cannot be synced.
 
 The window never holds keys and never talks to the network. A master
@@ -411,7 +411,7 @@ of the real one; release builds ignore this setting:
 export BLACKBOXUS_API_URL=http://127.0.0.1:8787
 export BLACKBOXUS_LOG_KEY=<the local server's log key, from generate_secrets>
 npm run tauri dev
-cargo test -p blackboxus-desktop -- --ignored
+cargo test -p app-core -p blackboxus-desktop -- --ignored
 ```
 
 Tests keep the Secret Key in memory only. On Linux, the app uses the

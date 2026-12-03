@@ -1,0 +1,223 @@
+import Foundation
+
+// The shapes the Rust side answers with (app_core), read with snake_case
+// keys turned into camelCase. Fields the screens don't use are left out.
+
+struct AccountView: Codable, Hashable { var email: String }
+
+struct HelloStatus: Codable, Hashable {
+    var available = false
+    var enabled = false
+    var needsPassword = false
+    var setupNeeded = false
+    var kind = "face_id"
+}
+
+struct AppStatus: Codable, Hashable {
+    var version = ""
+    var account: AccountView?
+    var locked = true
+    var offline = false
+    var hello = HelloStatus()
+    var deletionCancelled = false
+}
+
+struct Rating: Codable, Hashable {
+    var score: Int
+    var label: String
+    var acceptable: Bool
+    var chars: Int = 0
+    var minChars: Int = 0
+    var hint: String?
+}
+
+struct KitView: Codable, Hashable {
+    var email: String
+    var server: String = ""
+    var secretKey: String
+    var recoveryKey: String?
+}
+
+struct Created: Codable { var status: AppStatus; var kit: KitView }
+
+struct VaultSummary: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var items = 0
+    var writable = false
+    var owner = false
+    var shared = false
+    var newer = 0
+}
+
+struct ItemSummary: Codable, Hashable, Identifiable {
+    var id: String
+    var type: String
+    var title: String
+    var subtitle = ""
+    var modifiedMs: Int64 = 0
+    var hasCode = false
+    var attachments = 0
+    var site: String?
+    var pending: String?
+    var favorite = false
+    var tags: [String] = []
+    var expires: String?
+    var trashedMs: Int64?
+    var archivedMs: Int64?
+}
+
+struct FieldView: Codable, Hashable {
+    var kind: String
+    var label = ""
+    var value: String?
+    var concealed = false
+}
+
+struct AttachmentView: Codable, Hashable { var name: String; var size: Int64 = 0 }
+
+struct ItemView: Codable, Hashable, Identifiable {
+    var id: String
+    var type: String
+    var title: String
+    var fields: [FieldView] = []
+    var createdMs: Int64 = 0
+    var modifiedMs: Int64 = 0
+    var favorite = false
+    var tags: [String] = []
+    var expires: String?
+    var trashedMs: Int64?
+    var archivedMs: Int64?
+    var passwordHistory: [Int64] = []
+    var attachments: [AttachmentView] = []
+}
+
+struct TotpCode: Codable, Hashable { var code: String; var period = 30; var remaining = 0 }
+struct Generated: Codable, Hashable { var password: String; var bits = 0; var label = "" }
+
+struct GrantView: Codable, Hashable {
+    var sharingId: String
+    var waitDays = 0
+    var stage = ""
+    var releaseAtMs: Int64?
+}
+
+struct Synced: Codable, Hashable {
+    var vaults: [VaultSummary] = []
+    var offline = false
+    var unknownKeys = false
+    var emergencyRequest: GrantView?
+    var waiting = 0
+    var conflicts = 0
+}
+
+struct VersionField: Codable, Hashable {
+    var index: Int
+    var kind: String
+    var label = ""
+    var value: String?
+    var concealed = false
+}
+
+struct Version: Codable, Hashable { var deleted = false; var changedMs: Int64 = 0; var fields: [VersionField] = [] }
+
+struct ConflictView: Codable, Hashable, Identifiable {
+    var vault: String
+    var item: String
+    var title = ""
+    var mine = Version()
+    var theirs = Version()
+    var id: String { vault + item }
+}
+
+struct PendingView: Codable { var waiting = 0; var conflicts: [ConflictView] = [] }
+struct Settings: Codable { var autoLockMinutes = 10 }
+
+struct Finding: Codable, Hashable, Identifiable {
+    var vault: String
+    var vaultName = ""
+    var item: String
+    var title: String
+    var subtitle = ""
+    var weak = false
+    var reused = 0
+    var leaked: Int64?
+    var due: String?
+    var overdue = false
+    var id: String { vault + item }
+}
+
+struct TwoStep: Codable, Hashable, Identifiable {
+    var vault: String
+    var item: String
+    var title: String
+    var site = ""
+    var id: String { vault + item }
+}
+
+struct Health: Codable, Hashable {
+    var logins = 0
+    var findings: [Finding] = []
+    var leaksChecked = false
+    var score = 0
+    var twoStep: [TwoStep] = []
+}
+
+struct DeviceView: Codable, Hashable, Identifiable {
+    var id: String
+    var label = ""
+    var signedInMs: Int64 = 0
+    var lastUsedMs: Int64 = 0
+    var current = false
+    var readOnly = false
+}
+
+struct ShareLinkView: Codable, Hashable, Identifiable {
+    var id: String
+    var createdMs: Int64 = 0
+    var expiresMs: Int64 = 0
+    var views = 0
+    var maxViews = 0
+}
+
+struct LookedUp: Codable, Hashable { var sharingId: String; var safetyNumber: [String] = [] }
+struct EmergencyView: Codable, Hashable { var contact: GrantView?; var received: [GrantView] = [] }
+struct MemberView: Codable, Hashable, Identifiable {
+    var sharingId: String
+    var role = "viewer"
+    var you = false
+    var id: String { sharingId }
+}
+struct NewVault: Codable { var id: String; var vaults: [VaultSummary] = [] }
+struct LinkMade: Codable, Hashable { var url: String; var expiresMs: Int64 = 0; var maxViews = 1 }
+
+struct ImportPreview: Codable, Hashable {
+    var source = ""
+    var logins = 0
+    var notes = 0
+    var others = 0
+    var skipped = 0
+    var folders = 0
+}
+
+struct ImportChosen: Codable {
+    var fileName = ""
+    var preview = ImportPreview()
+    var needsPassword = false
+    var passwordFor = ""
+}
+
+struct ImportProgress: Codable, Hashable {
+    var running = false
+    var done = 0
+    var total = 0
+    var waitingSeconds: Int64?
+    var error: String?
+    var finished = false
+}
+
+struct ExportDone: Codable { var vaults = 0; var items = 0; var leftOut = 0 }
+struct UpdateOffer: Codable { var version: String; var name = ""; var size: Int64 = 0 }
+
+/// A field as typed into the edit form.
+struct FieldInput { var kind: String; var label = ""; var value: String }

@@ -6,6 +6,10 @@ members = [
     "crates/server-worker",
     "crates/wire",
     "crates/client-core",
+    "crates/app-core",
+    "crates/app-bridge",
+    "apps/android/bridge",
+    "apps/ios/bridge",
     "apps/desktop/src-tauri",
 ]
 

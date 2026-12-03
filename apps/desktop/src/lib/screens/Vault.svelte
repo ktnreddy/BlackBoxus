@@ -5,6 +5,7 @@
   import StatusBar from "../components/StatusBar.svelte";
   import {
     dailyUpdateCheck,
+    installUpdate,
     denyEmergency,
     emptyTrash,
     errorMessage,
@@ -134,6 +135,8 @@
 
   // A newer published version, checked at most once a day.
   let newer = $state<string | null>(null);
+  /** Downloading and checking an update before it installs. */
+  let updating = $state(false);
   $effect(() => {
     dailyUpdateCheck().then((v) => (newer = v));
   });
@@ -716,10 +719,17 @@
       <button
         type="button"
         class="update-line small"
-        aria-label="BlackBoxus {newer} is available. Open the download page"
-        onclick={() => openSitePage("download").catch(() => {})}
+        aria-label="BlackBoxus {newer} is available. Update now"
+        disabled={updating}
+        onclick={async () => {
+          updating = true;
+          // Installs itself where it can; otherwise the download page.
+          const installed = await installUpdate().catch(() => false);
+          if (!installed) openSitePage("download").catch(() => {});
+          updating = false;
+        }}
       >
-        <Icon name="download" size={14} />Update to {newer}
+        <Icon name="download" size={14} />{updating ? "Downloading…" : `Update to ${newer}`}
       </button>
     {/if}
     <div class="side-foot">

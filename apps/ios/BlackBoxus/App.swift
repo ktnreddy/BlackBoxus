@@ -1,0 +1,125 @@
+import SwiftUI
+
+@main
+struct BlackBoxusApp: App {
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var model = AppModel()
+
+    var body: some Scene {
+        WindowGroup {
+            Root()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .tint(.bbAccent)
+                // The app switcher's snapshot shows no vault contents.
+                .overlay {
+                    if phase != .active && !Preview.isOn {
+                        ZStack {
+                            Color.bbBackground.ignoresSafeArea()
+                            Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(Color.bbAccent)
+                        }
+                    }
+                }
+        }
+        .onChange(of: phase) { _, now in
+            guard !Preview.isOn else { return }
+            Task {
+                // The Rust side locks or keeps the keys as "Lock after" says.
+                if now == .background { await Api.appLeft() }
+                if now == .active { await Api.appBack() }
+            }
+        }
+    }
+}
+
+/// The Emergency Kit on screen, held only until it's written down.
+struct KitShown: Equatable {
+    var kit: KitView
+    var step: String?
+    var again = false
+}
+
+/// Which screen the app is on, from the Rust side's status
+/// (`MobileApp.svelte`).
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var status: AppStatus?
+    @Published var failed: String?
+    @Published var kit: KitShown?
+    @Published var lockNotice = ""
+    /// Offer Face ID once, right after sign-up or sign-in.
+    @Published var offerFaceId = false
+    @Published var offerInSignup = false
+    /// Face ID was turned off because the enrolled faces changed.
+    @Published var faceIdChanged = false
+
+    init() {
+        if Preview.isOn {
+            Preview.setUp(self)
+            return
+        }
+        guard Core.start() else {
+            failed = "BlackBoxus couldn't start. Close it and open it again."
+            return
+        }
+        Task { await refresh() }
+    }
+
+    func refresh() async {
+        do { status = try await Api.status() } catch { failed = errorMessage(error) }
+    }
+
+    func created(_ c: Created, step: String?) {
+        kit = KitShown(kit: c.kit, step: step)
+        status = c.status
+    }
+
+    func signedIn(_ s: AppStatus) {
+        status = s
+        offerInSignup = false
+        offerFaceId = s.hello.available && !s.hello.enabled
+    }
+
+    func kitDone() {
+        let step = kit?.step
+        let again = kit?.again ?? false
+        kit = nil
+        if !again {
+            offerInSignup = step != nil
+            offerFaceId = (status?.hello.available ?? false) && !(status?.hello.enabled ?? true)
+        }
+    }
+
+    func changed(_ s: AppStatus, notice: String? = nil) {
+        lockNotice = notice ?? ""
+        status = s
+    }
+}
+
+struct Root: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Group {
+            if let failed = model.failed {
+                ContentUnavailableView("BlackBoxus couldn't start", systemImage: "exclamationmark.triangle", description: Text(failed))
+            } else if let status = model.status {
+                if let kit = model.kit {
+                    KitScreen(shown: kit) { model.kitDone() }
+                } else if status.account == nil {
+                    FirstRun()
+                } else if model.offerFaceId && !status.locked {
+                    FaceIdOffer()
+                } else if status.locked {
+                    UnlockScreen(status: status)
+                } else {
+                    MainScreen(status: status)
+                }
+            } else {
+                Color.bbBackground.ignoresSafeArea()
+            }
+        }
+        .animation(.smooth, value: model.status)
+        .background(Color.bbBackground.ignoresSafeArea())
+    }
+}

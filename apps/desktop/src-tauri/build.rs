@@ -18,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "empty_trash",
             "list_devices",
             "check_for_update",
+            "install_update",
             "open_site_page",
             "send_feedback",
             "delete_account",

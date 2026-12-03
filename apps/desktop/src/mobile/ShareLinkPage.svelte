@@ -2,6 +2,7 @@
   /** Sharing some fields of one item by link, with someone without BlackBoxus. */
   import Icon from "./Icon.svelte";
   import Page from "./Page.svelte";
+  import PickRow from "./PickRow.svelte";
   import {
     LINK_HOURS,
     LINK_VIEWS,
@@ -118,17 +119,9 @@
     {#if item.fields.some((f) => f.kind === "totp")}
       <p class="m-small">One-time codes can't be shared by link.</p>
     {/if}
-    <p class="m-label">Works for</p>
-    <div class="sl-seg" role="radiogroup" aria-label="Works for">
-      {#each LINK_HOURS as [h, text] (h)}
-        <button type="button" role="radio" aria-checked={hours === h} class:on={hours === h} onclick={() => (hours = h)}>{text}</button>
-      {/each}
-    </div>
-    <p class="m-label">Opens</p>
-    <div class="sl-seg" role="radiogroup" aria-label="Opens">
-      {#each LINK_VIEWS as [v, text] (v)}
-        <button type="button" role="radio" aria-checked={views === v} class:on={views === v} onclick={() => (views = v)}>{text}</button>
-      {/each}
+    <div class="sl-picks">
+      <PickRow label="Works for" bind:value={hours} options={LINK_HOURS} />
+      <PickRow label="Opens" bind:value={views} options={LINK_VIEWS} />
     </div>
   {/if}
   {#if error}<p class="m-error" role="alert">{error}</p>{/if}
@@ -168,25 +161,11 @@
     flex-direction: column;
     gap: 2px;
   }
-  .sl-seg {
+  .sl-picks {
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 18px;
-  }
-  .sl-seg button {
-    min-height: 44px;
-    padding: 0 16px;
-    border-radius: 22px;
-    border: 1px solid #2a2a2e;
-    background: none;
-    color: #d4d4d8;
-    font: 500 15px "DM Sans Variable", sans-serif;
-  }
-  .sl-seg button.on {
-    background: #f4f4f5;
-    color: #111113;
-    border-color: #f4f4f5;
+    flex-direction: column;
+    gap: 10px;
+    margin: 8px 0 18px;
   }
   .sl-link {
     padding: 16px;

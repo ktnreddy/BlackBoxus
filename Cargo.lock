@@ -103,6 +103,54 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "app-bridge"
+version = "0.3.0"
+dependencies = [
+ "app-core",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "app-core"
+version = "0.3.0"
+dependencies = [
+ "aes",
+ "android-native-keyring-store",
+ "apple-native-keyring-store",
+ "argon2",
+ "cbc",
+ "chacha20",
+ "client-core",
+ "csv",
+ "ed25519-dalek",
+ "flate2",
+ "getrandom 0.4.3",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "keyring-core",
+ "psl",
+ "quick-xml 0.42.0",
+ "salsa20",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tungstenite",
+ "ureq",
+ "url",
+ "vault-core",
+ "windows-native-keyring-store",
+ "wire",
+ "zbus-secret-service-keyring-store",
+ "zeroize",
+ "zxcvbn",
+]
+
+[[package]]
 name = "apple-native-keyring-store"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -408,33 +456,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "blackboxus-android"
+version = "0.3.0"
+dependencies = [
+ "app-bridge",
+ "app-core",
+ "jni",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "blackboxus-desktop"
 version = "0.3.0"
 dependencies = [
- "aes",
  "aes-gcm",
- "android-native-keyring-store",
- "apple-native-keyring-store",
+ "app-core",
  "arboard",
- "argon2",
- "cbc",
- "chacha20",
- "client-core",
- "csv",
- "flate2",
  "getrandom 0.4.3",
  "hkdf 0.13.0",
- "hmac 0.13.0",
  "interprocess",
- "keyring-core",
  "p256",
- "psl",
- "quick-xml 0.42.0",
- "salsa20",
- "security-framework",
  "serde",
  "serde_json",
- "sha1",
  "sha2 0.11.1",
  "tauri",
  "tauri-build",
@@ -445,19 +489,23 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
- "thiserror 2.0.21",
- "tungstenite",
- "ureq",
  "url",
  "vault-core",
  "widestring",
  "windows",
- "windows-native-keyring-store",
  "windows-registry",
  "wire",
- "zbus-secret-service-keyring-store",
  "zeroize",
- "zxcvbn",
+]
+
+[[package]]
+name = "blackboxus-ios"
+version = "0.3.0"
+dependencies = [
+ "app-bridge",
+ "app-core",
+ "serde_json",
+ "zeroize",
 ]
 
 [[package]]

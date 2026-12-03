@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "../../components/Icon.svelte";
+  import Select from "../../components/Select.svelte";
   import {
     copyText,
     errorMessage,
@@ -24,7 +25,12 @@
   let digits = $state(true);
   let symbols = $state(true);
   let words = $state(5);
-  let separator = $state("-");
+  const SEPARATORS = [
+    ["-", "Hyphen"],
+    [" ", "Space"],
+    [".", "Period"],
+  ] as const;
+  let separator = $state<string>("-");
   let capitalise = $state(true);
   let number = $state(true);
   let result = $state<Generated | null>(null);
@@ -160,15 +166,9 @@
           ><span>Add a number</span><input type="checkbox" role="switch" bind:checked={number} /></label
         >
         <div class="toggle">
-          <span id="sep-label">Separator</span>
-          <div class="seg" role="group" aria-labelledby="sep-label">
-            {#each [["-", "Hyphen"], [" ", "Space"], [".", "Period"]] as [value, text] (value)}
-              <button
-                type="button"
-                aria-pressed={separator === value}
-                onclick={() => (separator = value ?? "-")}>{text}</button
-              >
-            {/each}
+          <label for="separator">Separator</label>
+          <div class="pick">
+            <Select id="separator" bind:value={separator} options={SEPARATORS} />
           </div>
         </div>
       </div>
@@ -316,6 +316,9 @@
     width: 100%;
     margin: 0;
     accent-color: var(--accent);
+  }
+  .pick {
+    width: 160px;
   }
   .toggles {
     display: flex;
