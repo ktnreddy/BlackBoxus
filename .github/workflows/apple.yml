@@ -136,8 +136,13 @@ jobs:
       # an iPad, then again with Increase Contrast on, which makes Liquid
       # Glass more solid.
       - name: Screenshots in the Simulator
+        shell: bash
         run: |
+          set +e
           mkdir -p "$RUNNER_TEMP/shots"
+          # Reports what failed as annotations on the run's page.
+          note() { echo "::warning::$*"; }
+          try() { out=$("$@" 2>&1); code=$?; [ $code -eq 0 ] || note "$* failed ($code): $(echo "$out" | tail -3 | tr '\n' ' ')"; return $code; }
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
           python3 - "$RUNNER_TEMP/devices.json" > "$RUNNER_TEMP/picked.txt" <<'PY'
           import json, re, sys
@@ -148,26 +153,36 @@ jobs:
           for n in [p for p in (phones[-1:] + pads[-1:])]:
               print(f"{names[n]}\t{n}")
           PY
+          [ -s "$RUNNER_TEMP/picked.txt" ] || note "No iPhone or iPad simulator found: $(xcrun simctl list devices available | grep -E 'iPhone|iPad' | head -5 | tr '\n' ';')"
           cat "$RUNNER_TEMP/picked.txt"
           screens="welcome signin unlock kit faceid vaults offline item edit generator security settings devices members"
           while IFS=$'\t' read -r id device; do
-            xcrun simctl boot "$id" || true
-            xcrun simctl bootstatus "$id" -b
-            xcrun simctl install "$id" "$APP"
+            try xcrun simctl boot "$id"
+            try xcrun simctl bootstatus "$id" -b || continue
+            try xcrun simctl install "$id" "$APP" || continue
             for contrast in disabled enabled; do
-              xcrun simctl ui "$id" increase_contrast "$contrast" || true
+              xcrun simctl ui "$id" increase_contrast "$contrast" >/dev/null 2>&1 || note "Increase Contrast couldn't be set on $device"
               for s in $screens; do
-                xcrun simctl terminate "$id" io.github.ktnreddy.blackboxus 2>/dev/null || true
-                xcrun simctl launch "$id" io.github.ktnreddy.blackboxus -BBPreview "$s"
+                xcrun simctl terminate "$id" io.github.ktnreddy.blackboxus >/dev/null 2>&1
+                try xcrun simctl launch "$id" io.github.ktnreddy.blackboxus -BBPreview "$s"
                 sleep 4
+                xcrun simctl spawn "$id" launchctl list 2>/dev/null | grep -q io.github.ktnreddy.blackboxus || note "$device $s: the app isn't running after launch"
                 suffix=""; [ "$contrast" = enabled ] && suffix="-contrast"
-                xcrun simctl io "$id" screenshot "$RUNNER_TEMP/shots/${device// /-}-$s$suffix.png"
+                try xcrun simctl io "$id" screenshot "$RUNNER_TEMP/shots/${device// /-}-$s$suffix.png"
               done
               # On the iPad, the default look only.
               case "$device" in iPad*) break ;; esac
             done
-            xcrun simctl shutdown "$id" || true
+            xcrun simctl shutdown "$id" >/dev/null 2>&1
           done < "$RUNNER_TEMP/picked.txt"
+          # Crash reports, if the app crashed.
+          for f in ~/Library/Logs/DiagnosticReports/BlackBoxus*; do
+            [ -f "$f" ] || continue
+            note "Crash: $(grep -E '"exception"|"termination"|"asi"|"frames"' -m 6 "$f" | tr '\n' ' ' | cut -c1-900)"
+          done
+          n=$(ls "$RUNNER_TEMP/shots" | wc -l)
+          echo "::notice::$n screenshots taken"
+          [ "$n" -gt 0 ]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
