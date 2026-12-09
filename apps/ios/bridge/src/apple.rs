@@ -119,6 +119,8 @@ fn start(dir: PathBuf, platform: BBPlatform) -> Result<(), AppError> {
         DeviceUnlock::new(dir, Box::new(keys)),
     )
     .with_clipboard(Box::new(Clipboard(platform)));
+    // Changes show at once and are sent in the background.
+    state.outbox.enable();
     let _ = HOST.set(IosHost(Arc::new((state, platform))));
     Ok(())
 }
