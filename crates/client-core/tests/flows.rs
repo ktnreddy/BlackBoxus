@@ -152,6 +152,13 @@ impl Server {
                     kdf: kdf.into(),
                 })
             }
+            Route::EmailCheck => {
+                let r: http::EmailCheckRequest = http::parse_json(body.as_bytes())?;
+                let id = ClientIdentity::new(&r.email).unwrap();
+                json(&http::EmailCheckResponse {
+                    available: self.by_email(&id).is_none(),
+                })
+            }
             Route::RegisterStart => {
                 let r: http::RegisterStartRequest = http::parse_json(body.as_bytes())?;
                 let id = ClientIdentity::new(&r.email).unwrap();
@@ -745,6 +752,7 @@ impl Server {
             | Route::FilePiecePut(..)
             | Route::FilePieceGet(..)
             | Route::FileDelete(..)
+            | Route::VaultDelete(_)
             | Route::Email
             | Route::TwoStepCode
             | Route::TwoStepStatus
@@ -789,6 +797,21 @@ fn sign_in(
     let (finishing, req) = started.key_exchange(&server.send(&req))?;
     let (unlocking, req) = finishing.finished(&server.send(&req))?;
     unlocking.unlock(&server.send(&req))
+}
+
+#[test]
+fn a_taken_email_is_known_before_the_password() {
+    let mut server = Server::new();
+    let check = |server: &mut Server, email: &str| {
+        let req = client_core::signup::email_check_request(email).unwrap();
+        client_core::signup::email_available(&server.send(&req)).unwrap()
+    };
+    assert!(check(&mut server, "alice@example.com"));
+    sign_up(&mut server, "alice@example.com");
+    // Written another way, it's the same address.
+    assert!(!check(&mut server, " Alice@Example.com"));
+    assert!(check(&mut server, "bob@example.com"));
+    assert!(client_core::signup::email_check_request("not an email").is_err());
 }
 
 #[test]

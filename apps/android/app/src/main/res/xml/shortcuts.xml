@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shortcuts on the app's icon, as on iPhone. They open the app, which
+     asks to unlock first as always (ui/QuickActions.kt). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="generate"
+        android:enabled="true"
+        android:icon="@drawable/shortcut_generate"
+        android:shortcutShortLabel="@string/shortcut_generate">
+        <intent
+            android:action="io.github.ktnreddy.blackboxus.GENERATE"
+            android:targetPackage="io.github.ktnreddy.blackboxus"
+            android:targetClass="io.github.ktnreddy.blackboxus.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@drawable/shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="io.github.ktnreddy.blackboxus.SEARCH"
+            android:targetPackage="io.github.ktnreddy.blackboxus"
+            android:targetClass="io.github.ktnreddy.blackboxus.MainActivity" />
+    </shortcut>
+</shortcuts>

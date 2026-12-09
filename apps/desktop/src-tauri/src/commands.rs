@@ -879,6 +879,23 @@ pub(crate) async fn sign_out(app: AppHandle) -> Result<AppStatus, AppError> {
 /// with others first, refusing if it is the only owner of any, then
 /// removes the account from this device. Signing in again within the 7
 /// days cancels it. Returns when it will be deleted.
+/// Whether an account can be made with an address (sign-up, step 1).
+#[tauri::command]
+pub(crate) async fn email_available(app: AppHandle, email: String) -> Result<bool, AppError> {
+    blocking(app, move |state| api::email_available(state, email)).await
+}
+
+/// Deletes a vault for good, after the master password; returns the
+/// vaults left.
+#[tauri::command]
+pub(crate) async fn delete_vault(
+    app: AppHandle,
+    vault: String,
+    password: Zeroizing<String>,
+) -> Result<Vec<VaultSummary>, AppError> {
+    blocking(app, move |state| api::delete_vault(state, vault, password)).await
+}
+
 #[tauri::command]
 pub(crate) async fn delete_account(
     app: AppHandle,

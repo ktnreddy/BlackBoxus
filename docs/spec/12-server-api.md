@@ -72,6 +72,7 @@ Limits per email address apply equally to addresses without an account, so they 
 | Method and path | Request → response | Server checks |
 |---|---|---|
 | `POST /v1/prelogin` | `{email}` → `{salt, kdf: {m, t, p}}` | Canonical email (4.3). Unknown addresses get a stable fake salt and the default parameters (3.8). |
+| `POST /v1/register/check` | `{email}` → `{available}` | Whether an account can be made with the address (12.15). 10 per IP address per hour, 2,000 from everyone per day. |
 | `POST /v1/register/start` | `{email, request}` → `{response}` | OPAQUE registration request parses exactly (4.4). |
 | `POST /v1/register/finish` | `{email, salt, kdf, upload, signed_bundle, wrapped_key_set}` → `{account_id}` | KDF parameters within limits (3.4); upload parses exactly; bundle self-signature verifies (5.5) and is for key set version 1; wrapped key set is 175 bytes for version 1 and method 1 (5.4). Email address and account ID must be unused. Appends a key transparency leaf (9.2) atomically with the account. |
 | `POST /v1/login/start` | `{email, ke1}` → `{login_id, ke2}` | `KE1` parses exactly. Unknown addresses get a fake `KE2` (4.5). |
@@ -82,7 +83,7 @@ Limits per email address apply equally to addresses without an account, so they 
 | `POST /v1/feedback` | `{kind, message}` → `{}` | Feedback from the apps' Settings. `kind` is `problem`, `idea` or `other`; `message` is 1 to 4,000 characters after trimming, with no control characters other than line breaks and tabs. Sent without a session; the server stores only the kind, the message, the time and the app's platform and version from its User-Agent (as for `GET /v1/sessions`, 12.7), never an account, session or IP address. Limited to 5 an hour per IP address and 500 a day in all; kept for 180 days. |
 | `GET /v1/version` | → `{latest}` | The newest published version of the apps, such as `"0.3.0"`, or `null` if not known. The server asks GitHub's releases at most once an hour (every 10 minutes after a failure) and keeps the answer, so apps never contact GitHub themselves. Apps ask at most once a day and only say an update is available; they never download or install it. |
 
-`register/start` is answered for any address, so it does not reveal whether one is taken; only `register/finish` fails with `conflict`.
+`register/start` is answered for any address, so it does not reveal whether one is taken; `register/finish` fails with `conflict`, and `register/check` (12.15) says so up front.
 
 ## 12.7 Endpoints with a session
 
@@ -128,6 +129,7 @@ Limits per email address apply equally to addresses without an account, so they 
 | `PUT /v1/vaults/{id}/files/{file_id}/{n}` | `{data}` → `{}` | Piece `n`, base64url: exactly 256 KiB, or what's left for the last. Only the file's uploader, while an owner or editor. Sending a piece again changes nothing. |
 | `GET /v1/vaults/{id}/files/{file_id}/{n}` | → `{data}` | Piece `n`, for any member, once every piece is stored; `not_found` before. May be batched. |
 | `DELETE /v1/vaults/{id}/files/{file_id}` | → `{}` | Deletes the file. Owners and editors only. |
+| `DELETE /v1/vaults/{id}` | → `{}` | Session less than 5 minutes old. Deletes the vault for good (12.14). Its owner only, once no other account has access to it, or the answer is `conflict`. |
 | `GET /v1/sessions` | → `{sessions: [{id, device, created_ms, last_used_ms, current, read_only}, ...]}` | The account's sessions, most recently used first, at most 200. `id` is base64url of the hash the server keeps of the session token. `device` is set at sign-in from a BlackBoxus app's User-Agent (`BlackBoxus/{version} ({platform})`), keeping only the platform and version, such as `Android · BlackBoxus 0.3.0`; anything else is stored as empty. |
 | `GET /v1/sign-ins` | → `{sign_ins: [{id, device, created_ms}, ...]}` | The account's sessions marked as a new device, created in the last 30 days, still signed in and not this one; newest first, at most 20. `id` and `device` as for `GET /v1/sessions`. May be batched. |
 | `DELETE /v1/sessions/{id}` | → `{}` | Ends one of the account's sessions and closes its live connection. `not_found` if no session of this account has that id. |
@@ -144,7 +146,7 @@ Vaults stored before the server kept this state have it rebuilt from their log o
 
 ## 12.9 Security considerations
 
-- **Account enumeration.** `prelogin`, `login/start` and `recovery/start` answer unknown addresses exactly like real ones, and rate limits are per address whether or not it exists. `register/finish` necessarily reveals a taken address, but requires a full OPAQUE registration to reach.
+- **Account enumeration.** `prelogin`, `login/start` and `recovery/start` answer unknown addresses exactly like real ones, and rate limits are per address whether or not it exists. `register/finish` necessarily reveals a taken address, and `register/check` says it up front, under tight limits (12.15).
 - **Email ownership.** Version 1 does not verify email addresses, so anyone can register an address first. This blocks the owner from using that address, but gives no access to anything. A later version can add verification once the service has a way to send email.
 - **Stolen session token.** A session token lets its holder download encrypted data and append to logs, but not decrypt anything or forge signed entries. Short idle expiry limits the window.
 - **Denial of service.** A malicious server can always refuse service; clients SHOULD keep a local copy of the encrypted vault so users can still read it while the server is unavailable.
@@ -197,3 +199,21 @@ An account is deleted 7 days after it asks, so that a mistake, or someone else a
 What stays is public and tied only to the account's random ID: its key transparency leaves, as the log is append-only (Section 9), and its signed public key bundle, which members of vaults it was once in still need to verify the entries it signed there. Its lookups keep answering, with `deleted: true`.
 
 A vault someone else shares with it between the check in step 2 and the request is kept; only the account's own access to it goes.
+
+## 12.14 Deleting a vault
+
+An owner can delete a vault they are the only member of:
+
+1. The client syncs and checks that the account owns the vault, that no one else is in it, and that the account owns another vault, which logins saved from other apps go to. Others must be removed first (Section 7), so nobody loses what was shared with them without being told.
+2. The user enters the master password, and the client signs in again for a fresh session (12.4).
+3. It sends `DELETE /v1/vaults/{id}` with that session, then ends it. The server checks the role from the vault's rules and that `vault_access` lists no other account, and deletes the vault's items, files, log, rules, keys, shares and access in one batch.
+4. The client deletes its own copy of the vault and any changes still waiting to be sent to it.
+
+Nothing is kept for undoing: the person is told so before confirming. Share links made from its items are separate copies and expire as usual (Section 6.10).
+
+## 12.15 Checking an address before signing up
+
+At the first step of signing up, before a password is chosen, the client sends the address to `POST /v1/register/check`, and the server answers whether an account can be made with it. A taken address is then known at once, with a way to sign in instead.
+
+This tells whoever asks whether an address has an account, which helps someone who wants to aim fake BlackBoxus emails at its users. It is limited so that it can't be used to go through a list of addresses: 10 checks per IP address per hour and 2,000 from everyone together per day. When a limit is reached, or the client is offline, sign-up carries on without the answer, and `register/finish` still refuses a taken address. Once addresses are verified by email, sign-up will instead always say "check your email", and this request will be removed.
+

@@ -220,7 +220,7 @@ pub fn fresh_sign_in(
 /// minutes old, runs `job` with it, then ends that session. The server asks
 /// for this before changing how the account can be unlocked, so a stolen
 /// session token cannot.
-fn with_fresh_session<T>(
+pub(crate) fn with_fresh_session<T>(
     transport: &impl Transport,
     server: &ServerIdentity,
     email: &str,

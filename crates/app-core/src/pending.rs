@@ -1,5 +1,5 @@
-//! Changes made while offline, kept sealed on this device until the server
-//! can be reached again.
+//! Changes kept sealed on this device until they are sent: while offline,
+//! and, on phones, for a moment after each change ([`crate::outbox`]).
 //!
 //! A change is not a signed log entry: those are chained to the vault's
 //! latest entry, which may move on while this device is offline. Instead
@@ -232,6 +232,11 @@ impl Queue {
             .iter()
             .position(|c| c.vault == *vault && c.item == *item)?;
         Some(self.changes.remove(i))
+    }
+
+    /// Drops every change to one vault, when it's gone.
+    pub fn forget_vault(&mut self, vault: &VaultId) {
+        self.changes.retain(|c| c.vault != *vault);
     }
 
     /// Marks the change to one item as a conflict.

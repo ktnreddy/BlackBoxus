@@ -137,6 +137,12 @@ impl VaultFiles {
         write_atomically(&self.dir, &Self::vault_file(replica.vault_id()), &sealed)
     }
 
+    /// Deletes this device's copy of a vault.
+    fn remove(&self, id: &VaultId) {
+        // Best effort: a copy left behind no longer opens on the server.
+        let _ = fs::remove_file(self.dir.join(Self::vault_file(id)));
+    }
+
     fn load_accepted(&self) -> BTreeSet<String> {
         fs::read_to_string(self.dir.join("accepted-shares.json"))
             .ok()
@@ -490,6 +496,13 @@ impl Vaults {
         self.save_queue(unlocked)
     }
 
+    /// Whether a change to the item is waiting here.
+    pub fn has_waiting(&self, id: &VaultId, item_id: &ItemId) -> bool {
+        self.queue
+            .as_ref()
+            .is_some_and(|q| q.get(id, item_id).is_some())
+    }
+
     /// "new", "edited", "deleted" or "conflict" for an item with a change
     /// waiting, for the item list.
     pub fn pending_kind(&self, id: &VaultId, item_id: &ItemId) -> Option<&'static str> {
@@ -545,6 +558,21 @@ impl Vaults {
         Ok(false)
     }
 
+    /// Sends the changes waiting on this device ([`crate::outbox`]), as
+    /// after being offline.
+    ///
+    /// # Errors
+    ///
+    /// Returns a server or storage error. A lost connection leaves the
+    /// changes for next time.
+    pub fn send_waiting(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+    ) -> Result<(), AppError> {
+        self.flush(transport, unlocked)
+    }
+
     /// Sends the changes made while offline. Those that clash with changes
     /// made elsewhere wait for the user. A lost connection leaves the rest
     /// for next time.
@@ -557,6 +585,14 @@ impl Vaults {
             .cloned()
             .collect();
         for change in &todo {
+            // A deleted item's files go too, once the deletion is sent.
+            let files = if change.edit.is_none() {
+                self.item_on_server(&change.vault, &change.item)
+                    .map(|item| crate::items::attachments(&item))
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let sent = match self.send_change(transport, unlocked, change) {
                 Ok(sent) => sent,
                 Err(AppError::Offline) => break,
@@ -568,6 +604,20 @@ impl Vaults {
                     return Err(e);
                 }
             };
+            if sent {
+                // Best effort: a file left behind can't be opened without
+                // the deleted item, and counts until removed.
+                for file in &files {
+                    if let Some((file_id, _)) = file.parts() {
+                        let request = client_core::files::delete_request(
+                            &unlocked.session,
+                            &change.vault,
+                            &file_id,
+                        );
+                        let _ = transport.send(&request);
+                    }
+                }
+            }
             let queue = self.queue(unlocked)?;
             if sent {
                 queue.remove(&change.vault, &change.item);
@@ -1010,6 +1060,52 @@ impl Vaults {
             self.sync_one(transport, unlocked, id)?;
         }
         Err(AppError::Server)
+    }
+
+    /// Deletes a vault for good, on the server and here, with a `fresh`
+    /// session (less than five minutes old). Only its owner may, once no
+    /// one else is in it, and not the account's last vault of its own:
+    /// logins saved from other apps need somewhere to go.
+    pub fn delete_vault(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+        fresh: &Unlocked,
+        id: VaultId,
+    ) -> Result<(), AppError> {
+        let me = *unlocked.session.account_id();
+        let state = self.replica(&id)?.state().ok_or(AppError::NotFound)?;
+        if state.members.get(&me).map(|m| m.role) != Some(Role::Owner) {
+            return Err(AppError::NotOwner);
+        }
+        if state.members.len() > 1 {
+            return Err(AppError::VaultShared);
+        }
+        let others_owned = self.order.iter().filter(|v| **v != id).any(|v| {
+            self.replica(v)
+                .ok()
+                .and_then(VaultReplica::state)
+                .and_then(|s| s.members.get(&me).map(|m| m.role == Role::Owner))
+                .unwrap_or(false)
+        });
+        if !others_owned {
+            return Err(AppError::LastVault);
+        }
+        let answer = transport.send(&client_core::vaults::delete_request(&fresh.session, &id))?;
+        client_core::vaults::written(&answer).map_err(|e| match e {
+            client_core::ClientError::Server { status: 409, .. } => AppError::VaultShared,
+            other => other.into(),
+        })?;
+        self.replicas.remove(&id);
+        self.order.retain(|v| *v != id);
+        self.files.remove(&id);
+        // Changes still waiting for it have nowhere to go. The vault is
+        // already gone, so a queue that can't be read is left as it is.
+        if let Ok(queue) = self.queue(unlocked) {
+            queue.forget_vault(&id);
+            let _ = self.save_queue(unlocked);
+        }
+        Ok(())
     }
 
     fn sync_replica(

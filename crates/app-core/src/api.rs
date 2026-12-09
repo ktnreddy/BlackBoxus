@@ -126,6 +126,16 @@ pub fn sign_in(
     sign_in_with_code(state, email, secret_key, password, None)
 }
 
+/// Whether an account can be made with `email`, asked at the first step of
+/// signing up so a taken address is known before the password is chosen.
+/// The server limits how often anyone may ask; the apps carry on without
+/// the answer then, and creating the account still says the address is taken.
+pub fn email_available(state: &AppState, email: String) -> Result<bool, AppError> {
+    let request = client_core::signup::email_check_request(email.trim())?;
+    let answer = crate::http::Transport::send(&state.transport, &request)?;
+    Ok(client_core::signup::email_available(&answer)?)
+}
+
 /// [`sign_in`], with the two-step code when the account asked for one
 /// ([`AppError::TwoStepNeeded`]).
 pub fn sign_in_with_code(
@@ -350,6 +360,9 @@ pub fn list_items(
     owner: Option<String>,
 ) -> Result<Vec<ItemSummary>, AppError> {
     let id = vault_id(&vault)?;
+    // Online, a change kept here is on its way ([`crate::outbox`]): only a
+    // clash is worth showing.
+    let quiet = state.outbox.enabled() && !state.is_offline();
     state.read_session(|s| {
         let vaults = vaults_of(s, owner.as_deref())?;
         let mut list: Vec<ItemSummary> = vaults
@@ -357,7 +370,9 @@ pub fn list_items(
             .iter()
             .map(|(item_id, item)| {
                 let mut summary = items::summary(item_id, item);
-                summary.pending = vaults.pending_kind(&id, item_id);
+                summary.pending = vaults
+                    .pending_kind(&id, item_id)
+                    .filter(|kind| !quiet || *kind == "conflict");
                 summary
             })
             .collect();
@@ -459,6 +474,18 @@ fn store(
     if offline {
         return s.vaults.put_offline(&s.unlocked, id, existing, item);
     }
+    // Kept here, and sent in the background straight after. A full queue
+    // sends this one now instead.
+    if state.outbox.enabled() {
+        match s.vaults.put_offline(&s.unlocked, id, existing, item) {
+            Ok(item_id) => {
+                state.outbox.want();
+                return Ok(item_id);
+            }
+            Err(AppError::TooManyChanges) => {}
+            Err(e) => return Err(e),
+        }
+    }
     match s
         .vaults
         .put(&state.transport, &s.unlocked, id, existing, item)
@@ -479,6 +506,13 @@ fn erase(
 ) -> Result<(), AppError> {
     if offline {
         return s.vaults.delete_offline(&s.unlocked, id, item_id);
+    }
+    // A change to it is still on its way ([`crate::outbox`]): the deletion
+    // follows it, after it, rather than overtaking it.
+    if state.outbox.enabled() && s.vaults.has_waiting(&id, item_id) {
+        s.vaults.delete_offline(&s.unlocked, id, item_id)?;
+        state.outbox.want();
+        return Ok(());
     }
     let files = s
         .vaults
@@ -1362,6 +1396,42 @@ pub fn leave_vault(state: &AppState, vault: String) -> Result<(), AppError> {
     let id = vault_id(&vault)?;
     state.require_online()?;
     state.with_session(|s| s.vaults.leave(&state.transport, &s.unlocked, id))
+}
+
+/// Deletes a vault for good, with its items and files, after the master
+/// password is entered. Only its owner may, once no one else is in it,
+/// and not the account's only vault of its own. Returns the vaults left.
+pub fn delete_vault(
+    state: &AppState,
+    vault: String,
+    password: Zeroizing<String>,
+) -> Result<Vec<VaultSummary>, AppError> {
+    let id = vault_id(&vault)?;
+    state.require_online()?;
+    if password.is_empty() {
+        return Err(AppError::EmptyPassword);
+    }
+    let record = state.account().ok_or(AppError::NoAccount)?;
+    let secret_key = state.storage.secret_key(&record)?;
+    let account = account_id_of(&record)?;
+    let server = server()?;
+    state.with_session(|s| {
+        // Who's in it now, not when this device last looked.
+        s.vaults.sync(&state.transport, &s.unlocked)?;
+        flows::with_fresh_session(
+            &state.transport,
+            &server,
+            &record.email,
+            &secret_key,
+            &password,
+            &account,
+            |fresh| {
+                s.vaults
+                    .delete_vault(&state.transport, &s.unlocked, fresh, id)
+            },
+        )?;
+        Ok(s.vaults.summaries(&s.unlocked))
+    })
 }
 
 /// Whether the account has a recovery key. Needs a connection.
@@ -2368,6 +2438,43 @@ pub fn delete_account(state: &AppState, password: Zeroizing<String>) -> Result<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actions_asked_together_take_turns() -> Result<(), AppError> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = std::env::temp_dir().join(format!("blackboxus-turns-{}", std::process::id()));
+        let state = AppState::new(
+            crate::storage::Storage::new(dir.clone()),
+            crate::http::Https::new(),
+            crate::device_unlock::DeviceUnlock::new(
+                dir.join("unlock"),
+                Box::new(crate::hello::Unavailable),
+            ),
+        );
+        let running = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..6)
+                .map(|_| {
+                    s.spawn(|| -> Result<(), AppError> {
+                        let _turn = state.begin()?;
+                        let now = running.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+                        most.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        Ok(())
+                    })
+                })
+                .collect();
+            // Every one gets its turn, none is refused, and never two at once.
+            for job in jobs {
+                assert_eq!(job.join().ok(), Some(Ok(())));
+            }
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
 
     #[test]
     fn changing_one_setting_keeps_the_others() -> Result<(), AppError> {

@@ -11,7 +11,8 @@ use vault_core::{
     SecretKey, ServerIdentity, UnlockMethod, derive_account_keys,
 };
 use wire::{
-    RegisterFinishRequest, RegisterFinishResponse, RegisterStartRequest, RegisterStartResponse, b64,
+    EmailCheckRequest, EmailCheckResponse, RegisterFinishRequest, RegisterFinishResponse,
+    RegisterStartRequest, RegisterStartResponse, b64,
 };
 use zeroize::Zeroizing;
 
@@ -20,6 +21,33 @@ use crate::{ClientError, Result};
 
 /// Largest OPAQUE message accepted from the server.
 const MAX_OPAQUE_BYTES: usize = 1024;
+
+/// `POST /v1/register/check`: asks, before the password is chosen,
+/// whether an account can be made with `email` (spec section 12.15).
+///
+/// # Errors
+///
+/// Returns [`ClientError::Crypto`] for an invalid email address.
+pub fn email_check_request(email: &str) -> Result<Request> {
+    let identity = ClientIdentity::new(email)?;
+    Request::json(
+        Method::Post,
+        "/v1/register/check".into(),
+        &EmailCheckRequest {
+            email: identity.as_str().into(),
+        },
+        None,
+    )
+}
+
+/// Reads the answer to [`email_check_request`]: whether the address is free.
+///
+/// # Errors
+///
+/// Returns a server error, such as a rate limit.
+pub fn email_available(response: &Response) -> Result<bool> {
+    Ok(response.parse::<EmailCheckResponse>()?.available)
+}
 
 /// A sign-up waiting for the server's registration response.
 pub struct Signup {

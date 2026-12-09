@@ -90,6 +90,21 @@ pub struct PreloginResponse {
     pub kdf: KdfJson,
 }
 
+/// `POST /v1/register/check`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmailCheckRequest {
+    /// Email address.
+    pub email: String,
+}
+
+/// Answer to `POST /v1/register/check`.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EmailCheckResponse {
+    /// Whether an account can be made with the address.
+    pub available: bool,
+}
+
 /// `POST /v1/register/start`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

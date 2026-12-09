@@ -33,6 +33,7 @@ pub mod keepass;
 pub mod live;
 pub mod logos;
 pub mod matching;
+pub mod outbox;
 pub mod passkey;
 pub mod pending;
 pub mod sharing_id;

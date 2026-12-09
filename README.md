@@ -39,16 +39,17 @@ All cryptography lives in one Rust library, `vault-core`, shared by every app. T
 | Website | Static site | Cloudflare Pages |
 | Desktop app | Tauri 2 + Svelte 5 + TypeScript | Windows, Linux and macOS |
 | Browser extension | TypeScript + WebAssembly | Firefox, Chrome |
-| Android app | The desktop app, built for phones by Tauri 2 | Android 9 and later |
+| Android app | Kotlin + Jetpack Compose on the shared Rust core | Android 9 and later |
 | iPhone and iPad app | The desktop app, built for iOS by Tauri 2 | iOS 16 and later (in testing, not signed yet) |
 
 ## Repository layout
 
 ```
 apps/
-  desktop/       The app for Windows, macOS, Linux, Android and iOS: Svelte screens
-                 in src/, Rust in src-tauri/, the Android project in
-                 src-tauri/gen/android/
+  desktop/       The app for Windows, macOS, Linux and iOS: Svelte screens in
+                 src/, Rust in src-tauri/
+  android/       The native Android app: Compose screens in app/, its Rust
+                 bridge to app-core in bridge/
   extension/     The browser extension for Chrome, Edge, Brave and Firefox
   website/       The website, plain HTML and CSS on Cloudflare Pages
 crates/

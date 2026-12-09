@@ -551,6 +551,16 @@ pub(crate) fn dispatch<H: app_core::Host>(
             let _busy = state.begin()?;
             out(api::sign_out(state)?)
         }
+        "email_available" => {
+            let email: String = arg(a, "email")?;
+            out(api::email_available(state, email)?)
+        }
+        "delete_vault" => {
+            let vault: String = arg(a, "vault")?;
+            let password: Zeroizing<String> = arg(a, "password")?;
+            let _busy = state.begin()?;
+            out(api::delete_vault(state, vault, password)?)
+        }
         "delete_account" => {
             let password: Zeroizing<String> = arg(a, "password")?;
             let _busy = state.begin()?;
@@ -612,6 +622,8 @@ const COMMANDS: &[&str] = &[
     "change_member_role",
     "remove_member",
     "leave_vault",
+    "delete_vault",
+    "email_available",
     "recovery_key_status",
     "create_recovery_key",
     "remove_recovery_key",
