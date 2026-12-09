@@ -1,6 +1,7 @@
 <script lang="ts">
   /** Making a share link for some fields of one item. */
   import Icon from "../../components/Icon.svelte";
+  import Select from "../../components/Select.svelte";
   import {
     LINK_HOURS,
     LINK_VIEWS,
@@ -118,20 +119,12 @@
         </fieldset>
         <div class="choices">
           <div>
-            <span class="small">Works for</span>
-            <div class="seg" role="radiogroup" aria-label="Works for">
-              {#each LINK_HOURS as [h, text] (h)}
-                <button type="button" aria-pressed={hours === h} onclick={() => (hours = h)}>{text}</button>
-              {/each}
-            </div>
+            <label class="small" for="link-hours">Works for</label>
+            <Select id="link-hours" bind:value={hours} options={LINK_HOURS} />
           </div>
           <div>
-            <span class="small">Opens</span>
-            <div class="seg" role="radiogroup" aria-label="Opens">
-              {#each LINK_VIEWS as [v, text] (v)}
-                <button type="button" aria-pressed={views === v} onclick={() => (views = v)}>{text}</button>
-              {/each}
-            </div>
+            <label class="small" for="link-views">Opens</label>
+            <Select id="link-views" bind:value={views} options={LINK_VIEWS} />
           </div>
         </div>
         {#if error}<p class="note" role="alert"><Icon name="alert" />{error}</p>{/if}
@@ -207,33 +200,10 @@
     gap: 16px 24px;
   }
   .choices > div {
+    flex: 1;
     display: flex;
     flex-direction: column;
     gap: 8px;
-  }
-  .seg {
-    display: inline-flex;
-    align-self: flex-start;
-    padding: 4px;
-    border-radius: 999px;
-    background: #111113;
-    border: 1px solid var(--line);
-    gap: 2px;
-  }
-  .seg button {
-    height: 34px;
-    padding: 0 14px;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .seg button[aria-pressed="true"] {
-    background: var(--text);
-    color: #111113;
   }
   .link {
     padding: 14px 16px;

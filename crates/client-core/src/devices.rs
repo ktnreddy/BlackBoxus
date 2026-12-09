@@ -5,6 +5,7 @@
 //! list_request       ─► GET /v1/sessions        ─► list
 //! sign_out_request   ─► DELETE /v1/sessions/{id}
 //! sign_out_others    ─► DELETE /v1/sessions     ─► signed_out
+//! sign_ins_request   ─► GET /v1/sign-ins        ─► sign_ins
 //! ```
 //!
 //! The server labels each session from its app's User-Agent with only the
@@ -103,4 +104,45 @@ pub fn sign_out_others_request(session: &Session) -> Request {
 pub fn signed_out(response: &Response) -> Result<u64> {
     let answer: wire::SessionsEndedResponse = response.parse()?;
     Ok(answer.ended)
+}
+
+/// A sign-in from a device the account hadn't used before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    /// The session, as in [`Device::id`], to sign it out.
+    pub id: String,
+    /// Its platform and app version; empty if unknown.
+    pub label: String,
+    /// When it signed in.
+    pub signed_in_ms: u64,
+}
+
+/// `GET /v1/sign-ins`: recent sign-ins from new devices, other than this
+/// one.
+#[must_use]
+pub fn sign_ins_request(session: &Session) -> Request {
+    Request::get("/v1/sign-ins".into(), Some(session))
+}
+
+/// Reads the answer to [`sign_ins_request`], newest first.
+///
+/// # Errors
+///
+/// Returns a server error or [`ClientError::InvalidResponse`].
+pub fn sign_ins(response: &Response) -> Result<Vec<SignIn>> {
+    let answer: wire::SignInsResponse = response.parse()?;
+    answer
+        .sign_ins
+        .into_iter()
+        .map(|s| {
+            if wire::unb64_array::<32>(&s.id).is_none() {
+                return Err(ClientError::InvalidResponse);
+            }
+            Ok(SignIn {
+                id: s.id,
+                label: s.device.chars().take(64).collect(),
+                signed_in_ms: s.created_ms,
+            })
+        })
+        .collect()
 }

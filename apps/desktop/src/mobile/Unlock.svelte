@@ -2,15 +2,7 @@
   import { untrack } from "svelte";
   import Icon from "./Icon.svelte";
   import PasswordInput from "./PasswordInput.svelte";
-  import {
-    appStatus,
-    errorMessage,
-    isAppError,
-    signOut,
-    unlock,
-    unlockWithHello,
-    type AppStatus,
-  } from "../lib/api";
+  import { appStatus, errorMessage, isAppError, signOut, unlock, unlockWithHello, type AppStatus, cleanCode, needsCode } from "../lib/api";
   import { unlockWords } from "../lib/unlockWords";
 
   let {
@@ -39,6 +31,12 @@
   let error = $state("");
   let typing = $state(false);
   let confirmSignOut = $state(false);
+  // Two-step login: the password is held only while the code is asked for.
+  let held = $state<string | null>(null);
+  let code = $state("");
+  const ready = $derived(
+    !busy && (held !== null ? cleanCode(code).length >= 6 : password.length > 0),
+  );
 
   async function withFingerprint() {
     if (busy) return;
@@ -68,15 +66,23 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (busy || password.length === 0) return;
+    if (!ready) return;
     busy = true;
     error = "";
-    const typed = password;
+    const typed = held ?? password;
+    const typedCode = held !== null ? cleanCode(code) : undefined;
     password = "";
     try {
-      onchange(await unlock(typed));
+      onchange(await unlock(typed, typedCode));
+      held = null;
+      code = "";
     } catch (e) {
-      error = errorMessage(e);
+      if (needsCode(e) && held === null) {
+        held = typed;
+      } else {
+        error = errorMessage(e);
+        code = "";
+      }
     } finally {
       busy = false;
     }
@@ -121,13 +127,24 @@
       {#if error || notice}<p class="m-error" role="alert">{error || notice}</p>{/if}
     {:else}
       <form id="unlock-form" class="ul-form" onsubmit={submit}>
-        <PasswordInput id="master-password" label="Master password" size="plain" bind:value={password} disabled={busy} />
+        {#if held === null}
+          <PasswordInput id="master-password" label="Master password" size="plain" bind:value={password} disabled={busy} />
+        {:else}
+          <label class="m-fl-field">
+            <span class="m-fl-label">Two-step login code</span>
+            <span class="m-field">
+              <!-- svelte-ignore a11y_autofocus -->
+              <input class="mono" bind:value={code} placeholder="123456" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" autofocus disabled={busy} />
+            </span>
+            <span class="ul-note">From your authenticator app, or one of your backup codes.</span>
+          </label>
+        {/if}
         {#if error || notice}
           <p class="m-error" role="alert">{error || notice}</p>
         {:else if status.hello.enabled && status.hello.needs_password}
           <p class="ul-note">It's been 14 days, so type your master password this time. {w.name === "fingerprint" ? "Your fingerprint" : w.name} works again after that.</p>
         {/if}
-        <button type="submit" class="m-fl-btn" disabled={busy || password.length === 0}>{busy ? "Unlocking…" : "Unlock"}</button>
+        <button type="submit" class="m-fl-btn" disabled={!ready}>{busy ? "Unlocking…" : held !== null ? "Confirm code" : "Unlock"}</button>
         <button type="button" class="m-fl-link" onclick={onforgot} disabled={busy}>Forgot your master password?</button>
       </form>
     {/if}

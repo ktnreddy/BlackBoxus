@@ -41,9 +41,10 @@ What the server can still see, and the known limits of these guarantees, are lis
 | --- | --- | --- |
 | `vault-core` | Rust | Trusted; all cryptography |
 | `client-core` | Rust, no I/O | Trusted; sequences `vault-core` and checks every server answer |
+| `app-core` | Rust, no user interface | Trusted; the apps' shared logic: the account on the device, vaults, sync, sharing, import and export, autofill answers, signed updates ([native-android.md](native-android.md)) |
 | Desktop app | Tauri 2, TypeScript UI | Trusted device |
 | Browser extension | TypeScript, `vault-core` compiled to WebAssembly | Trusted device; autofill picker outside page DOM |
-| Android app | The desktop app built for Android by Tauri 2; same Rust and screens | Trusted device |
+| Android app | Kotlin and Jetpack Compose; all keys and vault logic in `app-core` through a JNI bridge | Trusted device |
 | iOS app | Swift, SwiftUI, `vault-core` via UniFFI | Trusted device |
 | API | Rust on Cloudflare Workers | Untrusted |
 | Database | Cloudflare D1 (SQLite) | Untrusted; ciphertext and public data only |

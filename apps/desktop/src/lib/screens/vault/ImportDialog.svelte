@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "../../components/Icon.svelte";
+  import Select from "../../components/Select.svelte";
   import PasswordField from "../../components/PasswordField.svelte";
   import {
     errorMessage,
@@ -254,14 +255,8 @@
       </div>
       {#if writable.length > 1}
         <div>
-          <span class="label" id="target-label">Import into</span>
-          <div class="seg" role="group" aria-labelledby="target-label">
-            {#each writable as v (v.id)}
-              <button type="button" aria-pressed={target === v.id} onclick={() => (target = v.id)}
-                >{v.name}</button
-              >
-            {/each}
-          </div>
+          <label class="label" for="import-target">Import into</label>
+          <Select id="import-target" bind:value={target} options={writable.map((v) => [v.id, v.name] as const)} />
         </div>
       {/if}
       <div class="row actions">
@@ -420,30 +415,6 @@
     flex-direction: column;
     gap: 4px;
     font-size: 14px;
-  }
-  .seg {
-    display: inline-flex;
-    padding: 4px;
-    border-radius: 999px;
-    background: #111113;
-    border: 1px solid var(--line);
-    gap: 2px;
-    flex-wrap: wrap;
-  }
-  .seg button {
-    height: 34px;
-    padding: 0 16px;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .seg button[aria-pressed="true"] {
-    background: var(--text);
-    color: #111113;
   }
   .bar {
     display: grid;

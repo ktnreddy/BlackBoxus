@@ -35,6 +35,7 @@ pub mod login;
 pub mod password;
 pub mod recovery;
 pub mod signup;
+pub mod two_step;
 pub mod updates;
 pub mod vaults;
 

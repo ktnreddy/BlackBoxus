@@ -51,11 +51,10 @@
     {#if kit.recovery_key}
       <div class="kt-box">
         <span class="kt-label">Recovery key · shown only now</span>
-        <KeyGrid text={kit.recovery_key} numbered />
+        <KeyGrid text={kit.recovery_key} />
         <span class="kt-label">
-          A second, separate key: {kit.recovery_key.split("-").filter((w) => w !== "").length} words, kept in this
-          order. It lets you choose a new master password if you ever forget yours. This is the only time it is
-          shown.
+          A second, separate key, also in one piece: write all of it down, in this order. It lets you choose a new
+          master password if you ever forget yours. This is the only time it is shown.
         </span>
       </div>
     {/if}

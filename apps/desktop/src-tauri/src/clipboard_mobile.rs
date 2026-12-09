@@ -1,7 +1,7 @@
 //! Copies secrets to the phone's clipboard and clears them again.
 //!
 //! Copies are marked sensitive, so Android shows dots instead of the text
-//! in its clipboard preview. After [`CLEAR_AFTER`], or when the vaults are
+//! in its clipboard preview. After the time chosen in Settings, or when the vaults are
 //! locked, the clipboard is cleared unless it visibly holds something the
 //! user copied since. Android only lets apps read the clipboard while in
 //! the foreground; when it can't be read, it is cleared anyway, since a
@@ -17,9 +17,6 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use zeroize::Zeroizing;
 
 use crate::error::AppError;
-
-/// How long a copied secret stays on the clipboard.
-pub const CLEAR_AFTER: Duration = Duration::from_secs(30);
 
 /// The app, set once at start so the clipboard plugin can be reached.
 static APP: OnceLock<AppHandle<Wry>> = OnceLock::new();
@@ -53,24 +50,24 @@ fn clear_if_ours(last: &mut Option<Zeroizing<String>>) {
 
 /// The app's clipboard for secrets.
 #[derive(Default)]
-pub struct SecretClipboard {
+pub struct SystemClipboard {
     last: Arc<Mutex<Option<Zeroizing<String>>>>,
     generation: Arc<AtomicU64>,
 }
 
-impl core::fmt::Debug for SecretClipboard {
+impl core::fmt::Debug for SystemClipboard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("SecretClipboard").finish_non_exhaustive()
+        f.debug_struct("SystemClipboard").finish_non_exhaustive()
     }
 }
 
-impl SecretClipboard {
+impl app_core::clipboard::SecretClipboard for SystemClipboard {
     /// Copies `secret` and schedules clearing it.
     ///
     /// # Errors
     ///
     /// Returns [`AppError::Clipboard`] if the clipboard is unavailable.
-    pub fn copy(&self, secret: Zeroizing<String>) -> Result<(), AppError> {
+    fn copy(&self, secret: Zeroizing<String>, clear_after: Duration) -> Result<(), AppError> {
         let app = APP.get().ok_or(AppError::Clipboard)?;
         {
             let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
@@ -86,7 +83,7 @@ impl SecretClipboard {
         let last = Arc::clone(&self.last);
         let current = Arc::clone(&self.generation);
         std::thread::spawn(move || {
-            std::thread::sleep(CLEAR_AFTER);
+            std::thread::sleep(clear_after);
             // A newer copy has its own timer.
             if current.load(Ordering::Acquire) == generation {
                 clear_if_ours(&mut last.lock().unwrap_or_else(PoisonError::into_inner));
@@ -96,7 +93,7 @@ impl SecretClipboard {
     }
 
     /// Clears the last secret copied now, if it is still on the clipboard.
-    pub fn clear_now(&self) {
+    fn clear_now(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
         clear_if_ours(&mut self.last.lock().unwrap_or_else(PoisonError::into_inner));
     }

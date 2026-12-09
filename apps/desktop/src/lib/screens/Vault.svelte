@@ -2,9 +2,11 @@
   import { onMount } from "svelte";
   import Icon, { type IconName } from "../components/Icon.svelte";
   import Logo from "../components/Logo.svelte";
+  import ItemMark from "../components/ItemMark.svelte";
   import StatusBar from "../components/StatusBar.svelte";
   import {
     dailyUpdateCheck,
+    installUpdate,
     denyEmergency,
     emptyTrash,
     errorMessage,
@@ -19,6 +21,10 @@
     pendingChanges,
     purgeOldTrash,
     syncVaults,
+    signInNotices,
+    signInNoticesSeen,
+    signOutDevice,
+    type SignInNotice,
     type AppStatus,
     type EmergencyKit,
     type GrantView,
@@ -78,6 +84,31 @@
   let unknownKeys = $state(false);
   /** The trusted contact has asked for access. */
   let emergencyRequest = $state<GrantView | null>(null);
+  /** New devices that signed in to the account, newest first. */
+  let newSignIns = $state<SignInNotice[]>([]);
+  let signingOut = $state(false);
+
+  async function signInWasMe() {
+    const newest = newSignIns[0];
+    newSignIns = [];
+    if (newest) await signInNoticesSeen(newest.signed_in_ms).catch(() => {});
+  }
+
+  async function signOutNewDevice() {
+    const newest = newSignIns[0];
+    if (!newest || signingOut) return;
+    signingOut = true;
+    try {
+      await signOutDevice(newest.id);
+      await signInNoticesSeen(newest.signed_in_ms).catch(() => {});
+      newSignIns = newSignIns.slice(1);
+      showNotice("Signed out. Change your master password if that wasn't you.", 8000);
+    } catch (e) {
+      notice = errorMessage(e);
+    } finally {
+      signingOut = false;
+    }
+  }
   let trustedOpen = $state(false);
   /** Warnings closed with their X. They come back at the next sync if
    *  still true, and a new emergency request always shows. */
@@ -134,6 +165,8 @@
 
   // A newer published version, checked at most once a day.
   let newer = $state<string | null>(null);
+  /** Downloading and checking an update before it installs. */
+  let updating = $state(false);
   $effect(() => {
     dailyUpdateCheck().then((v) => (newer = v));
   });
@@ -226,6 +259,10 @@
       if (!vaults.some((v) => v.id === vaultId)) vaultId = vaults[0]?.id ?? null;
       syncedAt = Date.now();
       if (!offline) {
+        signInNotices().then(
+          (n) => (newSignIns = n),
+          () => {},
+        );
         // Items in the trash for over 30 days are deleted for good.
         try {
           if ((await purgeOldTrash()) > 0) await syncVaults();
@@ -481,6 +518,19 @@
       Deny
     </button>
   </StatusBar>
+{:else if newSignIns[0]}
+  {@const newest = newSignIns[0]}
+  <StatusBar icon="alert" tone="danger">
+    Your account was signed in on a new device: {newest.label},
+    {new Date(newest.signed_in_ms).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    })}.
+    <button type="button" class="btn ghost sm deny" onclick={signInWasMe}>That was me</button>
+    <button type="button" class="btn ghost sm deny" disabled={signingOut} onclick={signOutNewDevice}>
+      Sign it out
+    </button>
+  </StatusBar>
 {:else if conflicts > 0}
   <StatusBar icon="alert" tone="danger">
     {conflicts === 1 ? "An item was" : `${conflicts} items were`} changed both here while offline and
@@ -716,10 +766,17 @@
       <button
         type="button"
         class="update-line small"
-        aria-label="BlackBoxus {newer} is available. Open the download page"
-        onclick={() => openSitePage("download").catch(() => {})}
+        aria-label="BlackBoxus {newer} is available. Update now"
+        disabled={updating}
+        onclick={async () => {
+          updating = true;
+          // Installs itself where it can; otherwise the download page.
+          const installed = await installUpdate().catch(() => false);
+          if (!installed) openSitePage("download").catch(() => {});
+          updating = false;
+        }}
       >
-        <Icon name="download" size={14} />Update to {newer}
+        <Icon name="download" size={14} />{updating ? "Downloading…" : `Update to ${newer}`}
       </button>
     {/if}
     <div class="side-foot">
@@ -842,7 +899,7 @@
               forward();
             }}
           >
-            <span class="letter" aria-hidden="true">{i.title.slice(0, 1).toUpperCase()}</span>
+            <ItemMark title={i.title} logo={i.logo} />
             <span class="item-text">
               <span class="item-title"
                 >{i.title}{#if i.favorite}<span class="star" aria-label="Favourite"
@@ -1242,19 +1299,6 @@
   .item.on {
     background: var(--panel);
     border-color: var(--accent-line);
-  }
-  .letter {
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
-    background: var(--panel-2);
-    border: 1px solid var(--line);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 15px;
-    font-weight: 500;
-    flex: none;
   }
   .item-text {
     min-width: 0;

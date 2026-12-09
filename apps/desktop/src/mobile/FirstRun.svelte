@@ -4,14 +4,7 @@
   import PasswordInput from "./PasswordInput.svelte";
   import StepHeader from "./StepHeader.svelte";
   import { back, opened } from "./nav";
-  import {
-    createAccount,
-    errorMessage,
-    recoverAccount,
-    signIn,
-    type AppStatus,
-    type Created,
-  } from "../lib/api";
+  import { createAccount, errorMessage, recoverAccount, signIn, type AppStatus, type Created, cleanCode, needsCode } from "../lib/api";
 
   /** Welcome, sign-up, sign-in and recovery, before there is an account. */
   let {
@@ -50,6 +43,9 @@
   let byContact = $state(false);
   let busy = $state(false);
   let error = $state("");
+  // Two-step login: the password is held only while the code is asked for.
+  let held = $state<string | null>(null);
+  let code = $state("");
 
   const emailOk = $derived(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()));
 
@@ -71,18 +67,33 @@
     }
   }
 
+  const signInReady = $derived(
+    !busy &&
+      (held !== null
+        ? cleanCode(code).length >= 6
+        : emailOk && secretKey.trim() !== "" && password !== ""),
+  );
+
   async function signInNow(event: SubmitEvent) {
     event.preventDefault();
-    if (busy || !emailOk || secretKey.trim() === "" || password === "") return;
+    if (!signInReady) return;
     busy = true;
     error = "";
-    const [key, pw] = [secretKey, password];
+    const [key, pw] = [secretKey, held ?? password];
+    const typedCode = held !== null ? cleanCode(code) : undefined;
     password = "";
     try {
-      onsignedin(await signIn(email.trim(), key, pw));
+      onsignedin(await signIn(email.trim(), key, pw, typedCode));
       secretKey = "";
+      held = null;
+      code = "";
     } catch (e) {
-      error = errorMessage(e);
+      if (needsCode(e) && held === null) {
+        held = pw;
+      } else {
+        error = errorMessage(e);
+        code = "";
+      }
     } finally {
       busy = false;
     }
@@ -143,7 +154,7 @@
       <label class="m-fl-field">
         <span class="m-fl-label">Email</span>
         <span class="m-field big">
-          <input type="email" inputmode="email" bind:value={email} autocomplete="email" autocapitalize="off" spellcheck="false" />
+          <input type="email" inputmode="email" placeholder="you@example.com" bind:value={email} autocomplete="email" autocapitalize="off" spellcheck="false" />
         </span>
       </label>
     </main>
@@ -176,21 +187,32 @@
       <label class="m-fl-field">
         <span class="m-fl-label">Email</span>
         <span class="m-field">
-          <input type="email" inputmode="email" bind:value={email} autocomplete="email" autocapitalize="off" spellcheck="false" disabled={busy} />
+          <input type="email" inputmode="email" placeholder="you@example.com" bind:value={email} autocomplete="email" autocapitalize="off" spellcheck="false" disabled={busy} />
         </span>
       </label>
-      <PasswordInput id="si-password" label="Master password" size="plain" mono={false} bind:value={password} disabled={busy} />
-      <label class="m-fl-field">
-        <span class="m-fl-label">Secret Key, from your Emergency Kit</span>
-        <span class="m-field">
-          <input id="si-key" class="mono" bind:value={secretKey} placeholder="A3K7-QH2M-…" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" disabled={busy} />
-        </span>
-      </label>
+      {#if held === null}
+        <PasswordInput id="si-password" label="Master password" size="plain" mono={false} bind:value={password} disabled={busy} />
+        <label class="m-fl-field">
+          <span class="m-fl-label">Secret Key, from your Emergency Kit</span>
+          <span class="m-field">
+            <input id="si-key" class="mono" bind:value={secretKey} placeholder="A3K7-QH2M-…" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" disabled={busy} />
+          </span>
+        </label>
+      {:else}
+        <label class="m-fl-field">
+          <span class="m-fl-label">Two-step login code</span>
+          <span class="m-field">
+            <!-- svelte-ignore a11y_autofocus -->
+            <input class="mono" bind:value={code} placeholder="123456" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" autofocus disabled={busy} />
+          </span>
+          <span class="m-fl-lede">From your authenticator app, or one of your backup codes.</span>
+        </label>
+      {/if}
       {#if error}<p class="m-error" role="alert">{error}</p>{/if}
     </main>
     <footer class="m-fl-foot gap6">
-      <button type="submit" class="m-fl-btn" disabled={busy || !emailOk || secretKey.trim() === "" || password === ""}>
-        {busy ? "Signing in…" : "Sign in"}
+      <button type="submit" class="m-fl-btn" disabled={!signInReady}>
+        {busy ? "Signing in…" : held !== null ? "Confirm code" : "Sign in"}
       </button>
       <button type="button" class="m-fl-link" onclick={() => go("recover")} disabled={busy}>Forgot your master password?</button>
     </footer>
@@ -225,7 +247,7 @@
           <label class="m-fl-field rc-gap">
             <span class="m-fl-label">Email</span>
             <span class="m-field">
-              <input type="email" inputmode="email" bind:value={email} autocomplete="email" autocapitalize="off" spellcheck="false" />
+              <input type="email" inputmode="email" placeholder="you@example.com" bind:value={email} autocomplete="email" autocapitalize="off" spellcheck="false" />
             </span>
           </label>
         {/if}

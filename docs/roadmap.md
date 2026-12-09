@@ -1,7 +1,7 @@
 # Roadmap
 
 What BlackBoxus has, what similar apps have that it doesn't, and when each
-gap is planned. Updated 1 December 2026.
+gap is planned. Updated 6 December 2026.
 
 ## What BlackBoxus already has
 
@@ -92,6 +92,37 @@ new format instead of failing the vault).
   using the same Rust core for all encryption and sync
 - Passkeys (see `docs/design/passkeys.md`), fingerprint unlock inside the
   fill sheet, Credential Exchange import and export
+- The gaps people notice most next to other password managers (checked
+  6 December 2026 against Bitwarden, 1Password, Proton Pass, Apple
+  Passwords and Dashlane):
+  - iPhone and iPad: a strong password suggested at sign-up, and new or
+    changed logins saved, through the iOS 26.2 AutoFill APIs
+  - Cards and addresses filled on Android, iPhone and in the browser
+    extension, not only logins
+  - Android: a login saved in an app is offered on the same company's
+    website and the other way round, through the links apps publish
+    (Digital Asset Links)
+  - A clear warning before filling on a site that only looks like a saved
+    one, instead of silently offering nothing
+  - The browser extension fills forms inside embedded frames (banks and
+    payment pages), checked against the page's own address
+  - Sign-ins split across two screens (username, then password) saved as
+    one login on Android and in the browser
+  - The one-time code copied by itself after a login is filled, ready to
+    paste on the next page
+  - An email and an in-app notice when the account signs in on a new
+    device (the in-app notice is built; the email needs a domain of our
+    own set up for Cloudflare's email sending, since the server runs on
+    workers.dev)
+  - A new device added by approving it from a signed-in phone (a QR
+    code), instead of typing the Secret Key
+  - Account settings: change the email address, a new Secret Key,
+    two-step login with an authenticator app and backup codes (asked of
+    new devices only), the sign-in history, how long copied passwords
+    stay on the clipboard, apps and sites never to offer saving on,
+    and whether screenshots are allowed
+  - Passkey upgrades: a site may add a passkey by itself to the login
+    whose password BlackBoxus just filled
 - In-app updates: signed updates installed from the app on Windows,
   AppImage and Android (a notice and download link elsewhere); the native
   Android app keeps today's package name and signing key, so it installs
@@ -108,3 +139,33 @@ new format instead of failing the vault).
   inside the app. GitHub stays the home of the source code and of the
   checksums and build attestations, with one "Source code" link in the
   site's footer and the app's About screen
+
+### 1.1: more for autofill and the vault
+
+- Right-click menu in the browser extension, and the browser's own
+  sign-in popups (HTTP basic authentication)
+- Password health: cards about to expire, saved sites still on plain
+  http
+- A security key or passkey as a second step for the account
+- Full history of each item (every field, not only the password), acting
+  on many items at once, image previews for attachments
+- Generator: usernames, PINs, and a site's own password rules
+- More than one account in the app
+
+### 1.2: reach
+
+- Languages, starting with Hindi and other Indian languages
+- A widget and a Quick Settings tile; one-time codes on Wear OS and Apple
+  Watch
+- A quick-search shortcut on desktop
+
+### Later, or decided first
+
+- Before a wide public launch: an independent security audit and a bug
+  bounty
+- After Apple signing: the Safari extension
+- Later: SSH keys, travel mode, self-hosting
+- A web vault: needs a decision first, since the page's code would come
+  from a server each time
+- Not planned: filling through Android's accessibility service (too much
+  access for a password manager), email aliases

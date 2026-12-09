@@ -7,8 +7,6 @@
 
 #[cfg(any(desktop, target_os = "android"))]
 mod autofill;
-mod away;
-mod breach;
 #[cfg(desktop)]
 pub mod browser;
 #[cfg(mobile)]
@@ -20,34 +18,37 @@ mod clipboard;
 #[path = "clipboard_mobile.rs"]
 mod clipboard;
 mod commands;
-mod device_unlock;
-mod error;
-mod export;
-pub mod flows;
-mod generator;
-mod health;
 mod hello;
-pub mod http;
-mod import;
-mod import_apps;
-mod importer;
-mod items;
-mod keepass;
-mod live;
-mod pending;
 #[cfg(mobile)]
 mod scanner;
-pub mod sharing_id;
-mod state;
-pub mod storage;
-mod strength;
-mod totp;
-mod trusted;
-pub mod vaults;
+
+// The shared logic, under the names the app's own modules use.
+#[cfg(mobile)]
+use app_core::away;
+use app_core::{
+    device_unlock, error, generator, health, http, import, importer, items, state, storage,
+    strength, totp, trusted, vaults,
+};
 
 use tauri::Manager;
 
 pub use error::AppError;
+
+/// The running app, as the shared logic sees it: its state, and its
+/// window to tell about events.
+#[derive(Clone)]
+pub(crate) struct App(pub(crate) tauri::AppHandle);
+
+impl app_core::Host for App {
+    fn state(&self) -> &state::AppState {
+        self.0.state::<state::AppState>().inner()
+    }
+
+    fn emit(&self, event: &str, payload: serde_json::Value) {
+        // Best effort: a window that isn't there misses it.
+        let _ = tauri::Emitter::emit(&self.0, event, payload);
+    }
+}
 
 /// Why the app could not start.
 pub type StartError = tauri::Error;
@@ -89,11 +90,14 @@ pub fn run() -> Result<(), StartError> {
             let dir = app.path().app_data_dir()?;
             let storage = storage::Storage::new(dir.clone());
             let browser_on = storage.settings().browser_integration;
-            app.manage(state::AppState::new(
-                storage,
-                http::Https::new(),
-                device_unlock::DeviceUnlock::new(dir.clone(), unlock_keys(app.handle(), &dir)),
-            ));
+            app.manage(
+                state::AppState::new(
+                    storage,
+                    http::Https::new(),
+                    device_unlock::DeviceUnlock::new(dir.clone(), unlock_keys(app.handle(), &dir)),
+                )
+                .with_clipboard(Box::new(clipboard::SystemClipboard::default())),
+            );
             app.manage(browser::Bridge::default());
             if browser_on {
                 // Registers again, in case an update moved the app, and
@@ -108,8 +112,8 @@ pub fn run() -> Result<(), StartError> {
         .on_window_event(|window, event| {
             #[cfg(mobile)]
             match event {
-                tauri::WindowEvent::Suspended => away::left(window.app_handle()),
-                tauri::WindowEvent::Resumed => away::back(window.app_handle()),
+                tauri::WindowEvent::Suspended => away::left(&App(window.app_handle().clone())),
+                tauri::WindowEvent::Resumed => away::back(&App(window.app_handle().clone())),
                 _ => {}
             }
             #[cfg(not(mobile))]
@@ -130,6 +134,7 @@ pub fn run() -> Result<(), StartError> {
             commands::empty_trash,
             commands::list_devices,
             commands::check_for_update,
+            commands::install_update,
             commands::open_site_page,
             commands::send_feedback,
             commands::delete_account,
@@ -158,6 +163,7 @@ pub fn run() -> Result<(), StartError> {
             commands::resolve_conflict,
             commands::delete_item,
             commands::generate_password,
+            commands::site_logos,
             commands::my_sharing_id,
             commands::vault_members,
             commands::look_up_member,
@@ -176,6 +182,20 @@ pub fn run() -> Result<(), StartError> {
             commands::get_settings,
             commands::set_settings,
             commands::show_emergency_kit,
+            commands::change_email,
+            commands::new_secret_key,
+            commands::two_step_status,
+            commands::two_step_setup,
+            commands::two_step_turn_on,
+            commands::two_step_turn_off,
+            commands::two_step_new_codes,
+            commands::sign_in_history,
+            commands::sign_in_notices,
+            commands::sign_in_notices_seen,
+            commands::device_code,
+            commands::device_code_check,
+            commands::device_code_sign_in,
+            commands::device_code_cancel,
             commands::sign_out,
             commands::change_member_role,
             commands::remove_member,

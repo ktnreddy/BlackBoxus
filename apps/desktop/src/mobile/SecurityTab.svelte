@@ -174,8 +174,8 @@
   {/if}
 
   <p class="sc-fine">
-    Leak checks use Have I Been Pwned. Only the first 5 characters of a scrambled fingerprint leave
-    your phone, never the password.
+    Leak checks use Have I Been Pwned. Only the first 5 characters of a one-way scrambled copy of each
+    password leave your phone, never the password.
   </p>
 </div>
 

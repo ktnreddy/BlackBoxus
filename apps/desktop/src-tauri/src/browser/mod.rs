@@ -7,7 +7,7 @@
 //! holds keys or a copy of the vault.
 
 pub mod host;
-pub mod matching;
+pub use app_core::matching;
 pub mod protocol;
 mod register;
 
@@ -692,7 +692,7 @@ mod tests {
     }
     #[cfg(not(windows))]
     fn hello_keys() -> Box<dyn crate::hello::HelloKeys> {
-        crate::hello::fake()
+        Box::new(app_core::hello::FakeHello::default())
     }
 
     fn ask(state: &AppState, bridge: &Bridge, pairing: &str, json: &str) -> serde_json::Value {
@@ -712,7 +712,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("blackboxus-offers-{nonce}"));
         let transport = Https::new();
         let server = vault_core::ServerIdentity::new(ORIGIN)?;
-        let (unlocked, _, _, _) = crate::flows::create_account(
+        let (unlocked, _, _, _) = app_core::flows::create_account(
             &transport,
             &server,
             &email,

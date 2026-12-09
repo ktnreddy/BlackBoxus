@@ -26,6 +26,8 @@ Errors are returned as `{"error": "<code>"}`:
 | `unauthenticated` | 401 | Missing, wrong or expired session, or a failed login. |
 | `not_allowed` | 403 | Not allowed for this account or in the current state. |
 | `too_early` | 403 | A waiting period (Section 11.5) has not passed. |
+| `two_step_required` | 403 | The session is waiting for its two-step code (4.9). |
+| `wrong_code` | 403 | The two-step code is wrong (4.9). |
 | `conflict` | 409 | The write does not extend the current state; re-read and retry. |
 | `rate_limited` | 429 | Too many requests; `Retry-After` says when to retry. |
 | `not_found` | 404 | No such endpoint, or an ID that does not exist. |
@@ -54,10 +56,11 @@ The server MUST apply at least these limits, per window of 15 minutes:
 
 | Requests | Limit |
 |---|---|
-| `prelogin` and `login/start` | 10 per email address, 100 per client IP address |
+| `prelogin` and `login/start` | 10 each per email address (each sign-in counts once against each), 100 together per client IP address |
 | `login/finish` failures | 5 per email address; then the address is locked for 15 minutes |
+| `login/two-step` failures | 5 per sign-in, which then ends; 10 per account in 15 minutes, after which codes are refused until the window ends |
 | `recovery/start` and `recovery/finish` | 5 together per email address per hour, and the per-IP limit of `login/start`. A successful `recovery/finish` lifts any lock from failed logins. |
-| `enrolment` downloads | 20 per client IP address |
+| `enrolment` downloads | 240 per client IP address in 15 minutes (a new device asks every few seconds while its code is shown) |
 | `links/{id}/open` | 60 per client IP address |
 | `feedback` | 5 per client IP address per hour, and 500 a day from everyone together |
 | Everything else | 600 per session |
@@ -72,7 +75,7 @@ Limits per email address apply equally to addresses without an account, so they 
 | `POST /v1/register/start` | `{email, request}` → `{response}` | OPAQUE registration request parses exactly (4.4). |
 | `POST /v1/register/finish` | `{email, salt, kdf, upload, signed_bundle, wrapped_key_set}` → `{account_id}` | KDF parameters within limits (3.4); upload parses exactly; bundle self-signature verifies (5.5) and is for key set version 1; wrapped key set is 175 bytes for version 1 and method 1 (5.4). Email address and account ID must be unused. Appends a key transparency leaf (9.2) atomically with the account. |
 | `POST /v1/login/start` | `{email, ke1}` → `{login_id, ke2}` | `KE1` parses exactly. Unknown addresses get a fake `KE2` (4.5). |
-| `POST /v1/login/finish` | `{login_id, ke3}` → `{deletion_cancelled?}` | Login exists, is unexpired and is deleted before checking. `KE3` verifies. Creates the session. If the account was waiting to be deleted, cancels that and answers `deletion_cancelled: true` (12.13). |
+| `POST /v1/login/finish` | `{login_id, ke3, device?}` → `{deletion_cancelled?, two_step?}` | Login exists, is unexpired and is deleted before checking. `KE3` verifies. Creates the session. If the account was waiting to be deleted, cancels that and answers `deletion_cancelled: true` (12.13). `device` is the install's random ID (10.3), base64url of 16 bytes; the server keeps its SHA-256 per account (at most 50, the oldest forgotten first). An ID the account hasn't used, when it has used others, marks the session as a new device and sends `{"t":"sign_in"}` to the account (12.12). Sign-ins without one (apps before 1.0) are not marked. With two-step login on (4.9), and unless this device passed it in the last 30 days, answers `two_step: true` and the session waits for its code; the notice and a deletion's cancelling wait for it too. Each sign-in and failed attempt is noted in the history (4.10). |
 | `GET /v1/enrolment/{session_id}` | → `{sealed}` | Transfer exists and is under 300 seconds old; deleted before answering (10.3). |
 | `POST /v1/recovery/finish` | `{email, auth_token, upload, salt, kdf, wrapped_key_set}` → `{}` | `SHA-256(auth_token)` matches the stored verifier (11.3); then as for `register/finish`, but replaces the login and the method-1 key set for the same key set version, and ends all sessions. The client first calls `recovery/start`. |
 | `POST /v1/recovery/start` | `{email, auth_token}` → `{account_id, wrapped_key_set}` | Same token check; returns the method-4 wrapped key set. Unknown addresses fail like a wrong token. |
@@ -86,6 +89,13 @@ Limits per email address apply equally to addresses without an account, so they 
 | Method and path | Request → response | Server checks |
 |---|---|---|
 | `POST /v1/logout` | → `{}` | Deletes this session. |
+| `POST /v1/login/two-step` | `{code}` → `{deletion_cancelled?, backup_codes_left?}` | The only call, with logout, a session waiting for its code may make, within 10 minutes of signing in. Six digits are checked as an authenticator code, anything else as a backup code, which is then used up (`backup_codes_left` says how many remain). `wrong_code` for a wrong one; see 4.9 and 12.5 for the limits. Already passed: `{}`. |
+| `POST /v1/email` | `{email, upload, salt, kdf, wrapped_key_set}` → `{}` | Session less than 5 minutes old. Moves the account to a new email address (4.8): as for `POST /v1/password`, for the registration started with the new address, and the address must be unused (`conflict`). Deletes the recovery key and ends all other sessions and pending logins. |
+| `GET /v1/two-step` | → `{enabled, backup_codes_left}` | Whether two-step login is on (4.9). |
+| `POST /v1/two-step` | `{secret, code}` → `{backup_codes}` | Session less than 5 minutes old. `secret` is base64url of 20 bytes and `code` a current code from it (`wrong_code` otherwise). Turns two-step login on, replacing any earlier secret, and answers with 10 new backup codes. |
+| `DELETE /v1/two-step` | → `{}` | Session less than 5 minutes old. Turns it off and deletes the backup codes. |
+| `POST /v1/two-step/backup` | → `{backup_codes}` | Session less than 5 minutes old, and two-step login on (`not_allowed` otherwise). 10 new backup codes, replacing any left. |
+| `GET /v1/sign-ins/history` | → `{sign_ins: [{at_ms, device, outcome}, ...]}` | The account's last 100 sign-ins and failed attempts of the last 90 days, newest first (4.10). `outcome` is `signed_in`, `new_device`, `wrong_password` or `wrong_code`. |
 | `GET /v1/keyset` | → `{account_id, key_set_version, wrapped: [{method, credential_id?, data}]}` | Only this account's wrapped copies, including the recovery copy (method 4) if there is one, so clients can show whether a recovery key is set. Device-key copies are never stored (10.4). |
 | `PUT /v1/keyset/wrapped` | `{method, credential_id?, data}` → `{}` | Method is 2 (passkey, with a credential ID of at most 1023 bytes); header matches the current key set version and the method. Methods 4 and 5 are stored by `PUT /v1/recovery` and `PUT /v1/emergency`. |
 | `DELETE /v1/keyset/wrapped` | `{method, credential_id?}` → `{}` | Deletes that copy. Method 1 cannot be deleted. |
@@ -119,9 +129,10 @@ Limits per email address apply equally to addresses without an account, so they 
 | `GET /v1/vaults/{id}/files/{file_id}/{n}` | → `{data}` | Piece `n`, for any member, once every piece is stored; `not_found` before. May be batched. |
 | `DELETE /v1/vaults/{id}/files/{file_id}` | → `{}` | Deletes the file. Owners and editors only. |
 | `GET /v1/sessions` | → `{sessions: [{id, device, created_ms, last_used_ms, current, read_only}, ...]}` | The account's sessions, most recently used first, at most 200. `id` is base64url of the hash the server keeps of the session token. `device` is set at sign-in from a BlackBoxus app's User-Agent (`BlackBoxus/{version} ({platform})`), keeping only the platform and version, such as `Android · BlackBoxus 0.3.0`; anything else is stored as empty. |
+| `GET /v1/sign-ins` | → `{sign_ins: [{id, device, created_ms}, ...]}` | The account's sessions marked as a new device, created in the last 30 days, still signed in and not this one; newest first, at most 20. `id` and `device` as for `GET /v1/sessions`. May be batched. |
 | `DELETE /v1/sessions/{id}` | → `{}` | Ends one of the account's sessions and closes its live connection. `not_found` if no session of this account has that id. |
 | `DELETE /v1/sessions` | → `{ended}` | Ends every session of the account except this one, including a trusted contact's read-only session. |
-| `POST /v1/batch` | `{requests: [path, ...]}` → `{responses: [{status, body, retry_after?}, ...]}` | 1 to 64 paths, each starting with `/v1/`, of these reads only: `GET` of `sessions`, `vaults/{id}/files/{file_id}/{n}`, `keyset`, `accounts/{id}/keys`, `accounts/self/leaves`, `vaults`, `vaults/{id}/log`, `vaults/{id}/items`, `vaults/{id}/keys`, `shares` and `emergency`. Each runs exactly as if sent on its own with this session, including its checks and rate limit, and its answer is its status and JSON body as text, in the order asked. Once the bodies reach 2 MiB the rest are not run and get status `0`; the client sends those on their own. Read-only emergency sessions may batch. |
+| `POST /v1/batch` | `{requests: [path, ...]}` → `{responses: [{status, body, retry_after?}, ...]}` | 1 to 64 paths, each starting with `/v1/`, of these reads only: `GET` of `sessions`, `sign-ins`, `vaults/{id}/files/{file_id}/{n}`, `keyset`, `accounts/{id}/keys`, `accounts/self/leaves`, `vaults`, `vaults/{id}/log`, `vaults/{id}/items`, `vaults/{id}/keys`, `shares` and `emergency`. Each runs exactly as if sent on its own with this session, including its checks and rate limit, and its answer is its status and JSON body as text, in the order asked. Once the bodies reach 2 MiB the rest are not run and get status `0`; the client sends those on their own. Read-only emergency sessions may batch. |
 
 A sync sends its first reads together in one `POST /v1/batch`: new shares, the vault list, the trusted contact's status, and each known vault's log, keys and items. Further pages, key lookups and vaults it didn't know of follow as needed. Clients fall back to sending reads one by one when the server answers the batch with `not_found` or `not_implemented`, as one from before batches does.
 
@@ -166,6 +177,7 @@ This version serves the endpoints for accounts, account deletion, login, session
 | `{"t":"vault","id":<vault_id>}` | Every account with access to the vault | After a log entry is appended to it |
 | `{"t":"shares"}` | The recipient | After a vault key is shared with them |
 | `{"t":"emergency"}` | The other side of the grant | After a trusted contact asks for access, or the owner denies it |
+| `{"t":"sign_in"}` | The account | After it signs in on a device it hadn't used before (12.7); clients ask `GET /v1/sign-ins` and show a notice |
 
 Hints carry no secrets and nothing the account could not already read, and they are not authenticated: a client only syncs sooner when one arrives, then checks everything as usual (Sections 8 and 9). A lost hint delays a sync; a forged one costs a sync. Clients MUST NOT treat a hint, or the absence of one, as evidence of anything. Clients ignore any hint they do not recognise, and messages over 4 KiB.
 

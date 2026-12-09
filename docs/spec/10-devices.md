@@ -18,11 +18,11 @@ The user enters their email address, master password and Secret Key, and the cli
 
 This transfers the Secret Key and account details from a signed-in device (A) to a new device (B) without the server ever seeing them. The user still enters the master password on B.
 
-1. A generates `session_id = random(16)` and `secret = random(32)`, and shows a QR code containing:
+1. B generates `session_id = random(16)` and `secret = random(32)`, and shows a QR code containing:
    ```
    "blackboxus-enrol:1:" ‖ hex(session_id ‖ secret)          (lower-case hex)
    ```
-2. B scans it.
+2. A scans it, and the user confirms they are adding a device of their own.
 3. A encrypts the **enrolment payload** and uploads it to the server under `session_id`:
    ```
    payload = u16be(1) ‖ account_id ‖ secret_key
@@ -35,12 +35,14 @@ This transfers the Secret Key and account details from a signed-in device (A) to
    sealed  = nonce ‖ XChaCha20-Poly1305(key, nonce, payload, aad)
    ```
    `email` and `server` are the canonical identities of Section 4.3. `sth` is A's latest signed key-transparency tree head (Section 9.3), or empty.
-4. B downloads `sealed` by `session_id`, decrypts it, checks that `email` and `server` are canonical, and continues as in 10.2 using the received Secret Key.
+4. B asks for `sealed` by `session_id` every few seconds while the code is shown, decrypts it once it is there, checks that `email` and `server` are canonical, and continues as in 10.2 using the received Secret Key.
 5. B compares the received tree head with the log, as in Section 9.4. This lets two devices of the same account detect a split view of the key transparency log.
 
-The server MUST delete the transfer after one download or after 300 seconds, whichever comes first. A MUST only show the QR code after the user asks to add a device, and SHOULD show it on screen only (not in a screenshot or notification).
+The new device shows the code and the signed-in one scans it, rather than the other way round, so a computer without a camera can be added. The server MUST delete the transfer after one download or after 300 seconds, whichever comes first, and MUST refuse a second upload under the same `session_id` (`conflict`). B MUST only show the QR code after the user asks to sign in this way, SHOULD show it on screen only (not in a screenshot or notification), and stops showing it after 300 seconds.
 
-Someone who photographs the QR code learns the Secret Key, but still needs the master password, which is why the transfer does not include it.
+Someone who photographs the QR code and downloads the transfer first learns the Secret Key, but still needs the master password, which is why the transfer does not include it; B then never receives it and shows a new code. Because approving gives the Secret Key to whoever showed the code, A MUST ask before uploading and SHOULD say to approve only a code on the user's own device that they are setting up now, never one someone sent or showed them.
+
+Each install also keeps a random 16-byte device ID, sent with `login/finish` (12.7), so the server can tell a device the account has used before from a new one and its other devices can show a notice (12.12). It is not secret and is not tied to the account on the device.
 
 ## 10.4 Device keys (biometrics and PIN)
 

@@ -1,9 +1,13 @@
 <script lang="ts">
   import Icon from "../../components/Icon.svelte";
+  import Select from "../../components/Select.svelte";
   import NewPasswordFields from "../../components/NewPasswordFields.svelte";
   import PasswordField from "../../components/PasswordField.svelte";
   import DeleteAccountSetting from "./DeleteAccountSetting.svelte";
   import DevicesSetting from "./DevicesSetting.svelte";
+  import EmailSetting from "./EmailSetting.svelte";
+  import SignInHistorySetting from "./SignInHistorySetting.svelte";
+  import TwoStepSetting from "./TwoStepSetting.svelte";
   import FeedbackSetting from "./FeedbackSetting.svelte";
   import LinksSetting from "./LinksSetting.svelte";
   import {
@@ -11,6 +15,8 @@
     changePassword,
     createRecoveryKey,
     forgetBrowser,
+    getSettings,
+    newSecretKey,
     setBrowserIntegration,
     type BrowserStatus,
     errorMessage,
@@ -48,11 +54,32 @@
   } = $props();
   const w = $derived(unlockWords(status));
 
-  const CHOICES = [1, 5, 10, 15, 30, 60];
+  const CHOICES = [1, 5, 10, 15, 30, 60].map((m) => [m, m === 60 ? "1 hour" : m === 1 ? "1 minute" : `${m} minutes`] as const);
+
+  const CLIPBOARD = [15, 30, 60, 90, 120].map(
+    (s) => [s, s < 60 ? `${s} seconds` : s === 60 ? "1 minute" : `${s / 60} minutes`] as const,
+  );
+  let clipboardSeconds = $state(30);
+  getSettings().then(
+    (s) => (clipboardSeconds = s.clipboard_seconds),
+    () => {},
+  );
+
+  async function chooseClipboard(seconds: number) {
+    error = "";
+    try {
+      clipboardSeconds = (await setSettings({ clipboard_seconds: seconds })).clipboard_seconds;
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
 
   let busy = $state(false);
   let error = $state("");
   let askingPassword = $state(false);
+  /** What the Emergency Kit's master password opens: the kit, or a new
+   *  Secret Key. */
+  let kitAction = $state<"show" | "new">("show");
   let password = $state("");
   let confirmSignOut = $state(false);
 
@@ -189,7 +216,13 @@
     const typed = password;
     password = "";
     try {
-      onkit(await showEmergencyKit(typed));
+      if (kitAction === "new") {
+        onkit(await newSecretKey(typed));
+        onnotice("New Secret Key made. Your other devices are signed out and need it to sign in.");
+      } else {
+        onkit(await showEmergencyKit(typed));
+      }
+      askingPassword = false;
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -264,17 +297,22 @@
         <span class="name"><Icon name="lock" size={18} />Lock after</span>
         <span class="small">Your vaults lock when you haven't used BlackBoxus for this long.</span>
       </div>
-      <div class="seg" role="group" aria-label="Lock after">
-        {#each CHOICES as minutes (minutes)}
-          <button
-            type="button"
-            aria-pressed={autoLock === minutes}
-            onclick={() => chooseAutoLock(minutes)}
-            >{minutes === 60 ? "1 hour" : `${minutes} min`}</button
-          >
-        {/each}
+      <div class="pick">
+        <Select id="lock-after" label="Lock after" value={autoLock} options={CHOICES} onchange={chooseAutoLock} />
       </div>
     </div>
+
+    <div class="setting column">
+      <div class="text">
+        <span class="name"><Icon name="copy" size={18} />Clear copied passwords</span>
+        <span class="small">How long a copied password or code stays on the clipboard.</span>
+      </div>
+      <div class="pick">
+        <Select id="clipboard-after" label="Clear copied passwords after" value={clipboardSeconds} options={CLIPBOARD} onchange={chooseClipboard} />
+      </div>
+    </div>
+
+    <EmailSetting {status} {offline} {onchange} {onnotice} />
 
     <div class="setting column">
       <div class="text">
@@ -325,20 +363,36 @@
       <div class="text">
         <span class="name"><Icon name="key" size={18} />Emergency Kit</span>
         <span class="small">
-          See your Secret Key again, to print a new kit. Enter your master password first.
+          {#if askingPassword && kitAction === "new"}
+            A new Secret Key replaces the old one, which then stops working. Your other devices are
+            signed out and need the new kit to sign in again. Your vaults stay as they are.
+          {:else}
+            See your Secret Key again, to print a new kit, or make a new Secret Key if someone may
+            have seen yours. Enter your master password first.
+          {/if}
         </span>
       </div>
       {#if askingPassword}
         <form class="kit-form" onsubmit={openKit}>
           <PasswordField id="kit-password" label="Master password" bind:value={password} disabled={busy} />
           <button type="submit" class="btn ghost" disabled={busy || !password}>
-            {busy ? "Checking…" : "Show kit"}
+            {#if busy}Checking…{:else if kitAction === "new"}Make new Secret Key{:else}Show kit{/if}
+          </button>
+          <button type="button" class="btn ghost" disabled={busy} onclick={() => ((askingPassword = false), (password = ""))}>
+            Cancel
           </button>
         </form>
       {:else}
-        <button type="button" class="btn ghost sm start" onclick={() => (askingPassword = true)}>
-          Show Emergency Kit
-        </button>
+        <div class="row">
+          <button type="button" class="btn ghost sm" onclick={() => ((kitAction = "show"), (askingPassword = true))}>
+            Show Emergency Kit
+          </button>
+          {#if !offline}
+            <button type="button" class="btn ghost sm" onclick={() => ((kitAction = "new"), (askingPassword = true))}>
+              New Secret Key
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
 
@@ -436,7 +490,11 @@
       {/if}
     </div>
 
+    <TwoStepSetting {offline} {onnotice} />
+
     <DevicesSetting {offline} {onnotice} />
+
+    <SignInHistorySetting {offline} />
 
     <LinksSetting {offline} {onnotice} />
 
@@ -571,29 +629,8 @@
     gap: 14px;
     width: 100%;
   }
-  .seg {
-    display: inline-flex;
-    padding: 4px;
-    border-radius: 999px;
-    background: #111113;
-    border: 1px solid var(--line);
-    gap: 2px;
-    flex-wrap: wrap;
-  }
-  .seg button {
-    height: 32px;
-    padding: 0 14px;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .seg button[aria-pressed="true"] {
-    background: var(--text);
-    color: #111113;
+  .pick {
+    width: 200px;
   }
   .switch input {
     appearance: none;

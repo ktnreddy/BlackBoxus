@@ -43,6 +43,16 @@ export function isAppError(value: unknown): value is AppError {
 }
 
 /** Turns anything thrown by `invoke` into a message for the user. */
+/** True when the account has two-step login on and this device must give a code. */
+export function needsCode(value: unknown): boolean {
+  return isAppError(value) && value.code === "two_step_needed";
+}
+
+/** Keeps only what an authenticator or backup code can contain. */
+export function cleanCode(typed: string): string {
+  return typed.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 12);
+}
+
 export function errorMessage(value: unknown): string {
   return isAppError(value) ? value.message : "Something went wrong. Please try again.";
 }
@@ -57,8 +67,9 @@ export function appStatus(): Promise<AppStatus> {
   return invoke<AppStatus>("app_status");
 }
 
-export function unlock(password: string): Promise<AppStatus> {
-  return invoke<AppStatus>("unlock", { password });
+/** `code`: the two-step code, after an attempt failed with `two_step_needed`. */
+export function unlock(password: string, code?: string): Promise<AppStatus> {
+  return invoke<AppStatus>("unlock", { password, code: code ?? null });
 }
 
 export function lock(): Promise<AppStatus> {
@@ -97,8 +108,13 @@ export function createAccount(email: string, password: string, confirm: string):
   return invoke<Created>("create_account", { email, password, confirm });
 }
 
-export function signIn(email: string, secretKey: string, password: string): Promise<AppStatus> {
-  return invoke<AppStatus>("sign_in", { email, secretKey, password });
+export function signIn(
+  email: string,
+  secretKey: string,
+  password: string,
+  code?: string,
+): Promise<AppStatus> {
+  return invoke<AppStatus>("sign_in", { email, secretKey, password, code: code ?? null });
 }
 
 export interface VaultSummary {
@@ -126,6 +142,8 @@ export interface ItemSummary {
   has_code: boolean;
   /** The website's host name, such as "gmail.com", if it has one. */
   site: string | null;
+  /** The name of the site's logo, if there's one (siteLogos.ts). */
+  logo: string | null;
   /** A change made offline and not yet sent. */
   pending: "new" | "edited" | "conflict" | null;
   favorite: boolean;
@@ -152,6 +170,8 @@ export interface ItemView {
   id: string;
   type: ItemType;
   title: string;
+  /** The name of the site's logo, if there's one (siteLogos.ts). */
+  logo: string | null;
   fields: FieldView[];
   created_ms: number;
   modified_ms: number;
@@ -508,13 +528,16 @@ export interface Settings {
   /** Changed only with setBrowserIntegration. */
   browser_integration?: boolean;
   auto_lock_minutes: number;
+  /** Seconds before a copied password or code is cleared: 15, 30, 60, 90 or 120. */
+  clipboard_seconds: number;
 }
 
 export function getSettings(): Promise<Settings> {
   return invoke<Settings>("get_settings");
 }
 
-export function setSettings(settings: Settings): Promise<Settings> {
+/** Changes only the settings named; the rest stay as they are. */
+export function setSettings(settings: Partial<Settings>): Promise<Settings> {
   return invoke<Settings>("set_settings", { settings });
 }
 
@@ -890,6 +913,15 @@ const UPDATE_KEY = "blackboxus.update-check";
  * Checks for a newer version at most once a day, remembering the answer on
  * this device. Never throws: a failed check just finds nothing.
  */
+/**
+ * Downloads, checks and runs the newest version itself, where this app
+ * can (Windows, the Linux AppImage); the app then closes. False when it can't, and the
+ * download page should open instead.
+ */
+export function installUpdate(): Promise<boolean> {
+  return invoke<boolean>("install_update");
+}
+
 export async function dailyUpdateCheck(): Promise<string | null> {
   let kept: { at: number; version: string | null } | null = null;
   try {
@@ -909,4 +941,108 @@ export async function dailyUpdateCheck(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+// ----- Account settings (spec sections 4.8 to 4.10) ---------------------
+
+/** Moves the account to a new email address. Resolves to whether a
+ *  recovery key was removed by it (a new one should then be made). */
+export function changeEmail(email: string, password: string): Promise<boolean> {
+  return invoke<boolean>("change_email", { email, password });
+}
+
+/** A new Secret Key for the account: the new Emergency Kit to write down. */
+export function newSecretKey(password: string): Promise<EmergencyKit> {
+  return invoke<EmergencyKit>("new_secret_key", { password });
+}
+
+export interface TwoStepStatus {
+  enabled: boolean;
+  backup_codes_left: number;
+}
+
+export function twoStepStatus(): Promise<TwoStepStatus> {
+  return invoke<TwoStepStatus>("two_step_status");
+}
+
+export interface TwoStepSetup {
+  setup: { secret: string; link: string };
+  /** The link as a QR code, an SVG drawing. */
+  qr: string;
+}
+
+/** A new authenticator secret to scan or type into an authenticator app. */
+export function twoStepSetup(): Promise<TwoStepSetup> {
+  return invoke<TwoStepSetup>("two_step_setup");
+}
+
+/** Turns two-step login on; resolves to the backup codes, shown once. */
+export function twoStepTurnOn(password: string, code: string): Promise<string[]> {
+  return invoke<string[]>("two_step_turn_on", { password, code });
+}
+
+export function twoStepTurnOff(password: string): Promise<void> {
+  return invoke<void>("two_step_turn_off", { password });
+}
+
+/** New backup codes, replacing any left. */
+export function twoStepNewCodes(password: string): Promise<string[]> {
+  return invoke<string[]>("two_step_new_codes", { password });
+}
+
+export interface SignInEntry {
+  at_ms: number;
+  /** Platform and app version, such as "Android · BlackBoxus 1.0.0". */
+  device: string;
+  outcome: "signed_in" | "new_device" | "wrong_password" | "wrong_code";
+}
+
+export function signInHistory(): Promise<SignInEntry[]> {
+  return invoke<SignInEntry[]>("sign_in_history");
+}
+
+export interface SignInNotice {
+  /** The session, to sign it out with signOutDevice. */
+  id: string;
+  label: string;
+  signed_in_ms: number;
+}
+
+/** New devices that signed in and haven't been seen on this one. */
+export function signInNotices(): Promise<SignInNotice[]> {
+  return invoke<SignInNotice[]>("sign_in_notices");
+}
+
+export function signInNoticesSeen(untilMs: number): Promise<void> {
+  return invoke<void>("sign_in_notices_seen", { untilMs });
+}
+
+// ----- Adding this computer from a signed-in phone (spec section 10.3) --
+
+export interface DeviceCode {
+  code: string;
+  seconds: number;
+  /** The code as a QR code, an SVG drawing. */
+  qr: string;
+}
+
+export type DeviceProgress =
+  | { status: "waiting" }
+  | { status: "ready"; email: string }
+  | { status: "expired" };
+
+export function deviceCode(): Promise<DeviceCode> {
+  return invoke<DeviceCode>("device_code");
+}
+
+export function deviceCodeCheck(): Promise<DeviceProgress> {
+  return invoke<DeviceProgress>("device_code_check");
+}
+
+export function deviceCodeSignIn(password: string, code?: string): Promise<AppStatus> {
+  return invoke<AppStatus>("device_code_sign_in", { password, code: code ?? null });
+}
+
+export function deviceCodeCancel(): Promise<void> {
+  return invoke<void>("device_code_cancel");
 }

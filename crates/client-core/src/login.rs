@@ -124,6 +124,21 @@ impl LoginStarted {
     /// Key is wrong or the address has no account (indistinguishable by
     /// design), or [`ClientError::RateLimited`].
     pub fn key_exchange(self, response: &Response) -> Result<(LoginFinishing, Request)> {
+        self.key_exchange_from(response, None)
+    }
+
+    /// As [`Self::key_exchange`], naming the device signing in with the
+    /// random ID it keeps (16 bytes, base64url), so the server can tell
+    /// whether the account has used it before.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::key_exchange`].
+    pub fn key_exchange_from(
+        self,
+        response: &Response,
+        device: Option<&str>,
+    ) -> Result<(LoginFinishing, Request)> {
         let answer: LoginStartResponse = response.parse()?;
         let ke2 = field(&answer.ke2, MAX_OPAQUE_BYTES)?;
         let finish = self
@@ -141,6 +156,7 @@ impl LoginStarted {
             &LoginFinishRequest {
                 login_id: answer.login_id,
                 ke3: b64(&finish.ke3),
+                device: device.map(str::to_owned),
             },
             None,
         )?;
@@ -185,9 +201,11 @@ impl LoginFinishing {
         })?;
         // Older servers answer `{}`; anything unreadable means nothing was
         // cancelled.
-        let deletion_cancelled = response
+        let answer = response
             .parse::<wire::LoginFinishResponse>()
-            .is_ok_and(|r| r.deletion_cancelled);
+            .unwrap_or_default();
+        let deletion_cancelled = answer.deletion_cancelled;
+        let two_step = answer.two_step;
         let request = Request {
             method: Method::Get,
             path: "/v1/keyset".into(),
@@ -201,6 +219,7 @@ impl LoginFinishing {
                 salt: self.salt,
                 kdf: self.kdf,
                 deletion_cancelled,
+                two_step,
             },
             request,
         ))
@@ -214,6 +233,7 @@ pub struct Unlocking {
     salt: AccountSalt,
     kdf: KdfParams,
     deletion_cancelled: bool,
+    two_step: bool,
 }
 
 impl core::fmt::Debug for Unlocking {
@@ -223,6 +243,58 @@ impl core::fmt::Debug for Unlocking {
 }
 
 impl Unlocking {
+    /// Whether the server asks for a two-step code (spec section 4.9)
+    /// before the key set can be downloaded.
+    #[must_use]
+    pub const fn needs_code(&self) -> bool {
+        self.two_step
+    }
+
+    /// `POST /v1/login/two-step` with `code`, for a sign-in that
+    /// [needs one](Self::needs_code).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::InvalidResponse`] if the request can't be made.
+    pub fn code_request(&self, code: &str) -> Result<Request> {
+        Request::json(
+            Method::Post,
+            "/v1/login/two-step".into(),
+            &wire::TwoStepCodeRequest {
+                code: code.trim().into(),
+            },
+            None,
+        )
+        .map(|r| Request {
+            authorization: Some(format!("Bearer {}", b64(self.token.as_bytes()))),
+            ..r
+        })
+    }
+
+    /// Checks the server accepted the code; a deletion it cancelled is
+    /// reported like one cancelled at sign-in.
+    ///
+    /// # Errors
+    ///
+    /// Returns the server's error: `wrong_code`, or rate limited.
+    pub fn code_accepted(&mut self, response: &Response) -> Result<()> {
+        let answer: wire::TwoStepCodeResponse = response.parse()?;
+        self.deletion_cancelled |= answer.deletion_cancelled;
+        self.two_step = false;
+        Ok(())
+    }
+
+    /// `POST /v1/logout` for this sign-in, to end it when no code is given.
+    #[must_use]
+    pub fn abandon_request(&self) -> Request {
+        Request {
+            method: Method::Post,
+            path: "/v1/logout".into(),
+            body: None,
+            authorization: Some(format!("Bearer {}", b64(self.token.as_bytes()))),
+        }
+    }
+
     /// Unwraps the key set with the Account Unlock Key. The wrapped key set
     /// is bound to the account ID, so a server that lies about the ID only
     /// makes this fail.

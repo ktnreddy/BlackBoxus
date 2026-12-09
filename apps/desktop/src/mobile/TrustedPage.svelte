@@ -2,6 +2,7 @@
   import Icon from "./Icon.svelte";
   import Page from "./Page.svelte";
   import PasswordInput from "./PasswordInput.svelte";
+  import PickRow from "./PickRow.svelte";
   import { tint } from "./tint";
   import {
     denyEmergency,
@@ -184,16 +185,7 @@
             </button>
           </div>
         </div>
-        <div>
-          <span class="m-label">Waiting period</span>
-          <div class="waits" role="radiogroup" aria-label="Waiting period">
-            {#each WAITS as d (d)}
-              <button type="button" role="radio" aria-checked={waitDays === d} class="wait" onclick={() => (waitDays = d)}>
-                {days(d)}
-              </button>
-            {/each}
-          </div>
-        </div>
+        <PickRow label="Waiting period" bind:value={waitDays} options={WAITS.map((d) => [d, days(d)] as const)} disabled={busy} />
         <PasswordInput id="tc-password" label="Master password, to confirm" bind:value={password} disabled={busy} />
         <button type="submit" class="m-btn" disabled={busy || !matched || !password}>Save trusted contact</button>
       </form>
@@ -384,23 +376,5 @@
   .pair .m-btn {
     min-height: 48px;
     font-size: 15px;
-  }
-  .waits {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .wait {
-    min-height: 44px;
-    padding: 0 16px;
-    border-radius: 22px;
-    border: 1px solid var(--line);
-    background: none;
-    color: var(--soft);
-  }
-  .wait[aria-checked="true"] {
-    border-color: var(--accent-line);
-    background: rgba(255, 106, 26, 0.16);
-    color: var(--text);
   }
 </style>

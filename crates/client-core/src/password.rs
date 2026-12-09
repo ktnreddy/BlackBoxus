@@ -19,7 +19,9 @@ use vault_core::{
     AccountKeys, AccountSalt, ClientIdentity, KdfParams, MasterPassword, SecretKey, ServerIdentity,
     UnlockMethod, derive_account_keys,
 };
-use wire::{PasswordChangeRequest, RegisterStartRequest, RegisterStartResponse, b64};
+use wire::{
+    EmailChangeRequest, PasswordChangeRequest, RegisterStartRequest, RegisterStartResponse, b64,
+};
 
 use crate::Result;
 use crate::http::{Method, Request, Response, field};
@@ -104,6 +106,31 @@ impl PasswordChange {
         unlocked: &Unlocked,
         response: &Response,
     ) -> Result<(PasswordChanging, Request)> {
+        self.finish(unlocked, response, false)
+    }
+
+    /// As [`Self::register`], but moves the account to the email address
+    /// this change was started with: `POST /v1/email` (spec section 4.8).
+    /// The server then removes the recovery key, which is bound to the old
+    /// address.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::register`].
+    pub fn register_email(
+        self,
+        unlocked: &Unlocked,
+        response: &Response,
+    ) -> Result<(PasswordChanging, Request)> {
+        self.finish(unlocked, response, true)
+    }
+
+    fn finish(
+        self,
+        unlocked: &Unlocked,
+        response: &Response,
+        new_email: bool,
+    ) -> Result<(PasswordChanging, Request)> {
         let answer: RegisterStartResponse = response.parse()?;
         let upload = self.state.finish(
             &self.keys.opaque_password,
@@ -117,17 +144,32 @@ impl PasswordChange {
             unlocked.key_set_version,
             UnlockMethod::MasterPassword,
         )?;
-        let request = Request::json(
-            Method::Post,
-            "/v1/password".into(),
-            &PasswordChangeRequest {
-                upload: b64(&upload),
-                salt: b64(self.salt.as_bytes()),
-                kdf: self.kdf.into(),
-                wrapped_key_set: b64(&wrapped),
-            },
-            Some(&unlocked.session),
-        )?;
+        let request = if new_email {
+            Request::json(
+                Method::Post,
+                "/v1/email".into(),
+                &EmailChangeRequest {
+                    email: self.identity.as_str().into(),
+                    upload: b64(&upload),
+                    salt: b64(self.salt.as_bytes()),
+                    kdf: self.kdf.into(),
+                    wrapped_key_set: b64(&wrapped),
+                },
+                Some(&unlocked.session),
+            )?
+        } else {
+            Request::json(
+                Method::Post,
+                "/v1/password".into(),
+                &PasswordChangeRequest {
+                    upload: b64(&upload),
+                    salt: b64(self.salt.as_bytes()),
+                    kdf: self.kdf.into(),
+                    wrapped_key_set: b64(&wrapped),
+                },
+                Some(&unlocked.session),
+            )?
+        };
         let record =
             OfflineRecord::new(*unlocked.session.account_id(), self.salt, self.kdf, wrapped);
         Ok((PasswordChanging { record }, request))

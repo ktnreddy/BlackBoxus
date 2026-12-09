@@ -1,0 +1,4 @@
+# Public key that signs BlackBoxus updates (Ed25519), in base64. The private
+# half is only in the release workflow's UPDATE_SIGNING_KEY secret
+# (docs/releasing.md). Until a key is pasted below this comment, the apps
+# only point to the download page and never install an update themselves.

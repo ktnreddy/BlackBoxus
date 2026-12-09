@@ -59,6 +59,11 @@
   };
 
   let type = $state<"login" | "note" | "card">("login");
+  const NAME_HINT: Record<string, string> = {
+    login: "GitHub, Netflix…",
+    card: "Travel card, Personal Visa…",
+    note: "Wi-Fi password, Locker code…",
+  };
   let title = $state("");
   /** Tags, separated by commas. */
   let tagText = $state("");
@@ -161,7 +166,7 @@
     <div>
       <label class="label" for="item-title">Title</label>
       <div class="field">
-        <input id="item-title" bind:value={title} autocomplete="off" disabled={busy || loading} />
+        <input id="item-title" placeholder={NAME_HINT[type] ?? ""} bind:value={title} autocomplete="off" disabled={busy || loading} />
       </div>
     </div>
 

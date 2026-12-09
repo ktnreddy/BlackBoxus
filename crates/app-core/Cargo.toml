@@ -1,0 +1,80 @@
+[package]
+name = "app-core"
+description = "The BlackBoxus apps' shared logic: the account, vaults, sync, sharing, import and export, with no user interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+client-core = { version = "0.3.0", path = "../client-core" }
+csv = "1.4.0"
+# Checking the signature on updates.
+ed25519-dalek = { version = "3.0.0", features = ["pkcs8", "alloc"] }
+getrandom = "0.4.3"
+# Passkeys (ES256). Already in the build through other crates.
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "alloc"] }
+hkdf = "0.13.0"
+hmac = "0.13.0"
+keyring-core = "1.0.1"
+# The Public Suffix List, to match logins to sites (browser extension and
+# Android autofill).
+psl = "2.1.253"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11.0"
+sha2 = "0.11.1"
+thiserror = "2"
+# HTTPS with rustls and Mozilla's root certificates; no system TLS library.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+# The server's "something changed" hints, over the same rustls stack.
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+vault-core = { version = "0.3.0", path = "../vault-core" }
+wire = { version = "0.3.0", path = "../wire" }
+zeroize = { version = "1.9", features = ["serde"] }
+zxcvbn = "3.1.1"
+# Reading the sites the browser extension and autofill ask about.
+url = "2.5.8"
+# Reading KeePass (.kdbx) and 1Password (.1pux) files to import.
+aes = "0.9.4"
+cbc = { version = "0.2.1", features = ["zeroize", "alloc"] }
+chacha20 = "0.10.2"
+salsa20 = "0.11.0"
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+flate2 = "1.1.11"
+quick-xml = "0.42.0"
+# Drawing the bundled site logos (data/site-logos.deflate) into pictures;
+# paths and gradients only, no fonts or images.
+resvg = { version = "0.50.0", default-features = false }
+base64 = "0.22.1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Android's Keystore, which holds the key that encrypts stored entries.
+android-native-keyring-store = "1.0.0"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# The iPhone's keychain.
+apple-native-keyring-store = { version = "1.0.2", features = ["protected"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+# Touch ID and Face ID unlock: a keychain item the system releases only
+# after a biometric check with the fingers or face enrolled now.
+security-framework = { version = "3.7", features = ["OSX_10_15"] }
+
+[target.'cfg(windows)'.dependencies]
+# The Windows Credential Manager, which encrypts entries for the signed-in
+# Windows user.
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The desktop's Secret Service (GNOME Keyring, KWallet), over D-Bus in Rust.
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The macOS keychain.
+apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
+
+[lints]
+workspace = true

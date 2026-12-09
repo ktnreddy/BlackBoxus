@@ -1,0 +1,40 @@
+[package]
+name = "blackboxus-android"
+description = "The BlackBoxus Android app's bridge to the shared Rust code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "blackboxus"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+app-bridge = { version = "0.3.0", path = "../../../crates/app-bridge" }
+app-core = { version = "0.3.0", path = "../../../crates/app-core" }
+# The same version the Keystore store uses, so the app carries one copy.
+jni = "0.21.1"
+serde_json = "1"
+zeroize = "1.9"
+
+# The workspace's lints, except that the JNI entry points need
+# `#[unsafe(no_mangle)]`: `unsafe_code` is denied here instead of forbidden,
+# and allowed only on those functions.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unused_must_use = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "warn"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+todo = "warn"

@@ -77,6 +77,7 @@
         <input
           id="email"
           type="email"
+          placeholder="you@example.com"
           bind:value={email}
           autocomplete="email"
           spellcheck="false"

@@ -75,6 +75,7 @@
           id="vault-name"
           type="text"
           bind:value={name}
+          placeholder="Family, Work…"
           maxlength={MAX}
           autocomplete="off"
           spellcheck="false"

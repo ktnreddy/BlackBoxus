@@ -145,7 +145,7 @@
     </ul>
 
     <p class="small fine">
-      Leak checks use Have I Been Pwned. Only the first 5 characters of a scrambled fingerprint of each
+      Leak checks use Have I Been Pwned. Only the first 5 characters of a one-way scrambled copy of each
       password leave this computer, never the password.
     </p>
   </div>

@@ -1,7 +1,12 @@
 # Passkeys: design
 
-Status: proposal, no code yet. Targets the release after the item format
-change (schema version 2, see "Order of work").
+Status: reviewed and decided (see "Decided" below). Built in the Rust
+core (`crates/app-core/src/passkey.rs`, ES256 and EdDSA, tested against a
+local server) and on Android 14+ as a Credential Manager provider
+(`apps/android/.../passkeys/`), waiting for a test on a phone. iPhone,
+Windows and the browser extension come next. The item format change
+it needed (schema version 2) shipped in 0.3, so imported passkeys are
+already kept. Changes since the first draft are marked *(updated)*.
 
 ## What we want
 
@@ -34,15 +39,20 @@ have (the autofill service's question broker; the extension's pairing).
 
 ## Storage
 
-A passkey is a new item type, `Passkey`, with new field kinds:
+*(updated)* Schema version 2 added the passkey as fields of a login, not a
+separate item type, so a site's password and passkey live in one item:
 
-- `RpId`: the site, such as `github.com`.
-- `CredentialId`: random, 16 bytes, base64url.
-- `UserHandle`: the site's ID for the account, base64url.
-- `UserName` / `UserDisplayName`: shown in the picker.
-- `PrivateKey`: a P-256 (ES256) private key, PKCS#8, concealed. Ed25519
-  (EdDSA) too, for sites that ask for it.
-- `Created`: when it was made.
+- `PasskeyRpId`: the site, such as `github.com`.
+- `PasskeyCredentialId`: random, 16 bytes, base64url.
+- `PasskeyUserHandle`: the site's ID for the account, base64url.
+- `PasskeyUserName` / `PasskeyUserDisplayName`: shown in the picker.
+- `PasskeyPrivateKey`: a P-256 (ES256) private key, PKCS#8, concealed.
+  Ed25519 (EdDSA) too, for sites that ask for it.
+- `PasskeyAlgorithm`: `-7` or `-8`.
+
+A new passkey goes into the existing login for the same site and account
+name if there is one (in a vault the person can change), otherwise into a
+new login.
 
 Like every item, it is encrypted on the device with the vault key before
 it is synced, so the server never sees a private key. A passkey can sit
@@ -82,6 +92,29 @@ passkey is synced.
 4. If saving fails (offline), the item is kept in the offline queue like
    any other change and the site still gets its passkey.
 
+### Passkey upgrades (conditional create)
+
+A site or app can ask, without any screen, to add a passkey right after
+the person signs in with a password (WebAuthn's `mediation:
+"conditional"` on create; Credential Manager's `isConditional`, which
+Android marks with `BUNDLE_KEY_IS_CONDITIONAL_REQUEST` in the request
+it hands the provider). Nothing is shown, so BlackBoxus says yes only
+when there is no doubt (`passkey::upgrade` in the core):
+
+- the vaults are unlocked, and "Passkey upgrades" is on in Settings (it
+  is by default, as in Google Password Manager and Apple Passwords);
+- BlackBoxus filled a password in the last 5 minutes (autofill or the
+  system's sign-in sheet), for a login on the same site, whose username
+  is the account the site names, that has no passkey yet;
+- the caller may use that site (its origin, or its app's Digital Asset
+  Links), as for any passkey.
+
+The passkey joins that login, and only that one; each fill allows one.
+Android shows a short notice ("Passkey saved in BlackBoxus for …"). In
+every other case the answer is an empty response, and the site carries
+on with the password. On iPhone the same rules apply once the AutoFill
+extension handles passkeys.
+
 ## Sharing, export and other managers
 
 - Shared vaults share passkeys like other items. Removing someone from a
@@ -95,28 +128,39 @@ passkey is synced.
 
 ## Order of work
 
-1. Item schema version 2 (already planned for trash, password history
-   and favourites), adding the `Passkey` type and its fields. Clients from
-   v0.1.1 on keep items they can't read instead of failing the vault.
-2. Rust: key generation, signing, WebAuthn data (authenticatorData,
-   attestation object, CBOR/COSE keys) with test vectors from the WebAuthn
-   specification. Use RustCrypto `p256` and `ed25519-dalek`; no custom
+1. ~~Item schema version 2~~ (done in 0.3).
+2. Rust, in `crates/app-core/src/passkey.rs` *(updated: the shared core
+   now runs on every platform)*: key generation, signing, WebAuthn data
+   (authenticatorData, attestation object, CBOR/COSE keys) with test
+   vectors from the WebAuthn specification. RustCrypto `p256` and
+   `ed25519-dalek` (both already used), `ciborium` for CBOR; no custom
    crypto.
-3. Android provider (Credential Manager), then the browser extension.
-4. iOS/macOS extension and Windows plugin, after the open questions.
+3. Android provider (Credential Manager) in the native app, next to the
+   autofill service; the RP ID checks reuse `app_core::matching`, which
+   already decides which site's passwords autofill offers.
+4. The browser extension, then the iPhone extension; the Windows plugin
+   after the open question below.
+5. The item page shows a login's passkey (site, account name, created)
+   and can delete it; the private key is never shown or copied.
 
 ## Open questions
 
-- iOS/macOS extensions run without the main app. They need the vault keys:
-  either the person unlocks in the extension (master password or Face ID
-  unlocking a key in the Keychain shared with the app), or the app leaves
-  a short-lived key in the shared Keychain. The first is safer; decide
-  before building.
 - Windows: whether the plugin authenticator needs package identity
   (MSIX). If it does, the Windows build needs an MSIX package as well as
   the installer.
-- Whether to offer "Use BlackBoxus for passwords too" in Android's
-  Credential Manager (password credentials), on top of autofill.
+
+## Decided
+
+1. Algorithms: ES256 and EdDSA; the site's first choice that we support.
+2. A new passkey joins the existing login for the same site and account;
+   a new item only when there's none.
+3. Order: Android, then the browser extension, then iPhone.
+4. iPhone extension unlock: the AutoFill extension unlocks by itself, with
+   Face ID or the master password, reusing the Face ID key the app keeps.
+   No key is left behind by the app. Passkeys made in the extension go
+   into the offline queue and sync when the app next opens.
+5. Android: BlackBoxus also offers passwords through Credential Manager,
+   alongside autofill; it's the same service.
 
 ## Sources
 

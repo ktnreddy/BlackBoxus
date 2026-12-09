@@ -72,6 +72,20 @@ pub enum Route {
     RecoveryFinish,
     /// `POST /v1/password`
     Password,
+    /// `POST /v1/email`
+    Email,
+    /// `POST /v1/login/two-step`
+    TwoStepCode,
+    /// `GET /v1/two-step`
+    TwoStepStatus,
+    /// `POST /v1/two-step`
+    TwoStepOn,
+    /// `DELETE /v1/two-step`
+    TwoStepOff,
+    /// `POST /v1/two-step/backup`
+    TwoStepBackup,
+    /// `GET /v1/sign-ins/history`
+    SignInHistory,
     /// `GET /v1/accounts/self/leaves`
     OwnLeaves,
     /// `PUT /v1/emergency`
@@ -92,6 +106,8 @@ pub enum Route {
     Sessions,
     /// `DELETE /v1/sessions`: every session but this one.
     SessionsEndOthers,
+    /// `GET /v1/sign-ins`: recent sign-ins from new devices.
+    SignIns,
     /// `DELETE /v1/sessions/{id}`, by the hash of its token.
     SessionEnd([u8; 32]),
     /// `POST /v1/links`
@@ -149,12 +165,20 @@ pub fn route(method: &str, path: &str) -> Result<Route, ApiError> {
         ("POST", "/v1/recovery/start") => Some(Route::RecoveryStart),
         ("POST", "/v1/recovery/finish") => Some(Route::RecoveryFinish),
         ("POST", "/v1/password") => Some(Route::Password),
+        ("POST", "/v1/email") => Some(Route::Email),
+        ("POST", "/v1/login/two-step") => Some(Route::TwoStepCode),
+        ("GET", "/v1/two-step") => Some(Route::TwoStepStatus),
+        ("POST", "/v1/two-step") => Some(Route::TwoStepOn),
+        ("DELETE", "/v1/two-step") => Some(Route::TwoStepOff),
+        ("POST", "/v1/two-step/backup") => Some(Route::TwoStepBackup),
+        ("GET", "/v1/sign-ins/history") => Some(Route::SignInHistory),
         ("GET", "/v1/accounts/self/leaves") => Some(Route::OwnLeaves),
         ("PUT", "/v1/emergency") => Some(Route::EmergencyPut),
         ("DELETE", "/v1/emergency") => Some(Route::EmergencyDelete),
         ("GET", "/v1/emergency") => Some(Route::EmergencyStatus),
         ("POST", "/v1/batch") => Some(Route::Batch),
         ("GET", "/v1/sessions") => Some(Route::Sessions),
+        ("GET", "/v1/sign-ins") => Some(Route::SignIns),
         ("DELETE", "/v1/sessions") => Some(Route::SessionsEndOthers),
         ("POST", "/v1/links") => Some(Route::LinkCreate),
         ("GET", "/v1/version") => Some(Route::Version),
@@ -231,6 +255,7 @@ impl Route {
                 | Self::Shares
                 | Self::EmergencyStatus
                 | Self::Sessions
+                | Self::SignIns
                 | Self::FilePieceGet(..)
         )
     }
@@ -289,6 +314,10 @@ pub enum ApiError {
     NotImplemented,
     /// Storage failed.
     Storage,
+    /// The session still needs its two-step code (spec section 4.9).
+    TwoStepRequired,
+    /// A wrong two-step code.
+    WrongCode,
 }
 
 impl From<server_core::Error> for ApiError {
@@ -304,7 +333,9 @@ impl ApiError {
         use server_core::Error as E;
         match self {
             Self::Core(E::Authentication) => 401,
-            Self::Core(E::NotAllowed | E::TooEarly) => 403,
+            Self::Core(E::NotAllowed | E::TooEarly) | Self::TwoStepRequired | Self::WrongCode => {
+                403
+            }
             Self::Core(E::Conflict) => 409,
             Self::Core(E::InvalidConfiguration) | Self::Storage => 500,
             Self::RateLimited(_) => 429,
@@ -323,6 +354,8 @@ impl ApiError {
             Self::Core(E::Authentication) => "unauthenticated",
             Self::Core(E::NotAllowed) => "not_allowed",
             Self::Core(E::TooEarly) => "too_early",
+            Self::TwoStepRequired => "two_step_required",
+            Self::WrongCode => "wrong_code",
             Self::Core(E::Conflict) => "conflict",
             Self::Core(E::InvalidConfiguration) | Self::Storage => "server_error",
             Self::RateLimited(_) => "rate_limited",
@@ -492,9 +525,17 @@ pub struct Limit {
 
 const MINUTES_15: u64 = 15 * 60_000;
 
-/// `prelogin` and `login/start`, per email address.
+/// `login/start`, per email address: ten sign-ins in 15 minutes. (Every
+/// unlock with the master password is a sign-in.)
 pub const LOGIN_PER_ADDRESS: Limit = Limit {
     name: "login-addr",
+    max: 10,
+    window_ms: MINUTES_15,
+};
+/// `prelogin`, per email address, counted apart from sign-ins so each
+/// sign-in counts once against [`LOGIN_PER_ADDRESS`].
+pub const PRELOGIN_PER_ADDRESS: Limit = Limit {
+    name: "prelogin-addr",
     max: 10,
     window_ms: MINUTES_15,
 };
@@ -508,6 +549,12 @@ pub const LOGIN_PER_IP: Limit = Limit {
 pub const LOGIN_FAILURES: Limit = Limit {
     name: "login-fail",
     max: 5,
+    window_ms: MINUTES_15,
+};
+/// Wrong two-step codes, per account, across all its sign-ins.
+pub const TWO_STEP_FAILURES: Limit = Limit {
+    name: "two-step-fail",
+    max: 10,
     window_ms: MINUTES_15,
 };
 /// Enrolment downloads, per client IP address.
@@ -531,10 +578,13 @@ pub const MAX_LINK_VIEWS: u32 = 100;
 pub const MAX_LINK_SEALED: usize = 32 * 1024 + 28;
 /// The website, the only page allowed to open share links from a browser.
 pub const LINK_ORIGIN: &str = "https://blackboxus.pages.dev";
-/// `enrolment/{id}` downloads, per IP address.
+/// `enrolment/{id}` downloads, per IP address. A new device asks every
+/// few seconds while its code is shown (up to five minutes), so this
+/// allows one code's worth of asking and a second try. The ID is 128
+/// random bits, so the limit is against load, not guessing.
 pub const ENROLMENT_PER_IP: Limit = Limit {
     name: "enrol-ip",
-    max: 20,
+    max: 240,
     window_ms: MINUTES_15,
 };
 /// `recovery/start` and `recovery/finish` together, per email address.
@@ -685,12 +735,20 @@ mod tests {
             Ok(Route::RecoveryFinish)
         );
         assert_eq!(route("POST", "/v1/password"), Ok(Route::Password));
+        assert_eq!(route("POST", "/v1/email"), Ok(Route::Email));
+        assert_eq!(route("POST", "/v1/login/two-step"), Ok(Route::TwoStepCode));
+        assert_eq!(route("DELETE", "/v1/two-step"), Ok(Route::TwoStepOff));
+        assert_eq!(
+            route("GET", "/v1/sign-ins/history"),
+            Ok(Route::SignInHistory)
+        );
         let owner = AccountId::from_bytes([1; 16]);
         let owner_text = wire::b64(owner.as_bytes());
         assert_eq!(route("PUT", "/v1/emergency"), Ok(Route::EmergencyPut));
         assert_eq!(route("GET", "/v1/emergency"), Ok(Route::EmergencyStatus));
         assert_eq!(route("POST", "/v1/batch"), Ok(Route::Batch));
         assert_eq!(route("GET", "/v1/sessions"), Ok(Route::Sessions));
+        assert_eq!(route("GET", "/v1/sign-ins"), Ok(Route::SignIns));
         assert_eq!(
             route("DELETE", "/v1/sessions"),
             Ok(Route::SessionsEndOthers)

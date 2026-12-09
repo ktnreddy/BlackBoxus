@@ -1,8 +1,9 @@
 <script lang="ts">
   import Icon from "../components/Icon.svelte";
   import PasswordField from "../components/PasswordField.svelte";
+  import PhoneSignIn from "./PhoneSignIn.svelte";
   import TopNav from "../components/TopNav.svelte";
-  import { errorMessage, signIn, type AppStatus } from "../api";
+  import { cleanCode, errorMessage, needsCode, signIn, type AppStatus } from "../api";
 
   let {
     onsignedin,
@@ -18,10 +19,18 @@
   let secretKey = $state("");
   let password = $state("");
   let busy = $state(false);
+  /** Approving this computer from a signed-in phone, instead of typing. */
+  let byPhone = $state(false);
   let error = $state("");
+  // Two-step login: the password is held only while the code is asked for.
+  let held = $state<string | null>(null);
+  let code = $state("");
 
   const ready = $derived(
-    email.includes("@") && secretKey.trim().length > 0 && password.length > 0 && !busy,
+    !busy &&
+      (held !== null
+        ? cleanCode(code).length >= 6
+        : email.includes("@") && secretKey.trim().length > 0 && password.length > 0),
   );
 
   async function submit(event: SubmitEvent) {
@@ -29,13 +38,21 @@
     if (!ready) return;
     busy = true;
     error = "";
-    const [key, pw] = [secretKey, password];
+    const [key, pw] = [secretKey, held ?? password];
+    const typedCode = held !== null ? cleanCode(code) : undefined;
     password = "";
     try {
-      onsignedin(await signIn(email.trim(), key, pw));
+      onsignedin(await signIn(email.trim(), key, pw, typedCode));
       secretKey = "";
+      held = null;
+      code = "";
     } catch (e) {
-      error = errorMessage(e);
+      if (needsCode(e) && held === null) {
+        held = pw;
+      } else {
+        error = errorMessage(e);
+        code = "";
+      }
     } finally {
       busy = false;
     }
@@ -57,6 +74,14 @@
     </p>
   </section>
 
+  {#if byPhone}
+  <div class="card accent form-card">
+    <PhoneSignIn {onsignedin} />
+    <button type="button" class="link start" onclick={() => (byPhone = false)}>
+      Type my Secret Key instead
+    </button>
+  </div>
+  {:else}
   <form class="card accent form-card" aria-label="Sign in" onsubmit={submit}>
     <h2 class="h2">Sign in</h2>
 
@@ -67,6 +92,7 @@
           id="email"
           type="email"
           bind:value={email}
+          placeholder="you@example.com"
           autocomplete="email"
           spellcheck="false"
           disabled={busy}
@@ -91,7 +117,33 @@
       </div>
     </div>
 
-    <PasswordField id="password" label="Master password" bind:value={password} disabled={busy} />
+    {#if held === null}
+      <PasswordField id="password" label="Master password" bind:value={password} disabled={busy} />
+    {:else}
+      <div>
+        <label class="label" for="two-step-code">Two-step login code</label>
+        <div class="field">
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            id="two-step-code"
+            class="mono"
+            type="text"
+            bind:value={code}
+            placeholder="123456"
+            autocomplete="one-time-code"
+            spellcheck="false"
+            autofocus
+            disabled={busy}
+          />
+        </div>
+        <p class="small hint">
+          From your authenticator app, or one of your backup codes.
+          <button type="button" class="link" onclick={() => ((held = null), (code = ""), (error = ""))} disabled={busy}>
+            Start again
+          </button>
+        </p>
+      </div>
+    {/if}
 
     {#if error}
       <p class="note error" role="alert"><Icon name="alert" />{error}</p>
@@ -99,18 +151,30 @@
 
     <div class="row actions">
       <button type="submit" class="btn primary" disabled={!ready}>
-        {busy ? "Signing in…" : "Sign in"}
+        {busy ? "Signing in…" : held !== null ? "Confirm code" : "Sign in"}
       </button>
       <button type="button" class="link" onclick={onforgot} disabled={busy}>
         Forgot your master password?
       </button>
     </div>
+    {#if held === null}
+      <button type="button" class="link start" onclick={() => (byPhone = true)} disabled={busy}>
+        Signed in on your phone? Use it instead of typing the Secret Key
+      </button>
+    {/if}
   </form>
+  {/if}
 </main>
 
 <style>
   .actions {
     gap: 20px;
+  }
+  .start {
+    align-self: flex-start;
+  }
+  .hint {
+    margin-top: 8px;
   }
   input::placeholder {
     color: var(--dim);

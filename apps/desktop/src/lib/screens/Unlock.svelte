@@ -2,7 +2,7 @@
   import Icon from "../components/Icon.svelte";
   import PasswordField from "../components/PasswordField.svelte";
   import TopNav from "../components/TopNav.svelte";
-  import { errorMessage, unlock, unlockWithHello, type AppStatus } from "../api";
+  import { cleanCode, errorMessage, needsCode, unlock, unlockWithHello, type AppStatus } from "../api";
   import { unlockWords } from "../unlockWords";
 
   let {
@@ -38,20 +38,34 @@
   let password = $state("");
   let busy = $state(false);
   let error = $state("");
+  // Two-step login: the password is held only while the code is asked for.
+  let held = $state<string | null>(null);
+  let code = $state("");
+  const ready = $derived(
+    !busy && (held !== null ? cleanCode(code).length >= 6 : password.length > 0),
+  );
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (busy || password.length === 0) return;
+    if (!ready) return;
     busy = true;
     error = "";
-    const typed = password;
+    const typed = held ?? password;
+    const typedCode = held !== null ? cleanCode(code) : undefined;
     // Clear the field straight away so the password does not linger in
     // the page; the Rust side wipes its copy after use.
     password = "";
     try {
-      onchange(await unlock(typed));
+      onchange(await unlock(typed, typedCode));
+      held = null;
+      code = "";
     } catch (e) {
-      error = errorMessage(e);
+      if (needsCode(e) && held === null) {
+        held = typed;
+      } else {
+        error = errorMessage(e);
+        code = "";
+      }
     } finally {
       busy = false;
     }
@@ -67,12 +81,33 @@
     <h1 class="display">Welcome back.<br />Your vaults are <span class="hi">sealed.</span></h1>
     <p class="lede">Enter your master password to open them on this device.</p>
     <form class="form" onsubmit={submit}>
-      <PasswordField
-        id="master-password"
-        label={`Master password for ${status.account?.email ?? "your account"}`}
-        bind:value={password}
-        disabled={busy}
-      />
+      {#if held === null}
+        <PasswordField
+          id="master-password"
+          label={`Master password for ${status.account?.email ?? "your account"}`}
+          bind:value={password}
+          disabled={busy}
+        />
+      {:else}
+        <div>
+          <label class="label" for="two-step-code">Two-step login code</label>
+          <div class="field">
+            <!-- svelte-ignore a11y_autofocus -->
+            <input
+              id="two-step-code"
+              class="mono"
+              type="text"
+              bind:value={code}
+              placeholder="123456"
+              autocomplete="one-time-code"
+              spellcheck="false"
+              autofocus
+              disabled={busy}
+            />
+          </div>
+          <p class="small hint">From your authenticator app, or one of your backup codes.</p>
+        </div>
+      {/if}
       {#if error || notice}
         <p class="note error" role="alert"><Icon name="alert" />{error || notice}</p>
       {:else if status.hello.enabled && status.hello.needs_password}
@@ -82,9 +117,14 @@
         </p>
       {/if}
       <div class="actions">
-        <button type="submit" class="btn primary" disabled={busy || password.length === 0}>
-          {busy ? "Unlocking…" : "Unlock"}
+        <button type="submit" class="btn primary" disabled={!ready}>
+          {busy ? "Unlocking…" : held !== null ? "Confirm code" : "Unlock"}
         </button>
+        {#if held !== null}
+          <button type="button" class="btn ghost" disabled={busy} onclick={() => ((held = null), (code = ""), (error = ""))}>
+            Start again
+          </button>
+        {/if}
         {#if helloReady}
           <button type="button" class="btn ghost" disabled={busy} onclick={hello}>
             <Icon name="hello" />{w.name}
@@ -111,6 +151,9 @@
   .actions {
     display: flex;
     gap: 12px;
+  }
+  .hint {
+    margin-top: 8px;
   }
   .start {
     align-self: flex-start;

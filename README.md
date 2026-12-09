@@ -54,6 +54,8 @@ apps/
 crates/
   vault-core/    All cryptography and the vault data model
   client-core/   Client flows shared by every app (sign-up, login, key lookups)
+  app-core/      The apps' shared logic: vaults, sync, sharing, import and export,
+                 autofill answers, signed updates
   wire/          JSON messages of the server API, shared by server and clients
   server-core/   Platform-independent server logic
   server-worker/ The server on Cloudflare Workers and D1
@@ -105,3 +107,5 @@ Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.m
 ## License
 
 BlackBoxus is free software licensed under the [GNU Affero General Public License v3.0 or later](LICENSE).
+
+Site logos next to items come from [Simple Icons](https://simpleicons.org) (CC0) and ship inside the apps, so no one learns which sites you use; see [SITE-LOGOS-NOTICE.md](crates/app-core/data/SITE-LOGOS-NOTICE.md). The logos are trademarks of their owners. App icons are from [Lucide](https://lucide.dev) (ISC).

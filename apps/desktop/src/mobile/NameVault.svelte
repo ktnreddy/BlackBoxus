@@ -44,7 +44,7 @@
   <form id="vault-form" onsubmit={submit}>
     <label class="m-label" for="vault-name">Name</label>
     <div class="m-field">
-      <input id="vault-name" bind:value={name} maxlength="64" autocapitalize="words" disabled={busy} />
+      <input id="vault-name" placeholder="Family, Work…" bind:value={name} maxlength="64" autocapitalize="words" disabled={busy} />
     </div>
     {#if error}<p class="m-error" role="alert">{error}</p>{/if}
   </form>

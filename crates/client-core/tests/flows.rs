@@ -223,6 +223,12 @@ impl Server {
                 self.sessions.remove(&s.token_hash);
                 Ok("{}".into())
             }
+            Route::SignIns => {
+                self.session(req)?;
+                json(&wire::SignInsResponse {
+                    sign_ins: Vec::new(),
+                })
+            }
             Route::Sessions => {
                 let s = self.session(req)?;
                 let mut sessions: Vec<wire::SessionJson> = self
@@ -738,7 +744,14 @@ impl Server {
             | Route::FileCreate(_)
             | Route::FilePiecePut(..)
             | Route::FilePieceGet(..)
-            | Route::FileDelete(..) => Err(ApiError::NotImplemented),
+            | Route::FileDelete(..)
+            | Route::Email
+            | Route::TwoStepCode
+            | Route::TwoStepStatus
+            | Route::TwoStepOn
+            | Route::TwoStepOff
+            | Route::TwoStepBackup
+            | Route::SignInHistory => Err(ApiError::NotImplemented),
             Route::NotImplemented => Err(ApiError::NotImplemented),
         }
     }

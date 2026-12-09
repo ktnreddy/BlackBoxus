@@ -2,7 +2,7 @@
 # newest published release's file. The files stay on the GitHub release,
 # next to their checksums and build provenance. Checked by check.mjs.
 /get/windows    https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-windows-x64-setup.exe 302
-/get/android    https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-android-arm64.apk 302
+/get/android    https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-android.apk 302
 /get/deb        https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-linux-amd64.deb 302
 /get/appimage   https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-linux-x86_64.AppImage 302
 /get/chrome     https://github.com/ktnreddy/BlackBoxus/releases/latest/download/BlackBoxus-extension-chrome.zip 302

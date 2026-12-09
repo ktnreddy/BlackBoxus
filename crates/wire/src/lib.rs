@@ -159,6 +159,12 @@ pub struct LoginFinishRequest {
     pub login_id: String,
     /// OPAQUE `KE3`.
     pub ke3: String,
+    /// The signing-in device's own random ID, base64url, which it keeps
+    /// between sign-ins, so the server can tell a device the account has
+    /// used before from a new one. Absent from older apps, which count as
+    /// new devices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 /// One wrapped copy of the key set.
@@ -380,6 +386,24 @@ pub struct PasswordChangeRequest {
     pub wrapped_key_set: String,
 }
 
+/// `POST /v1/email`: moves the account to a new email address (spec
+/// section 4.6), with a new password record for it. The master password
+/// and Secret Key may stay the same.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmailChangeRequest {
+    /// The new email address.
+    pub email: String,
+    /// OPAQUE registration upload, made for the new address.
+    pub upload: String,
+    /// New Argon2id salt.
+    pub salt: String,
+    /// Argon2id parameters.
+    pub kdf: KdfJson,
+    /// Key set wrapped with method 1 under the new keys.
+    pub wrapped_key_set: String,
+}
+
 /// `POST /v1/recovery/finish`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -506,6 +530,27 @@ pub struct SessionJson {
     pub read_only: bool,
 }
 
+/// `GET /v1/sign-ins`: the account's recent sign-ins from devices it
+/// hadn't used before, for a notice on its other devices.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SignInsResponse {
+    /// Newest first; the asking session itself is left out.
+    pub sign_ins: Vec<SignInJson>,
+}
+
+/// One sign-in from a new device, still signed in.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SignInJson {
+    /// The session, as in `GET /v1/sessions`, to sign it out.
+    pub id: String,
+    /// The platform and app version, such as `Windows · BlackBoxus 1.0.0`.
+    pub device: String,
+    /// When it signed in.
+    pub created_ms: u64,
+}
+
 /// Answer to `GET /v1/sessions`, newest use first.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -549,6 +594,79 @@ pub struct LoginFinishResponse {
     /// The account was going to be deleted, and this sign-in cancelled it.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub deletion_cancelled: bool,
+    /// The session needs a two-step code (`POST /v1/login/two-step`)
+    /// before it can do anything else (spec section 4.9).
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub two_step: bool,
+}
+
+/// `POST /v1/login/two-step`: the code from the authenticator app, or a
+/// backup code.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TwoStepCodeRequest {
+    /// Six digits, or a ten-letter backup code.
+    pub code: String,
+}
+
+/// Answer to `POST /v1/login/two-step`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TwoStepCodeResponse {
+    /// As in [`LoginFinishResponse`].
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub deletion_cancelled: bool,
+    /// Backup codes left, after one was used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_codes_left: Option<u32>,
+}
+
+/// `POST /v1/two-step`: turns two-step login on with an authenticator
+/// secret the client made, once a code from it checks out.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TwoStepOnRequest {
+    /// The secret, base64url (20 bytes).
+    pub secret: String,
+    /// A current code from the authenticator app.
+    pub code: String,
+}
+
+/// Answer to `POST /v1/two-step` and `POST /v1/two-step/backup`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BackupCodesResponse {
+    /// One-time backup codes, shown once.
+    pub backup_codes: Vec<String>,
+}
+
+/// `GET /v1/two-step`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TwoStepStatusResponse {
+    /// Whether two-step login is on.
+    pub enabled: bool,
+    /// Backup codes not yet used.
+    pub backup_codes_left: u32,
+}
+
+/// `GET /v1/sign-ins/history`: recent sign-ins and failed attempts.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SignInHistoryResponse {
+    /// Newest first.
+    pub entries: Vec<SignInHistoryJson>,
+}
+
+/// One entry of the sign-in history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SignInHistoryJson {
+    /// When.
+    pub at_ms: u64,
+    /// Platform and app version.
+    pub device: String,
+    /// `signed_in`, `new_device`, `wrong_password` or `wrong_code`.
+    pub outcome: String,
 }
 
 /// What a piece of feedback is about.

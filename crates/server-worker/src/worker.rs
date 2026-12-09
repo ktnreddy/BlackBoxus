@@ -108,6 +108,14 @@ fn api(env: &Env) -> Result<&'static Api, ApiError> {
 #[event(fetch)]
 async fn fetch(mut req: Request, env: Env, _ctx: Context) -> worker::Result<Response> {
     let now = Date::now().as_millis();
+    // Update files, passed through from the latest GitHub release so the
+    // apps never contact GitHub themselves. Their signature is checked by
+    // the apps, so nothing here needs trusting.
+    if req.method() == Method::Get
+        && let Some(name) = req.path().strip_prefix("/v1/update/").map(str::to_owned)
+    {
+        return update_file(&name).await;
+    }
     let outcome = if req.path() == "/v1/notifications" {
         match notifications(&req, &env, now).await {
             Ok(upgraded) => return Ok(upgraded),
@@ -268,7 +276,7 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
         Route::RegisterStart => register_start(req, &db, api, &ip, now).await,
         Route::RegisterFinish => register_finish(req, &db, api, &ip, now).await,
         Route::LoginStart => login_start(req, &db, api, &ip, now).await,
-        Route::LoginFinish => login_finish(req, &db, api, now).await,
+        Route::LoginFinish => login_finish(req, &db, api, env, now).await,
         Route::Logout => {
             let session = authenticate(req, &db, api, now).await?;
             exec(
@@ -312,6 +320,13 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
         Route::RecoveryStart => recovery_start_handler(req, &db, &ip, now).await,
         Route::RecoveryFinish => recovery_finish_handler(req, &db, &ip, now).await,
         Route::Password => password_change(req, &db, api, env, now).await,
+        Route::Email => email_change(req, &db, api, env, now).await,
+        Route::TwoStepCode => two_step_code(req, &db, api, now).await,
+        Route::TwoStepStatus => two_step_status(req, &db, api, now).await,
+        Route::TwoStepOn => two_step_on(req, &db, api, now).await,
+        Route::TwoStepOff => two_step_off(req, &db, api, now).await,
+        Route::TwoStepBackup => two_step_backup(req, &db, api, now).await,
+        Route::SignInHistory => sign_in_history(req, &db, api, now).await,
         Route::OwnLeaves => own_leaves(req, &db, api, now).await,
         Route::EmergencyPut => {
             let (answer, owner) = emergency_put(req, &db, api, now).await?;
@@ -351,6 +366,7 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
         Route::EmergencyRelease(owner) => emergency_release(req, &db, api, &owner, now).await,
         Route::Batch => batch(req, env, &db, api, now).await,
         Route::Sessions => sessions(req, &db, api, now).await,
+        Route::SignIns => sign_ins(req, &db, api, now).await,
         Route::SessionsEndOthers => end_other_sessions(req, &db, api, env, now).await,
         Route::SessionEnd(hash) => end_session(req, &db, api, env, &hash, now).await,
         Route::LinkCreate => link_create(req, &db, api, now).await,
@@ -375,7 +391,8 @@ async fn prelogin(req: &mut Request, db: &D1Database, api: &Api, ip: &str, now: 
     let r: PreloginRequest = body(req).await?;
     let identity = identity(&r.email)?;
     limit(db, &http::LOGIN_PER_IP, ip.as_bytes(), now).await?;
-    limit(db, &http::LOGIN_PER_ADDRESS, identity.as_bytes(), now).await?;
+    // Its own count, so each sign-in counts once against the address.
+    limit(db, &http::PRELOGIN_PER_ADDRESS, identity.as_bytes(), now).await?;
     let account = account_by_email(db, &identity).await?;
     let (salt, kdf) = api.prelogin(&identity, account.as_ref())?;
     json(&PreloginResponse {
@@ -515,7 +532,13 @@ struct LoginRow {
     expires_ms: u64,
 }
 
-async fn login_finish(req: &mut Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+async fn login_finish(
+    req: &mut Request,
+    db: &D1Database,
+    api: &Api,
+    env: &Env,
+    now: u64,
+) -> Answer {
     let r: LoginFinishRequest = body(req).await?;
     let login_id: [u8; LOGIN_ID_LEN] = unb64_array(&r.login_id)?;
     let ke3 = unb64(&r.ke3, MAX_OPAQUE_BYTES)?;
@@ -542,40 +565,518 @@ async fn login_finish(req: &mut Request, db: &D1Database, api: &Api, now: u64) -
     };
     match api.finish_login(pending, &ke3, now) {
         Ok(session) => {
+            let account = b64(session.account_id.as_bytes());
+            let hash = device_hash(r.device.as_deref());
+            let label =
+                http::device_label(req.headers().get("User-Agent").ok().flatten().as_deref());
+            // Checked before the device is remembered below.
+            let two_step = needs_two_step(db, &account, hash.as_deref(), now).await?;
+            let new_device = new_device(db, &account, hash.as_deref(), now).await?;
             exec(
                 db,
-                "INSERT INTO sessions (token_hash, account_id, created_ms, last_used_ms, device) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO sessions (token_hash, account_id, created_ms, last_used_ms, device, \
+                 new_device, two_step_pending, device_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 &[
                     text(&b64(&session.token_hash)),
-                    text(&b64(session.account_id.as_bytes())),
+                    text(&account),
                     num(session.created_ms),
                     num(session.last_used_ms),
-                    text(&http::device_label(
-                        req.headers().get("User-Agent").ok().flatten().as_deref(),
-                    )),
+                    text(&label),
+                    num(u64::from(new_device)),
+                    num(u64::from(two_step)),
+                    hash.as_deref().map_or(JsValue::NULL, text),
                 ],
             )
             .await?;
-            // Signing in cancels a deletion the account asked for (12.13).
-            let cancelled: Option<CountOnly> = first(
-                db,
-                "UPDATE accounts SET deleting_ms = NULL \
-                 WHERE account_id = ?1 AND deleting_ms > 0 RETURNING 1 AS n",
-                &[text(&b64(session.account_id.as_bytes()))],
-            )
-            .await?;
+            log_sign_in(db, &account, &label, u8::from(new_device), now).await;
+            if new_device {
+                // The account's other devices show a notice (spec 12.7),
+                // even while this one still needs its code.
+                crate::notify::send(env, &[session.account_id], r#"{"t":"sign_in"}"#).await;
+            }
+            // Signing in cancels a deletion the account asked for (12.13),
+            // once it's fully signed in.
+            let cancelled = if two_step {
+                false
+            } else {
+                cancel_deletion(db, &account).await?
+            };
             json(&wire::LoginFinishResponse {
-                deletion_cancelled: cancelled.is_some(),
+                deletion_cancelled: cancelled,
+                two_step,
             })
         }
         Err(CoreError::Authentication) => {
             // Count the failure; reaching the limit locks the address.
             let _ = limit(db, &http::LOGIN_FAILURES, identity.as_bytes(), now).await;
+            if let Some(id) = row.account_id.as_deref() {
+                let label =
+                    http::device_label(req.headers().get("User-Agent").ok().flatten().as_deref());
+                log_sign_in(db, id, &label, 2, now).await;
+            }
             Err(UNAUTHENTICATED)
         }
         Err(e) => Err(e.into()),
     }
+}
+
+#[derive(Deserialize)]
+struct TwoStepRow {
+    two_step: Option<String>,
+    two_step_last: Option<u64>,
+}
+
+async fn two_step_row(db: &D1Database, account: &str) -> Result<TwoStepRow, ApiError> {
+    first(
+        db,
+        "SELECT two_step, two_step_last FROM accounts WHERE account_id = ?1",
+        &[text(account)],
+    )
+    .await?
+    .ok_or(ApiError::Storage)
+}
+
+async fn backup_left(db: &D1Database, account: &str) -> Result<u32, ApiError> {
+    #[derive(Deserialize)]
+    struct Left {
+        n: u32,
+    }
+    let left: Option<Left> = first(
+        db,
+        "SELECT COUNT(*) AS n FROM two_step_backup WHERE account_id = ?1",
+        &[text(account)],
+    )
+    .await?;
+    Ok(left.map_or(0, |l| l.n))
+}
+
+/// `POST /v1/login/two-step`: the code for a sign-in that asked for one.
+/// Five wrong codes end the sign-in, and ten in 15 minutes stop the
+/// account taking codes until then, so they can't be guessed across many
+/// sign-ins either.
+async fn two_step_code(req: &mut Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    #[derive(Deserialize)]
+    struct Pending {
+        two_step_pending: u8,
+        device_hash: Option<String>,
+        device: String,
+    }
+    let session = authenticate(req, db, api, now).await?;
+    let r: wire::TwoStepCodeRequest = body(req).await?;
+    let token = b64(&session.token_hash);
+    let account = b64(session.account_id.as_bytes());
+    let row: Pending = first(
+        db,
+        "SELECT two_step_pending, device_hash, device FROM sessions WHERE token_hash = ?1",
+        &[text(&token)],
+    )
+    .await?
+    .ok_or(UNAUTHENTICATED)?;
+    if row.two_step_pending == 0 {
+        return json(&wire::TwoStepCodeResponse::default());
+    }
+    let tries = http::Limit {
+        name: "two-step",
+        max: server_core::two_step::MAX_TRIES,
+        window_ms: TWO_STEP_WAIT_MS,
+    };
+    check_under(
+        db,
+        &http::TWO_STEP_FAILURES,
+        session.account_id.as_bytes(),
+        now,
+    )
+    .await?;
+    let state = two_step_row(db, &account).await?;
+    let secret = state
+        .two_step
+        .as_deref()
+        .map(unb64_array::<{ server_core::two_step::SECRET_LEN }>)
+        .transpose()?;
+    let mut backup_used = false;
+    let accepted = if server_core::two_step::is_backup_code(&r.code) {
+        // Deleted as it's used, so it works once.
+        let used: Option<CountOnly> = first(
+            db,
+            "DELETE FROM two_step_backup WHERE account_id = ?1 AND code_hash = ?2 RETURNING 1 AS n",
+            &[
+                text(&account),
+                text(&server_core::two_step::backup_hash(&r.code)),
+            ],
+        )
+        .await?;
+        backup_used = used.is_some();
+        backup_used
+    } else if let Some(secret) = secret {
+        match server_core::two_step::check_code(&secret, &r.code, now / 1000, state.two_step_last) {
+            Some(step) => {
+                exec(
+                    db,
+                    "UPDATE accounts SET two_step_last = ?2 WHERE account_id = ?1",
+                    &[text(&account), num(step)],
+                )
+                .await?;
+                true
+            }
+            None => false,
+        }
+    } else {
+        // Two-step login was turned off meanwhile.
+        true
+    };
+    if !accepted {
+        log_sign_in(db, &account, &row.device, 3, now).await;
+        let _ = limit(
+            db,
+            &http::TWO_STEP_FAILURES,
+            session.account_id.as_bytes(),
+            now,
+        )
+        .await;
+        if limit(db, &tries, &session.token_hash, now).await.is_err() {
+            let _ = exec(
+                db,
+                "DELETE FROM sessions WHERE token_hash = ?1",
+                &[text(&token)],
+            )
+            .await;
+            return Err(UNAUTHENTICATED);
+        }
+        return Err(ApiError::WrongCode);
+    }
+    exec(
+        db,
+        "UPDATE sessions SET two_step_pending = 0 WHERE token_hash = ?1",
+        &[text(&token)],
+    )
+    .await?;
+    // This device is trusted for two-step login for 30 days.
+    if let Some(hash) = row.device_hash.as_deref() {
+        exec(
+            db,
+            "UPDATE known_devices SET two_step_ms = ?3 WHERE account_id = ?1 AND device_hash = ?2",
+            &[text(&account), text(hash), num(now)],
+        )
+        .await?;
+    }
+    let deletion_cancelled = cancel_deletion(db, &account).await?;
+    json(&wire::TwoStepCodeResponse {
+        deletion_cancelled,
+        backup_codes_left: if backup_used {
+            Some(backup_left(db, &account).await?)
+        } else {
+            None
+        },
+    })
+}
+
+/// `GET /v1/two-step`.
+async fn two_step_status(req: &Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    let account = b64(session.account_id.as_bytes());
+    let state = two_step_row(db, &account).await?;
+    json(&wire::TwoStepStatusResponse {
+        enabled: state.two_step.is_some(),
+        backup_codes_left: backup_left(db, &account).await?,
+    })
+}
+
+/// New backup codes for the account, replacing any left.
+async fn replace_backup_codes(db: &D1Database, account: &str) -> Result<Vec<String>, ApiError> {
+    let codes = server_core::two_step::new_backup_codes();
+    let mut statements = vec![stmt(
+        db,
+        "DELETE FROM two_step_backup WHERE account_id = ?1",
+        &[text(account)],
+    )?];
+    for (_, hash) in &codes {
+        statements.push(stmt(
+            db,
+            "INSERT INTO two_step_backup (account_id, code_hash) VALUES (?1, ?2)",
+            &[text(account), text(hash)],
+        )?);
+    }
+    db.batch(statements).await.map_err(storage)?;
+    Ok(codes.into_iter().map(|(shown, _)| shown).collect())
+}
+
+/// `POST /v1/two-step`: turns two-step login on, once a code from the new
+/// secret checks out. Needs a fresh session, like changing the password.
+async fn two_step_on(req: &mut Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_fresh_session(&session, now)?;
+    let r: wire::TwoStepOnRequest = body(req).await?;
+    let secret = unb64_array::<{ server_core::two_step::SECRET_LEN }>(&r.secret)?;
+    let step = server_core::two_step::check_code(&secret, &r.code, now / 1000, None)
+        .ok_or(ApiError::WrongCode)?;
+    let account = b64(session.account_id.as_bytes());
+    exec(
+        db,
+        "UPDATE accounts SET two_step = ?2, two_step_last = ?3 WHERE account_id = ?1",
+        &[text(&account), text(&b64(&secret)), num(step)],
+    )
+    .await?;
+    // The device turning it on has just passed it.
+    let device: Option<DeviceHashRow> = first(
+        db,
+        "SELECT device_hash FROM sessions WHERE token_hash = ?1",
+        &[text(&b64(&session.token_hash))],
+    )
+    .await?;
+    if let Some(hash) = device.and_then(|d| d.device_hash) {
+        exec(
+            db,
+            "UPDATE known_devices SET two_step_ms = ?3 WHERE account_id = ?1 AND device_hash = ?2",
+            &[text(&account), text(&hash), num(now)],
+        )
+        .await?;
+    }
+    json(&wire::BackupCodesResponse {
+        backup_codes: replace_backup_codes(db, &account).await?,
+    })
+}
+
+#[derive(Deserialize)]
+struct DeviceHashRow {
+    device_hash: Option<String>,
+}
+
+/// `DELETE /v1/two-step`: turns it off. Needs a fresh session.
+async fn two_step_off(req: &Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_fresh_session(&session, now)?;
+    let account = b64(session.account_id.as_bytes());
+    db.batch(vec![
+        stmt(
+            db,
+            "UPDATE accounts SET two_step = NULL, two_step_last = NULL WHERE account_id = ?1",
+            &[text(&account)],
+        )?,
+        stmt(
+            db,
+            "DELETE FROM two_step_backup WHERE account_id = ?1",
+            &[text(&account)],
+        )?,
+    ])
+    .await
+    .map_err(storage)?;
+    Ok("{}".into())
+}
+
+/// `POST /v1/two-step/backup`: new backup codes. Needs a fresh session.
+async fn two_step_backup(req: &Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_fresh_session(&session, now)?;
+    let account = b64(session.account_id.as_bytes());
+    if two_step_row(db, &account).await?.two_step.is_none() {
+        return Err(ApiError::Core(CoreError::NotAllowed));
+    }
+    json(&wire::BackupCodesResponse {
+        backup_codes: replace_backup_codes(db, &account).await?,
+    })
+}
+
+/// `GET /v1/sign-ins/history`: the account's recent sign-ins and failed
+/// attempts, newest first.
+async fn sign_in_history(req: &Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    #[derive(Deserialize)]
+    struct Row {
+        at_ms: u64,
+        device: String,
+        outcome: u8,
+    }
+    let session = authenticate(req, db, api, now).await?;
+    let rows: Vec<Row> = all(
+        db,
+        "SELECT at_ms, device, outcome FROM sign_in_log WHERE account_id = ?1 \
+         ORDER BY at_ms DESC, id DESC LIMIT 100",
+        &[text(&b64(session.account_id.as_bytes()))],
+    )
+    .await?;
+    json(&wire::SignInHistoryResponse {
+        entries: rows
+            .into_iter()
+            .map(|r| wire::SignInHistoryJson {
+                at_ms: r.at_ms,
+                device: r.device,
+                outcome: match r.outcome {
+                    0 => "signed_in",
+                    1 => "new_device",
+                    2 => "wrong_password",
+                    _ => "wrong_code",
+                }
+                .into(),
+            })
+            .collect(),
+    })
+}
+
+/// Cancels a deletion the account asked for (12.13); whether there was one.
+async fn cancel_deletion(db: &D1Database, account: &str) -> Result<bool, ApiError> {
+    let cancelled: Option<CountOnly> = first(
+        db,
+        "UPDATE accounts SET deleting_ms = NULL \
+         WHERE account_id = ?1 AND deleting_ms > 0 RETURNING 1 AS n",
+        &[text(account)],
+    )
+    .await?;
+    Ok(cancelled.is_some())
+}
+
+/// What's stored for a device's ID (`known_devices`): its SHA-256, or
+/// `None` for a missing or malformed ID.
+fn device_hash(device: Option<&str>) -> Option<String> {
+    let id = unb64_array::<16>(device?).ok()?;
+    Some(b64(&<sha2::Sha256 as sha2::Digest>::digest(id)))
+}
+
+/// Notes a sign-in or a failed attempt in the account's history (12.7).
+/// Best effort: never a reason to fail the sign-in.
+async fn log_sign_in(db: &D1Database, account: &str, device: &str, outcome: u8, now: u64) {
+    let _ = exec(
+        db,
+        "INSERT INTO sign_in_log (account_id, at_ms, device, outcome) VALUES (?1, ?2, ?3, ?4)",
+        &[
+            text(account),
+            num(now),
+            text(device),
+            num(u64::from(outcome)),
+        ],
+    )
+    .await;
+    let _ = exec(
+        db,
+        "DELETE FROM sign_in_log WHERE account_id = ?1 AND (at_ms < ?2 OR id NOT IN \
+         (SELECT id FROM sign_in_log WHERE account_id = ?1 ORDER BY at_ms DESC LIMIT 100))",
+        &[text(account), num(now.saturating_sub(90 * 86_400_000))],
+    )
+    .await;
+}
+
+/// Whether the account asks for a two-step code at this sign-in: it has
+/// two-step login on, and this device hasn't passed it in 30 days.
+async fn needs_two_step(
+    db: &D1Database,
+    account: &str,
+    device_hash: Option<&str>,
+    now: u64,
+) -> Result<bool, ApiError> {
+    #[derive(Deserialize)]
+    struct On {
+        two_step: Option<String>,
+    }
+    let on: Option<On> = first(
+        db,
+        "SELECT two_step FROM accounts WHERE account_id = ?1",
+        &[text(account)],
+    )
+    .await?;
+    if on.and_then(|o| o.two_step).is_none() {
+        return Ok(false);
+    }
+    let Some(hash) = device_hash else {
+        return Ok(true);
+    };
+    let passed: Option<CountOnly> = first(
+        db,
+        "SELECT 1 AS n FROM known_devices WHERE account_id = ?1 AND device_hash = ?2 AND two_step_ms > ?3",
+        &[text(account), text(hash), num(now.saturating_sub(server_core::two_step::REMEMBER_MS))],
+    )
+    .await?;
+    Ok(passed.is_none())
+}
+
+/// Most devices remembered per account; the oldest are forgotten first.
+const MAX_KNOWN_DEVICES: u64 = 50;
+
+/// Whether a sign-in comes from a device the account hasn't used before,
+/// remembering it if so. A device names itself with a random ID it keeps
+/// ([`LoginFinishRequest::device`]); only a hash of it is stored. The
+/// account's first device isn't counted as new.
+///
+/// Nor is a sign-in without an ID: apps before 1.0 send none, and each
+/// unlock is a sign-in, so counting them would set off a notice at every
+/// unlock on a device not yet updated. That also means a modified app
+/// could leave its ID out to stay quiet; once 0.3 is no longer supported,
+/// a sign-in without one should count as new.
+async fn new_device(
+    db: &D1Database,
+    account: &str,
+    hash: Option<&str>,
+    now: u64,
+) -> Result<bool, ApiError> {
+    #[derive(Deserialize)]
+    struct Known {
+        n: u64,
+    }
+    let known: Option<Known> = first(
+        db,
+        "SELECT COUNT(*) AS n FROM known_devices WHERE account_id = ?1",
+        &[text(account)],
+    )
+    .await?;
+    let known = known.map_or(0, |k| k.n);
+    let Some(hash) = hash else {
+        return Ok(false);
+    };
+    let added: Option<CountOnly> = first(
+        db,
+        "INSERT INTO known_devices (account_id, device_hash, first_ms) VALUES (?1, ?2, ?3) \
+         ON CONFLICT DO NOTHING RETURNING 1 AS n",
+        &[text(account), text(hash), num(now)],
+    )
+    .await?;
+    if added.is_some() && known >= MAX_KNOWN_DEVICES {
+        exec(
+            db,
+            "DELETE FROM known_devices WHERE account_id = ?1 AND device_hash IN \
+             (SELECT device_hash FROM known_devices WHERE account_id = ?1 \
+              ORDER BY first_ms LIMIT ?2)",
+            &[
+                text(account),
+                num(known.saturating_add(1).saturating_sub(MAX_KNOWN_DEVICES)),
+            ],
+        )
+        .await?;
+    }
+    Ok(added.is_some() && known > 0)
+}
+
+/// Sign-ins from new devices shown for this long.
+const SIGN_IN_NOTICE_MS: u64 = 30 * 86_400_000;
+
+/// `GET /v1/sign-ins`: the account's sessions signed in from new devices
+/// in the last 30 days and still signed in, other than this one.
+async fn sign_ins(req: &Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    #[derive(Deserialize)]
+    struct Row {
+        token_hash: String,
+        device: String,
+        created_ms: u64,
+    }
+    let session = authenticate(req, db, api, now).await?;
+    let rows: Vec<Row> = all(
+        db,
+        "SELECT token_hash, device, created_ms FROM sessions WHERE account_id = ?1 \
+         AND new_device = 1 AND read_only = 0 AND token_hash != ?2 AND created_ms > ?3 \
+         ORDER BY created_ms DESC LIMIT 20",
+        &[
+            text(&b64(session.account_id.as_bytes())),
+            text(&b64(&session.token_hash)),
+            num(now.saturating_sub(SIGN_IN_NOTICE_MS)),
+        ],
+    )
+    .await?;
+    json(&wire::SignInsResponse {
+        sign_ins: rows
+            .into_iter()
+            .map(|r| wire::SignInJson {
+                id: r.token_hash,
+                device: r.device,
+                created_ms: r.created_ms,
+            })
+            .collect(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -734,6 +1235,19 @@ async fn recovery_finish_handler(req: &mut Request, db: &D1Database, ip: &str, n
             "DELETE FROM limits WHERE key = ?1",
             &[text(&http::LOGIN_FAILURES.key(record.identity.as_bytes()))],
         )?,
+        // The recovery key stands in for the second step: someone
+        // recovering has often lost the phone with the authenticator too.
+        // Two-step login is turned off, and can be turned on again.
+        stmt(
+            db,
+            "UPDATE accounts SET two_step = NULL, two_step_last = NULL WHERE account_id = ?1",
+            core::slice::from_ref(&account_id),
+        )?,
+        stmt(
+            db,
+            "DELETE FROM two_step_backup WHERE account_id = ?1",
+            core::slice::from_ref(&account_id),
+        )?,
     ];
     db.batch(statements).await.map_err(storage)?;
     Ok("{}".into())
@@ -802,6 +1316,73 @@ async fn password_change(
         )?,
     ];
     db.batch(statements).await.map_err(storage)?;
+    let tag = crate::notify::session_tag(&session.token_hash);
+    crate::notify::close(env, &session.account_id, crate::notify::Close::AllBut(&tag)).await;
+    Ok("{}".into())
+}
+
+/// `POST /v1/email`: the account moves to a new email address, with a new
+/// password record made for it (spec section 4.8). Like a password change
+/// it needs a fresh session and ends every other session. The recovery key
+/// is removed: its token is bound to the old address (spec 11.2), and only
+/// the user holds the key to make a new one.
+async fn email_change(
+    req: &mut Request,
+    db: &D1Database,
+    api: &Api,
+    env: &Env,
+    now: u64,
+) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_fresh_session(&session, now)?;
+    let r: wire::EmailChangeRequest = body(req).await?;
+    let email = identity(&r.email)?;
+    let account = account_by_id(db, &session.account_id)
+        .await?
+        .ok_or(ApiError::Storage)?;
+    let upload = unb64(&r.upload, MAX_OPAQUE_BYTES)?;
+    let wrapped = unb64(&r.wrapped_key_set, WRAPPED_KEY_SET_LEN)?;
+    let record = change_password(
+        &account,
+        &NewPassword {
+            registration_upload: &upload,
+            salt: AccountSalt::from_bytes(unb64_array(&r.salt)?),
+            kdf: KdfParams::from(r.kdf),
+            wrapped_key_set: &wrapped,
+        },
+    )?;
+    if account_by_email(db, &email).await?.is_some() {
+        return Err(ApiError::Core(CoreError::Conflict));
+    }
+    let account_id = text(&b64(record.account_id.as_bytes()));
+    let statements = vec![
+        update_password(db, &record)?,
+        stmt(
+            db,
+            "UPDATE accounts SET email = ?2 WHERE account_id = ?1",
+            &[account_id.clone(), text(email.as_str())],
+        )?,
+        stmt(
+            db,
+            "DELETE FROM recovery WHERE account_id = ?1",
+            core::slice::from_ref(&account_id),
+        )?,
+        stmt(
+            db,
+            "DELETE FROM sessions WHERE account_id = ?1 AND token_hash != ?2",
+            &[account_id.clone(), text(&b64(&session.token_hash))],
+        )?,
+        stmt(
+            db,
+            "DELETE FROM logins WHERE account_id = ?1",
+            core::slice::from_ref(&account_id),
+        )?,
+    ];
+    // The address is unique: if another account took it a moment ago, the
+    // whole change fails and nothing is changed.
+    db.batch(statements)
+        .await
+        .map_err(|_| ApiError::Core(CoreError::Conflict))?;
     let tag = crate::notify::session_tag(&session.token_hash);
     crate::notify::close(env, &session.account_id, crate::notify::Close::AllBut(&tag)).await;
     Ok("{}".into())
@@ -1120,9 +1701,11 @@ async fn enrolment_put(
     let session = authenticate(req, db, api, now).await?;
     let r: EnrolmentPutRequest = body(req).await?;
     let transfer = accept_enrolment(&unb64(&r.sealed, MAX_ENROLMENT_BYTES)?, now)?;
-    exec(
+    // One transfer per code: approving the same code again is refused.
+    let stored: Option<CountOnly> = first(
         db,
-        "INSERT INTO enrolments (session_id, account_id, sealed, expires_ms) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO enrolments (session_id, account_id, sealed, expires_ms) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT DO NOTHING RETURNING 1 AS n",
         &[
             text(&b64(id)),
             text(&b64(session.account_id.as_bytes())),
@@ -1131,6 +1714,9 @@ async fn enrolment_put(
         ],
     )
     .await?;
+    if stored.is_none() {
+        return Err(ApiError::Core(CoreError::Conflict));
+    }
     Ok("{}".into())
 }
 
@@ -1937,6 +2523,21 @@ async fn account_delete(
             "DELETE FROM enrolments WHERE account_id = ?1",
             core::slice::from_ref(&text(&me)),
         )?,
+        stmt(
+            db,
+            "DELETE FROM known_devices WHERE account_id = ?1",
+            core::slice::from_ref(&text(&me)),
+        )?,
+        stmt(
+            db,
+            "DELETE FROM two_step_backup WHERE account_id = ?1",
+            core::slice::from_ref(&text(&me)),
+        )?,
+        stmt(
+            db,
+            "DELETE FROM sign_in_log WHERE account_id = ?1",
+            core::slice::from_ref(&text(&me)),
+        )?,
     ];
     db.batch(statements).await.map_err(storage)?;
     let tag = crate::notify::session_tag(&session.token_hash);
@@ -2026,6 +2627,21 @@ async fn delete_due_accounts(db: &D1Database, now: u64) -> Result<(), ApiError> 
         )?,
         stmt(
             db,
+            &format!("DELETE FROM known_devices WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM two_step_backup WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM sign_in_log WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
             &format!("DELETE FROM recovery WHERE account_id IN ({DUE})"),
             &at,
         )?,
@@ -2043,6 +2659,7 @@ async fn delete_due_accounts(db: &D1Database, now: u64) -> Result<(), ApiError> 
             db,
             "UPDATE accounts SET email = 'deleted:' || account_id, salt = '', \
              opaque_record = '', wrapped_key_set = '', kdf_m = 0, kdf_t = 0, kdf_p = 0, \
+             two_step = NULL, two_step_last = NULL, \
              deleting_ms = -1 WHERE deleting_ms > 0 AND deleting_ms <= ?1",
             &at,
         )?,
@@ -2071,6 +2688,55 @@ async fn feedback(req: &mut Request, db: &D1Database, ip: &str, now: u64) -> Ans
     )
     .await?;
     Ok("{}".into())
+}
+
+/// The files the apps may fetch through `/v1/update/`.
+const UPDATE_FILES: &[&str] = &[
+    "latest.json",
+    "latest.json.sig",
+    "BlackBoxus-android.apk",
+    "BlackBoxus-windows-x64-setup.exe",
+    "BlackBoxus-linux-x86_64.AppImage",
+];
+
+/// `GET /v1/update/{name}`: one file of the latest release, streamed from
+/// GitHub. Anything not in [`UPDATE_FILES`] is not found.
+async fn update_file(name: &str) -> worker::Result<Response> {
+    let not_found = || {
+        let (status, body, _) = parts(Err(ApiError::NotFound));
+        Ok(Response::builder()
+            .with_status(status)
+            .fixed(body.into_bytes()))
+    };
+    if !UPDATE_FILES.contains(&name) {
+        return not_found();
+    }
+    let headers = Headers::new();
+    headers.set("User-Agent", "BlackBoxus-server")?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get).with_headers(headers);
+    let request = Request::new_with_init(
+        &format!("https://github.com/ktnreddy/BlackBoxus/releases/latest/download/{name}"),
+        &init,
+    )?;
+    let mut upstream = worker::Fetch::Request(request).send().await?;
+    if upstream.status_code() != 200 {
+        return not_found();
+    }
+    let mut builder = Response::builder()
+        .with_status(200)
+        .with_header("Content-Type", "application/octet-stream")?
+        .with_header("Cache-Control", "no-store")?;
+    for (k, v) in http::SECURITY_HEADERS {
+        builder = builder.with_header(k, v)?;
+    }
+    if let Some(length) = upstream.headers().get("Content-Length")? {
+        builder = builder.with_header("Content-Length", &length)?;
+    }
+    match upstream.stream() {
+        Ok(body) => Ok(builder.from_stream(body)?),
+        Err(_) => not_found(),
+    }
 }
 
 /// How long the latest version is kept before GitHub is asked again.
@@ -2369,7 +3035,12 @@ struct SessionRow {
     created_ms: u64,
     last_used_ms: u64,
     read_only: u8,
+    #[serde(default)]
+    two_step_pending: u8,
 }
+
+/// How long a sign-in may wait for its two-step code.
+const TWO_STEP_WAIT_MS: u64 = 10 * 60_000;
 
 /// Checks the bearer token and applies the per-session rate limit.
 async fn authenticate(
@@ -2384,11 +3055,12 @@ async fn authenticate(
     let key = b64(&hash);
     let row: Option<SessionRow> = first(
         db,
-        "SELECT account_id, created_ms, last_used_ms, read_only FROM sessions \
+        "SELECT account_id, created_ms, last_used_ms, read_only, two_step_pending FROM sessions \
          WHERE token_hash = ?1",
         &[text(&key)],
     )
     .await?;
+    let pending = row.as_ref().is_some_and(|r| r.two_step_pending != 0);
     let stored = row
         .map(|r| {
             Ok::<_, ApiError>(Session {
@@ -2415,6 +3087,23 @@ async fn authenticate(
             return Err(e.into());
         }
     };
+    // A sign-in still waiting for its two-step code can only send it, or
+    // sign out, and only for a few minutes.
+    if pending {
+        let path = req.path();
+        if now.saturating_sub(session.created_ms) > TWO_STEP_WAIT_MS {
+            let _ = exec(
+                db,
+                "DELETE FROM sessions WHERE token_hash = ?1",
+                &[text(&key)],
+            )
+            .await;
+            return Err(UNAUTHENTICATED);
+        }
+        if path != "/v1/login/two-step" && path != "/v1/logout" {
+            return Err(ApiError::TwoStepRequired);
+        }
+    }
     // An emergency session can only read the owner's vaults and keys.
     if session.read_only {
         let path = req.path();
@@ -2473,11 +3162,21 @@ async fn check_not_locked(
     identity: &ClientIdentity,
     now: u64,
 ) -> Result<(), ApiError> {
-    let failures = &http::LOGIN_FAILURES;
+    check_under(db, &http::LOGIN_FAILURES, identity.as_bytes(), now).await
+}
+
+/// Whether `subject` is still under `failures` (counted by [`limit`] on
+/// each failure), without counting this request.
+async fn check_under(
+    db: &D1Database,
+    failures: &http::Limit,
+    subject: &[u8],
+    now: u64,
+) -> Result<(), ApiError> {
     let row: Option<LimitRow> = first(
         db,
         "SELECT count, window_start_ms FROM limits WHERE key = ?1",
-        &[text(&failures.key(identity.as_bytes()))],
+        &[text(&failures.key(subject))],
     )
     .await?;
     match row {

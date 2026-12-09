@@ -69,6 +69,11 @@
 
   // svelte-ignore state_referenced_locally
   let type = $state<Kind>(initialType);
+  const NAME_HINT: Record<string, string> = {
+    login: "GitHub, Netflix…",
+    card: "Travel card, Personal Visa…",
+    note: "Wi-Fi password, Locker code…",
+  };
   // svelte-ignore state_referenced_locally
   let target = $state(vault);
   const specs = $derived(FORMS[type]);
@@ -238,7 +243,7 @@
   <main class="form">
     <label class="fld">
       <span class="lbl">Name</span>
-      <input class="inp" bind:value={title} disabled={busy || loading} autocapitalize="words" />
+      <input class="inp" placeholder={NAME_HINT[type] ?? ""} bind:value={title} disabled={busy || loading} autocapitalize="words" />
     </label>
 
     {#each specs.filter(visible) as s (s.kind)}

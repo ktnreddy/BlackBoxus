@@ -6,6 +6,10 @@ members = [
     "crates/server-worker",
     "crates/wire",
     "crates/client-core",
+    "crates/app-core",
+    "crates/app-bridge",
+    "apps/android/bridge",
+    "apps/ios/bridge",
     "apps/desktop/src-tauri",
 ]
 
@@ -46,3 +50,10 @@ codegen-units = 1
 lto = "fat"
 opt-level = 3
 panic = "abort"
+
+# The phone apps' bridges: the release settings, but a panic unwinds, so
+# the bridge's catch_unwind turns it into an error the app shows, instead
+# of the whole app closing. Desktop and server keep `abort`.
+[profile.mobile]
+inherits = "release"
+panic = "unwind"

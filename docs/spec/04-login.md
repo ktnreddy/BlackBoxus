@@ -116,13 +116,42 @@ The OPAQUE server setup (the OPRF seed and the server's long-term key pair) is t
 - Losing it does not expose any user data, but it invalidates every registration: users must then re-register from a signed-in device.
 - If it is stolen, an attacker could impersonate the server to clients. They still learn nothing about `OPW`, the Secret Key or vault contents, which stay protected by Sections 3 and 5.
 
-## 4.8 Security considerations
+## 4.8 Changing the email address
+
+The email address is part of the OPAQUE identities (Section 4.3) and of the inputs to `OPW` (Section 3.5), so moving an account to a new address is a new registration for the same account. The client, with the master password and Secret Key already in hand and a session less than 5 minutes old:
+
+1. derives `OPW` for the new address with a new salt, and runs OPAQUE registration for it (Section 4.4) against `POST /v1/register/start` with the new address;
+2. wraps the current key set again with the new `AUK` (method 1, Section 5.4), since `AUK` also depends on the email;
+3. sends `POST /v1/email` with the new address, the registration upload, the salt, the KDF parameters and the wrapped key set (Section 12.7).
+
+The server MUST refuse an address already used by another account (`conflict`), and MUST make the change atomically: the new email, login record and method-1 wrapped key set replace the old ones together. It MUST end every other session and pending login, as for a password change (Section 3.9). It MUST delete the recovery key (method 4): its token is bound to the old address (Section 11.2), and only the user holds the key needed to make a new one, so the client offers to create a new recovery key straight away. The Secret Key, the key set and the vaults do not change. The key transparency log is unchanged, as it names the account ID and not the email address.
+
+## 4.9 Two-step login
+
+An account can also ask for a second factor when a device signs in: a six-digit code from an authenticator app (TOTP, RFC 6238 with HMAC-SHA-1, 30-second steps, 160-bit secret), or a one-time backup code. It is an extra check at the server only. It adds nothing to encryption: without the master password and Secret Key, a session reaches only ciphertext (Section 4.10).
+
+**Turning it on.** The client makes the secret with a CSPRNG and shows it as an `otpauth://` link and a QR code. The server stores it only after a code from it checks out (`POST /v1/two-step`, with a session less than 5 minutes old), then answers with 10 backup codes. A backup code is 10 characters from a 31-character alphabet without look-alikes (`0`, `O`, `1`, `I`, `L`), about 49 bits; the server keeps only the SHA-256 of each, of the code's letters and digits in upper case, and deletes each one when it is used. New codes replace any left (`POST /v1/two-step/backup`). The device that turned it on counts as having passed.
+
+**Signing in.** When the account has two-step login on, `POST /v1/login/finish` creates the session as pending, unless this install's device ID (Section 10.3) passed two-step login in the last 30 days, and answers `two_step: true`. A pending session MAY only call `POST /v1/login/two-step` and `POST /v1/logout`; anything else is `not_allowed` with the error code `two_step_required`, and the server deletes it after 10 minutes. The client asks the user for the code and sends it to `POST /v1/login/two-step`.
+
+The server accepts the code for the current step or the one before or after it, and never a step at or before the last one accepted for the account, so a code cannot be used twice. A code that is not six digits is checked as a backup code. A wrong code is `wrong_code`: after 5 for one sign-in the session is deleted, and after 10 for the account in 15 minutes every code is refused until the window ends, so codes cannot be guessed across many sign-ins. A right code clears the pending mark and records the device as passed. Only then does the server note the sign-in, send the new-device notice and cancel a pending account deletion (Section 12.13).
+
+**Turning it off.** `DELETE /v1/two-step`, with a session less than 5 minutes old, deletes the secret and the backup codes. Recovery with the recovery key (Section 11.3) also turns it off, since the user may have lost the authenticator with the device.
+
+## 4.10 Sign-in history and notices
+
+The server keeps for each account the last 100 sign-ins and failed attempts of the last 90 days: when, the app's platform and version from its User-Agent (as for `GET /v1/sessions`), and the outcome (signed in, signed in on a new device, wrong password, wrong code). It keeps no IP address or location. The account reads it with `GET /v1/sign-ins/history`.
+
+A sign-in with a device ID the account hasn't used before, when it has used others, is a new device: the server sends `{"t":"sign_in"}` to the account's live connections (Section 12.12), and its other devices show a notice from `GET /v1/sign-ins` with a way to end that session.
+
+## 4.11 Security considerations
 
 - **No password at the server.** The server sees only blinded values and an OPAQUE record. Neither allows offline guessing without the server's OPRF key, and even then `OPW` includes the 128-bit Secret Key.
 - **Independence from encryption.** Logging in grants access to *ciphertext* only. Decryption needs `AUK`, which is derived separately (Section 3.5) and never involved in OPAQUE.
 - **Rate limiting.** Login attempts SHOULD still be rate-limited per account and per network address to limit abuse and resource use.
+- **Two-step login is not encryption.** The authenticator secret is stored at the server as it must be to check codes; someone who reads the server's database learns it, but still needs the master password and Secret Key to decrypt anything. It protects against a stolen password and Secret Key being used to sign in from a new device, and to change account settings.
 - **Implementation.** BlackBoxus uses the `opaque-ke` crate, which implements RFC 9807 and is validated against its test vectors. An earlier version of the crate was audited by NCC Group in 2021; the version used here has not been separately audited.
 
-## 4.9 Test vectors
+## 4.12 Test vectors
 
 OPAQUE itself is covered by the RFC 9807 test vectors. The BlackBoxus-specific parts (identity canonicalisation and session-token derivation) are covered by [`vectors/04-login.json`](vectors/04-login.json).
