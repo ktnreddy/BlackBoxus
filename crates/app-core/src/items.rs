@@ -298,8 +298,14 @@ fn card_line(item: &Item) -> Option<String> {
 /// The item's website as a link to open: http or https only, with
 /// `https://` added when no scheme is given.
 pub fn website(item: &Item) -> Option<String> {
-    let text = first(item, FieldKind::Url)?.trim();
-    if text.is_empty() || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    // The first address that's a website, not an app's.
+    let text = item
+        .fields
+        .iter()
+        .filter(|f| f.kind == FieldKind::Url)
+        .map(|f| f.value.trim())
+        .find(|v| !v.is_empty() && !v.to_ascii_lowercase().starts_with("androidapp:"))?;
+    if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
     let lower = text.to_ascii_lowercase();

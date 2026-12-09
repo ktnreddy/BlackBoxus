@@ -281,6 +281,12 @@ pub enum AppError {
         "You're the only owner of {0}. Make someone else an owner there, or remove everyone else, before deleting your account."
     )]
     SoleOwner(String),
+    /// A vault to delete still has other people in it.
+    #[error("Remove everyone else from this vault before deleting it.")]
+    VaultShared,
+    /// The vault to delete is the account's only vault of its own.
+    #[error("This is your only vault. Make another one before deleting it.")]
+    LastVault,
     /// The server still sees a vault shared with someone else.
     #[error("A vault is still shared with someone else. Sync, then try again.")]
     StillShared,
@@ -347,6 +353,8 @@ impl AppError {
             Self::LastOwner => "last_owner",
             Self::SoleOwner(_) => "sole_owner",
             Self::StillShared => "still_shared",
+            Self::VaultShared => "vault_shared",
+            Self::LastVault => "last_vault",
             Self::AccountDeleted => "account_deleted",
             Self::InvalidSetting => "invalid_setting",
             Self::InvalidFeedback => "invalid_feedback",

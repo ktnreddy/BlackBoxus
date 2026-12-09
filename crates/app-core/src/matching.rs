@@ -20,10 +20,17 @@ struct Site {
     domain: Option<String>,
 }
 
-/// Reads a page address. Only `https` and `http` pages can be filled.
+/// Reads a page address. Only `https` and `http` pages can be filled. An
+/// address without a scheme ("example.com/login", as iOS sometimes gives
+/// it) is read as `https`, as a saved one is.
 fn page_site(url: &str) -> Option<Site> {
-    let url = Url::parse(url).ok()?;
-    site(&url)
+    let url = url.trim();
+    let parsed = Url::parse(url).ok().filter(Url::has_host).or_else(|| {
+        (!url.contains("://"))
+            .then(|| Url::parse(&format!("https://{url}")).ok())
+            .flatten()
+    })?;
+    site(&parsed)
 }
 
 /// Reads an address saved in a login, which people often type without a
@@ -79,6 +86,76 @@ pub fn matches(saved: &str, page: &str) -> bool {
     match (&saved.domain, &page.domain) {
         (Some(a), Some(b)) => a == b && (saved.port.is_none() || saved.port == page.port),
         _ => saved.host == page.host && saved.port == page.port,
+    }
+}
+
+/// The address an Android app's login is saved under:
+/// `androidapp://<package>?cert=<signing key's SHA-256, hex>`. Matched by
+/// [`matches_app`], never by [`matches`]: an app is not a website.
+pub const APP_SCHEME: &str = "androidapp";
+
+/// A signing-key fingerprint as plain lowercase hex: "AB:CD:…" and "abcd…"
+/// read the same; `None` unless it is a SHA-256 (64 hex digits).
+fn plain_fingerprint(text: &str) -> Option<String> {
+    let hex: String = text
+        .chars()
+        .filter(|c| *c != ':')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    (hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit())).then_some(hex)
+}
+
+/// Whether a text is an Android package name ("com.example.app").
+fn is_package(name: &str) -> bool {
+    name.len() <= 255
+        && name.contains('.')
+        && name.split('.').all(|part| {
+            part.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+/// The address to save an app's login under, with its signing key when
+/// known; `None` if `package` is not a package name.
+#[must_use]
+pub fn app_address(package: &str, fingerprint: Option<&str>) -> Option<String> {
+    if !is_package(package) {
+        return None;
+    }
+    Some(match fingerprint.and_then(plain_fingerprint) {
+        Some(cert) => format!("{APP_SCHEME}://{package}?cert={cert}"),
+        None => format!("{APP_SCHEME}://{package}"),
+    })
+}
+
+/// Whether a login saved under `saved` belongs to the app `package`,
+/// signed with the key `fingerprint`. An address that names a signing
+/// key only matches an app signed with that key, so another app given
+/// the same package name (once the real one is uninstalled) gets nothing.
+/// An address typed without one matches the package alone.
+#[must_use]
+pub fn matches_app(saved: &str, package: &str, fingerprint: Option<&str>) -> bool {
+    let Ok(url) = Url::parse(saved.trim()) else {
+        return false;
+    };
+    if url.scheme() != APP_SCHEME
+        || !url
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case(package))
+    {
+        return false;
+    }
+    let wanted = url
+        .query_pairs()
+        .find(|(k, _)| k == "cert")
+        .map(|(_, v)| plain_fingerprint(&v));
+    match wanted {
+        None => true,
+        // A key we can't read matches nothing, rather than everything.
+        Some(None) => false,
+        Some(Some(cert)) => fingerprint
+            .and_then(plain_fingerprint)
+            .is_some_and(|f| f == cert),
     }
 }
 
@@ -256,6 +333,15 @@ mod tests {
     }
 
     #[test]
+    fn pages_without_a_scheme() {
+        assert!(matches("https://example.com", "example.com"));
+        assert!(matches("https://example.com", "www.example.com/login"));
+        assert!(!matches("https://example.com", "example.org"));
+        // Something else with a scheme isn't read as a web page.
+        assert!(!matches("https://example.com", "ftp://example.com"));
+    }
+
+    #[test]
     fn no_downgrade_to_http() {
         assert!(!matches("https://example.com", "http://example.com"));
         assert!(matches("http://example.com", "http://example.com"));
@@ -309,5 +395,45 @@ mod tests {
             Some("http://localhost:3000")
         );
         assert_eq!(fillable_origin("file:///tmp/x"), None);
+    }
+
+    const CERT: &str = "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89";
+
+    #[test]
+    fn app_logins() {
+        let saved = app_address("com.example.app", Some(CERT)).unwrap();
+        assert_eq!(
+            saved,
+            "androidapp://com.example.app?cert=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        );
+        assert!(matches_app(&saved, "com.example.app", Some(CERT)));
+        // Another key, no key, or another app: nothing.
+        assert!(!matches_app(
+            &saved,
+            "com.example.app",
+            Some(&CERT.replace("AB", "00"))
+        ));
+        assert!(!matches_app(&saved, "com.example.app", None));
+        assert!(!matches_app(&saved, "com.example.other", Some(CERT)));
+        // Typed without a key: the package alone.
+        assert!(matches_app(
+            "androidapp://com.example.app",
+            "com.example.app",
+            None
+        ));
+        // A bad key matches nothing.
+        assert!(!matches_app(
+            "androidapp://com.example.app?cert=xyz",
+            "com.example.app",
+            Some(CERT)
+        ));
+        // Never a website, and websites never an app.
+        assert!(!matches(&saved, "https://com.example.app"));
+        assert!(!matches_app("https://example.com", "com.example.app", None));
+        assert_eq!(app_address("not a package", None), None);
+        assert_eq!(
+            app_address("com.example.app", Some("short")).as_deref(),
+            Some("androidapp://com.example.app")
+        );
     }
 }

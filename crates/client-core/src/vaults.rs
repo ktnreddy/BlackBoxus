@@ -49,6 +49,19 @@ pub fn list_request(unlocked: &Unlocked) -> Request {
     Request::get("/v1/vaults".into(), Some(&unlocked.session))
 }
 
+/// `DELETE /v1/vaults/{id}`: deletes a vault for good, with everything in
+/// it. The server asks for a session less than five minutes old, and for
+/// this account to be the vault's owner and its only member.
+#[must_use]
+pub fn delete_request(session: &crate::http::Session, vault_id: &VaultId) -> Request {
+    Request {
+        method: Method::Delete,
+        path: format!("/v1/vaults/{}", wire::b64(vault_id.as_bytes())),
+        body: None,
+        authorization: Some(session.authorization()),
+    }
+}
+
 /// Reads the answer to [`list_request`].
 ///
 /// # Errors

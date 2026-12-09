@@ -29,6 +29,8 @@
   class="mark"
   class:light={drawn?.tile === "light"}
   class:dark={drawn?.tile === "dark"}
+  class:full={drawn?.tile === "full"}
+  style:background={drawn?.tile === "full" ? (drawn.fill ?? "#fff") : undefined}
   style:width="{size}px"
   style:height="{size}px"
   style:border-radius="{Math.round(size * 0.3)}px"
@@ -36,7 +38,14 @@
   aria-hidden="true"
 >
   {#if drawn}
-    <img src={drawn.src} alt="" width={Math.round(size * 0.62)} height={Math.round(size * 0.62)} />
+    <!-- A logo that is itself a square (Netflix's) fills the tile, like an
+         app icon, rather than sitting small inside a white one. -->
+    {#if drawn.tile === "full"}
+      <img class="whole" src={drawn.src} alt="" />
+    {:else}
+      {@const side = Math.round(size * 0.62)}
+      <img src={drawn.src} alt="" width={side} height={side} />
+    {/if}
   {:else}
     {title.slice(0, 1).toUpperCase()}
   {/if}
@@ -44,6 +53,7 @@
 
 <style>
   .mark {
+    overflow: hidden;
     background: var(--panel-2);
     border: 1px solid var(--line);
     display: flex;
@@ -60,7 +70,14 @@
     background: #2a2a2e;
     border-color: transparent;
   }
+  .mark.full {
+    border: 0;
+  }
   img {
     display: block;
+  }
+  img.whole {
+    width: 100%;
+    height: 100%;
   }
 </style>

@@ -86,6 +86,8 @@ const COMMANDS = new Set([
   "change_member_role",
   "remove_member",
   "leave_vault",
+  "delete_vault",
+  "email_available",
   "recovery_key_status",
   "create_recovery_key",
   "remove_recovery_key",

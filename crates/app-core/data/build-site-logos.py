@@ -13,9 +13,9 @@ Two free sets, from their npm packages, unpacked next to each other:
    the brands draw them. Where a brand has a square icon and a wide
    wordmark, the icon is used; wordmarks alone are left out.
 2. For brands not in that set, the one-colour logo from Simple Icons
-   (CC0), filled with the brand's own colour, which is how those logos
-   look. Logos with share-alike, non-commercial or no-derivatives terms
-   are left out.
+   (CC0), drawn the way app icons are: the mark in white (or near-black,
+   on a pale colour) on a square of the brand's own colour. Logos with
+   share-alike, non-commercial or no-derivatives terms are left out.
 
 The output is deflate-compressed text, one logo per line:
 
@@ -85,9 +85,12 @@ def main() -> None:
             continue
         svg = (simple_pkg / "icons" / f"{slug}.svg").read_text()
         d = re.search(r' d="([^"]+)"', svg).group(1)
-        tile = "dark" if luminance(icon["hex"]) > 0.8 else "light"
-        lines[slug] = (f'{slug}\t{tile}\t<svg xmlns="http://www.w3.org/2000/svg" '
-                       f'viewBox="0 0 24 24"><path fill="#{icon["hex"]}" d="{d}"/></svg>')
+        # An app-icon square: the brand's colour behind, the mark at 60%
+        # in whichever of white or near-black reads on it.
+        mark = "111111" if luminance(icon["hex"]) > 0.45 else "ffffff"
+        lines[slug] = (f'{slug}\tlight\t<svg xmlns="http://www.w3.org/2000/svg" '
+                       f'viewBox="0 0 24 24"><rect width="24" height="24" fill="#{icon["hex"]}"/>'
+                       f'<path transform="translate(4.8 4.8) scale(0.6)" fill="#{mark}" d="{d}"/></svg>')
         if licence in CREDIT:
             credits.append(f"- {icon['title']}: {licence}, {icon.get('source', '')}")
     here = Path(__file__).parent
@@ -100,7 +103,8 @@ def main() -> None:
         "- gilbarbara/logos (https://github.com/gilbarbara/logos), via Iconify's "
         "@iconify-json/logos, released under CC0 1.0: the full-colour logos.\n"
         f"- Simple Icons {simple_version} (https://simpleicons.org), released "
-        "under CC0 1.0: one-colour logos for the other brands.\n\n"
+        "under CC0 1.0: one-colour logos for the other brands, drawn on a "
+        "square of the brand's colour.\n\n"
         "The logos are trademarks of their owners and are shown only to "
         "recognise a saved site; BlackBoxus isn't connected with or endorsed "
         "by them.\n\n"

@@ -88,7 +88,7 @@ Someone who steals a recipient's X-Wing secret key can open every share sent to 
 
 ### 13.6.8 Account enumeration
 
-Pre-login, login and recovery answer unknown addresses like real ones, with two exceptions: registration necessarily fails for a taken address, and an account created with non-default Argon2id parameters is distinguishable, because unknown addresses are answered with the defaults (Section 3.4).
+Pre-login, login and recovery answer unknown addresses like real ones, with three exceptions: registration necessarily fails for a taken address; sign-up asks whether an address is taken before the password is chosen, which is rate limited per IP address and for everyone together (Section 12.15); and an account created with non-default Argon2id parameters is distinguishable, because unknown addresses are answered with the defaults (Section 3.4).
 
 ### 13.6.9 Email ownership
 

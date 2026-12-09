@@ -41,10 +41,11 @@ use worker::{
 use zeroize::Zeroizing;
 
 use crate::http::{
-    self, ApiError, EnrolmentGetResponse, EnrolmentPutRequest, KeySetResponse, Limit,
-    LoginFinishRequest, LoginStartRequest, LoginStartResponse, PreloginRequest, PreloginResponse,
-    RegisterFinishRequest, RegisterFinishResponse, RegisterStartRequest, RegisterStartResponse,
-    Route, WrappedJson, b64, unb64, unb64_array,
+    self, ApiError, EmailCheckRequest, EmailCheckResponse, EnrolmentGetResponse,
+    EnrolmentPutRequest, KeySetResponse, Limit, LoginFinishRequest, LoginStartRequest,
+    LoginStartResponse, PreloginRequest, PreloginResponse, RegisterFinishRequest,
+    RegisterFinishResponse, RegisterStartRequest, RegisterStartResponse, Route, WrappedJson, b64,
+    unb64, unb64_array,
 };
 use wire::{
     BatchAnswer, BatchRequest, BatchResponse, EmergencyGrantJson, EmergencyPutRequest,
@@ -273,6 +274,7 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
         .unwrap_or_default();
     match route {
         Route::Prelogin => prelogin(req, &db, api, &ip, now).await,
+        Route::EmailCheck => email_check(req, &db, &ip, now).await,
         Route::RegisterStart => register_start(req, &db, api, &ip, now).await,
         Route::RegisterFinish => register_finish(req, &db, api, &ip, now).await,
         Route::LoginStart => login_start(req, &db, api, &ip, now).await,
@@ -380,6 +382,7 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
         Route::FilePiecePut(v, f, n) => file_piece_put(req, &db, api, &v, &f, n, now).await,
         Route::FilePieceGet(v, f, n) => file_piece_get(req, &db, api, &v, &f, n, now).await,
         Route::FileDelete(v, f) => file_delete(req, &db, api, &v, &f, now).await,
+        Route::VaultDelete(v) => vault_delete(req, &db, api, &v, now).await,
         Route::NotImplemented => Err(ApiError::NotImplemented),
     }
 }
@@ -399,6 +402,19 @@ async fn prelogin(req: &mut Request, db: &D1Database, api: &Api, ip: &str, now: 
         salt: b64(salt.as_bytes()),
         kdf: kdf.into(),
     })
+}
+
+/// `POST /v1/register/check` (spec section 12.15): whether an account can
+/// be made with an address, so sign-up can say so before the password is
+/// chosen. This tells whoever asks whether the address has an account,
+/// which is why it is limited per IP address and for everyone together.
+async fn email_check(req: &mut Request, db: &D1Database, ip: &str, now: u64) -> Answer {
+    let r: EmailCheckRequest = body(req).await?;
+    let identity = identity(&r.email)?;
+    limit(db, &http::EMAIL_CHECK_PER_IP, ip.as_bytes(), now).await?;
+    limit(db, &http::EMAIL_CHECK_ALL, b"all", now).await?;
+    let taken = account_by_email(db, &identity).await?.is_some();
+    json(&EmailCheckResponse { available: !taken })
 }
 
 async fn register_start(
@@ -3018,6 +3034,59 @@ async fn file_delete(
             &args,
         )?,
     ];
+    db.batch(statements).await.map_err(storage)?;
+    Ok("{}".into())
+}
+
+/// `DELETE /v1/vaults/{id}` (spec section 12.14): deletes a vault, with
+/// its items, files, log and keys, for good. Only an owner who is its
+/// last member may, from a session less than five minutes old, so a stolen
+/// session token can't, and no one loses what's shared with them without
+/// first being removed from it.
+async fn vault_delete(
+    req: &Request,
+    db: &D1Database,
+    api: &Api,
+    vault_id: &VaultId,
+    now: u64,
+) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_fresh_session(&session, now)?;
+    let role = load_rules(db, vault_id)
+        .await?
+        .0
+        .and_then(|r| r.role(&session.account_id));
+    if role != Some(vault_core::log::Role::Owner) {
+        return Err(ApiError::Core(CoreError::NotAllowed));
+    }
+    let vault = b64(vault_id.as_bytes());
+    let me = b64(session.account_id.as_bytes());
+    let others: Option<CountOnly> = first(
+        db,
+        "SELECT COUNT(*) AS n FROM vault_access WHERE vault_id = ?1 AND account_id <> ?2",
+        &[text(&vault), text(&me)],
+    )
+    .await?;
+    if others.map_or(0, |c| c.n) > 0 {
+        return Err(ApiError::Core(CoreError::Conflict));
+    }
+    let mut statements = Vec::new();
+    for table in [
+        "file_pieces",
+        "files",
+        "vault_items",
+        "vault_log",
+        "vault_rules",
+        "vault_keys",
+        "shares",
+        "vault_access",
+    ] {
+        statements.push(stmt(
+            db,
+            &format!("DELETE FROM {table} WHERE vault_id = ?1"),
+            core::slice::from_ref(&text(&vault)),
+        )?);
+    }
     db.batch(statements).await.map_err(storage)?;
     Ok("{}".into())
 }

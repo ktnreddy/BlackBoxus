@@ -3,7 +3,7 @@
 The logos shown next to items come from two free sets, built into the app (data/build-site-logos.py):
 
 - gilbarbara/logos (https://github.com/gilbarbara/logos), via Iconify's @iconify-json/logos, released under CC0 1.0: the full-colour logos.
-- Simple Icons 16.39.0 (https://simpleicons.org), released under CC0 1.0: one-colour logos for the other brands.
+- Simple Icons 16.39.0 (https://simpleicons.org), released under CC0 1.0: one-colour logos for the other brands, drawn on a square of the brand's colour.
 
 The logos are trademarks of their owners and are shown only to recognise a saved site; BlackBoxus isn't connected with or endorsed by them.
 

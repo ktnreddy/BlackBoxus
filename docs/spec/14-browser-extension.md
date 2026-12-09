@@ -77,6 +77,8 @@ A login matches a page if one of its website fields names the same site:
 - A port saved with the website must match the page's.
 - A login saved for `https` is never offered to an `http` page. An `http` page is marked as not secure in the popup.
 
+On Android, a login saved from another app's sign-in screen also has the address `androidapp://<package>?cert=<hex SHA-256 of the app's signing key>`. It is never matched to a web page. It matches a sign-in screen in that app only when the app is signed with that key; an address without `cert` (typed by hand) matches the package name alone.
+
 ## 14.6 Filling
 
 Filling starts from one of three places:

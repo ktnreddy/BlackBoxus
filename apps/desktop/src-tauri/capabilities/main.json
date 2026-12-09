@@ -86,6 +86,8 @@
     "allow-change-member-role",
     "allow-remove-member",
     "allow-leave-vault",
+    "allow-delete-vault",
+    "allow-email-available",
     "allow-recovery-key-status",
     "allow-create-recovery-key",
     "allow-remove-recovery-key",

@@ -66,6 +66,8 @@ fn start(dir: PathBuf, platform: Platform) -> Result<(), AppError> {
         DeviceUnlock::new(dir, Box::new(keys)),
     )
     .with_clipboard(Box::new(platform.clone()));
+    // Changes show at once and are sent in the background.
+    state.outbox.enable();
     // A second start (the activity made again) keeps the first state.
     let _ = HOST.set(AndroidHost(Arc::new(Inner { state, platform })));
     Ok(())

@@ -27,6 +27,30 @@ use crate::state::AppState;
 /// The most logins one answer lists.
 const MAX_LOGINS: usize = 500;
 
+/// An Android app whose form is being filled or saved: its package name
+/// and the SHA-256 fingerprint of the key it is signed with.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AppId {
+    /// The package name, such as `com.example.app`.
+    pub package: String,
+    /// Its signing key's SHA-256 ("AB:CD:…"), if Android gave it.
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+}
+
+impl AppId {
+    fn owns(&self, item: &Item) -> bool {
+        item.fields.iter().any(|f| {
+            f.kind == FieldKind::Url
+                && matching::matches_app(&f.value, &self.package, self.fingerprint.as_deref())
+        })
+    }
+
+    fn address(&self) -> Option<String> {
+        matching::app_address(&self.package, self.fingerprint.as_deref())
+    }
+}
+
 /// A question from the autofill picker.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -39,6 +63,9 @@ pub enum Ask {
     Logins {
         /// The web page, or `None` in an app.
         page: Option<String>,
+        /// In an app, which one: its own logins come first, marked `for_app`.
+        #[serde(default)]
+        app: Option<AppId>,
     },
     /// The username and password of one login the person picked.
     Fill {
@@ -183,6 +210,10 @@ pub enum Ask {
         password: zeroize::Zeroizing<String>,
         /// The web page, or `None` in an app.
         page: Option<String>,
+        /// In an app, which one: the login is saved under it, so it's
+        /// offered there next time.
+        #[serde(default)]
+        app: Option<AppId>,
     },
 }
 
@@ -230,8 +261,14 @@ fn offered(item: &Item, page: Option<&str>) -> bool {
 }
 
 /// Whether `item` is the saved login for what is being saved: the same
-/// site (or, in apps, the same title) and the same username.
-fn same_login(item: &Item, title: &str, username: &str, page: Option<&str>) -> bool {
+/// site (or, in apps, the same app or title) and the same username.
+fn same_login(
+    item: &Item,
+    title: &str,
+    username: &str,
+    page: Option<&str>,
+    app: Option<&AppId>,
+) -> bool {
     item.item_type == ItemType::Login
         && item.is_active()
         && first(item, FieldKind::Username).unwrap_or("") == username
@@ -240,7 +277,10 @@ fn same_login(item: &Item, title: &str, username: &str, page: Option<&str>) -> b
                 .fields
                 .iter()
                 .any(|f| f.kind == FieldKind::Url && matching::matches(&f.value, page)),
-            None => first(item, FieldKind::Title).is_some_and(|t| t.eq_ignore_ascii_case(title)),
+            None => {
+                app.is_some_and(|a| a.owns(item))
+                    || first(item, FieldKind::Title).is_some_and(|t| t.eq_ignore_ascii_case(title))
+            }
         }
 }
 
@@ -253,9 +293,17 @@ fn login_to_save(
     username: &str,
     password: &str,
     page: Option<&str>,
+    app: Option<&AppId>,
     now: u64,
 ) -> Item {
+    // In an app, the login is kept under it, so it's offered there again
+    // (as well as on the website the app is proven to belong to, if any).
+    let app_address = app.and_then(AppId::address);
     if let Some(mut item) = existing {
+        if let Some(address) = app_address.filter(|_| !app.is_some_and(|a| a.owns(&item))) {
+            item.fields
+                .push(vault_core::Field::new(FieldKind::Url, &address));
+        }
         item.remember_password(password, now);
         if let Some(field) = item
             .fields
@@ -282,6 +330,9 @@ fn login_to_save(
     fields.push(vault_core::Field::new(FieldKind::Password, password));
     if let Some(page) = page {
         fields.push(vault_core::Field::new(FieldKind::Url, page));
+    }
+    if let Some(address) = app_address {
+        fields.push(vault_core::Field::new(FieldKind::Url, &address));
     }
     Item {
         item_type: ItemType::Login,
@@ -330,7 +381,7 @@ pub fn saved_login(
             let items = s.vaults.items(&id).unwrap_or_default();
             if let Some((_, item)) = items
                 .iter()
-                .find(|(_, item)| same_login(item, "", username, Some(page)))
+                .find(|(_, item)| same_login(item, "", username, Some(page), None))
             {
                 return Ok(if first(item, FieldKind::Password) == Some(password) {
                     Saved::Same
@@ -354,6 +405,7 @@ pub fn save(
     username: &str,
     password: &str,
     page: Option<&str>,
+    app: Option<&AppId>,
 ) -> Value {
     if password.is_empty() || password.len() > 4096 || title.len() > 512 || username.len() > 4096 {
         return json!({ "error": "invalid" });
@@ -373,7 +425,7 @@ pub fn save(
                 .items(&id)
                 .unwrap_or_default()
                 .into_iter()
-                .find(|(_, item)| same_login(item, title, username, page))
+                .find(|(_, item)| same_login(item, title, username, page, app))
             {
                 target = Some((vault.name.clone(), id, Some(item_id), Some(item)));
                 break;
@@ -393,7 +445,7 @@ pub fn save(
             }
         };
         let updated = existing.is_some();
-        let item = login_to_save(existing, title, username, password, page, now);
+        let item = login_to_save(existing, title, username, password, page, app, now);
         if offline {
             s.vaults.put_offline(&s.unlocked, id, item_id, &item)?;
         } else {
@@ -737,13 +789,21 @@ pub fn answer(state: &AppState, ask: &Ask) -> Value {
         username,
         password,
         page,
+        app,
     } = ask
     {
-        return save(state, title, username, password, page.as_deref());
+        return save(
+            state,
+            title,
+            username,
+            password,
+            page.as_deref(),
+            app.as_ref(),
+        );
     }
     let answered = state.read_session(|s| {
         Ok(match ask {
-            Ask::Logins { page } => {
+            Ask::Logins { page, app } => {
                 let mut logins = Vec::new();
                 for vault in s.vaults.summaries(&s.unlocked) {
                     let Some(id) =
@@ -768,14 +828,19 @@ pub fn answer(state: &AppState, ask: &Ask) -> Value {
                                 .and_then(crate::items::host)
                                 .and_then(|h| crate::logos::for_host(&h)),
                             "has_code": first(&item, FieldKind::TotpSecret).is_some(),
+                            "for_app": page.is_none() && app.as_ref().is_some_and(|a| a.owns(&item)),
                         }));
                     }
                 }
+                // The app's own logins first, then by title.
                 logins.sort_by_cached_key(|l| {
-                    l.get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_lowercase()
+                    (
+                        !l.get("for_app").and_then(Value::as_bool).unwrap_or(false),
+                        l.get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_lowercase(),
+                    )
                 });
                 logins.truncate(MAX_LOGINS);
                 // Nothing saved for this page: say if it looks like a site
@@ -954,7 +1019,13 @@ mod tests {
             serde_json::from_str(r#"{"id":6,"kind":"code","vault":"v","item":"i","page":null}"#)?;
         assert!(matches!(q3.ask, Ask::Code { .. }));
         assert_eq!(q.id, 4);
-        assert!(matches!(q.ask, Ask::Logins { page: None }));
+        assert!(matches!(
+            q.ask,
+            Ask::Logins {
+                page: None,
+                app: None
+            }
+        ));
         let q: Question = serde_json::from_str(
             r#"{"id":5,"kind":"fill","vault":"v","item":"i","page":"https://a.com"}"#,
         )?;
@@ -1022,27 +1093,100 @@ mod tests {
         let mut saved = login("https://example.com", "old");
         saved.fields.push(Field::new(FieldKind::Username, "alex"));
         // Same site and username: the password is replaced, nothing else.
-        assert!(same_login(&saved, "x", "alex", Some("https://example.com")));
-        let updated = login_to_save(Some(saved.clone()), "x", "alex", "new", None, 7);
+        assert!(same_login(
+            &saved,
+            "x",
+            "alex",
+            Some("https://example.com"),
+            None
+        ));
+        let updated = login_to_save(Some(saved.clone()), "x", "alex", "new", None, None, 7);
         assert_eq!(first(&updated, FieldKind::Password), Some("new"));
         // The old password is kept in the history, not lost.
         assert_eq!(updated.password_history(), vec![(7, "old")]);
         assert_eq!(first(&updated, FieldKind::Title), Some("Example"));
         assert_eq!(updated.modified_ms, 7);
         // Another username or another site is another login.
-        assert!(!same_login(&saved, "x", "sam", Some("https://example.com")));
+        assert!(!same_login(
+            &saved,
+            "x",
+            "sam",
+            Some("https://example.com"),
+            None
+        ));
         assert!(!same_login(
             &saved,
             "x",
             "alex",
-            Some("https://example.org")
+            Some("https://example.org"),
+            None
         ));
         // In apps, logins are told apart by title.
-        assert!(same_login(&saved, "example", "alex", None));
-        let fresh = login_to_save(None, "  Bank app ", "", "pw", None, 9);
+        assert!(same_login(&saved, "example", "alex", None, None));
+        let fresh = login_to_save(None, "  Bank app ", "", "pw", None, None, 9);
         assert_eq!(first(&fresh, FieldKind::Title), Some("Bank app"));
         assert_eq!(first(&fresh, FieldKind::Username), None);
         assert_eq!(first(&fresh, FieldKind::Url), None);
         assert_eq!(fresh.created_ms, 9);
+    }
+
+    #[test]
+    fn app_logins_are_kept_under_the_app() {
+        let cert = "ab".repeat(32);
+        let bank = AppId {
+            package: "com.bank.app".into(),
+            fingerprint: Some(cert.clone()),
+        };
+        let other = AppId {
+            package: "com.other.app".into(),
+            fingerprint: Some(cert.clone()),
+        };
+        let fresh = login_to_save(None, "Bank", "maya", "pw", None, Some(&bank), 3);
+        assert_eq!(
+            first(&fresh, FieldKind::Url),
+            Some(format!("androidapp://com.bank.app?cert={cert}").as_str())
+        );
+        assert!(bank.owns(&fresh) && !other.owns(&fresh));
+        // Found again in that app, whatever the title said.
+        assert!(same_login(
+            &fresh,
+            "Something else",
+            "maya",
+            None,
+            Some(&bank)
+        ));
+        // A login found by title gets the app added, once.
+        let mut titled = login("https://bank.example", "old");
+        titled.fields.push(Field::new(FieldKind::Username, "maya"));
+        let updated = login_to_save(Some(titled), "Example", "maya", "new", None, Some(&bank), 4);
+        assert!(bank.owns(&updated));
+        let again = login_to_save(
+            Some(updated.clone()),
+            "Example",
+            "maya",
+            "newer",
+            None,
+            Some(&bank),
+            5,
+        );
+        let urls = |item: &Item| {
+            item.fields
+                .iter()
+                .filter(|f| f.kind == FieldKind::Url)
+                .count()
+        };
+        assert_eq!(urls(&again), urls(&updated));
+        // An app proven to be a website's own: kept under both.
+        let both = login_to_save(
+            None,
+            "Bank",
+            "maya",
+            "pw",
+            Some("https://bank.example"),
+            Some(&bank),
+            6,
+        );
+        assert!(bank.owns(&both));
+        assert_eq!(first(&both, FieldKind::Url), Some("https://bank.example"));
     }
 }

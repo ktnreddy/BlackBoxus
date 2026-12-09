@@ -28,6 +28,8 @@ pub const SECURITY_HEADERS: &[(&str, &str)] = &[
 pub enum Route {
     /// `POST /v1/prelogin`
     Prelogin,
+    /// `POST /v1/register/check`
+    EmailCheck,
     /// `POST /v1/register/start`
     RegisterStart,
     /// `POST /v1/register/finish`
@@ -132,6 +134,8 @@ pub enum Route {
     FilePieceGet(VaultId, [u8; 16], u64),
     /// `DELETE /v1/vaults/{id}/files/{file}`
     FileDelete(VaultId, [u8; 16]),
+    /// `DELETE /v1/vaults/{id}`: fresh session, by its only member.
+    VaultDelete(VaultId),
     /// An endpoint of spec section 12 that this version does not serve yet.
     NotImplemented,
 }
@@ -151,6 +155,7 @@ const PLANNED: &[(&str, &str)] = &[
 pub fn route(method: &str, path: &str) -> Result<Route, ApiError> {
     let fixed = match (method, path) {
         ("POST", "/v1/prelogin") => Some(Route::Prelogin),
+        ("POST", "/v1/register/check") => Some(Route::EmailCheck),
         ("POST", "/v1/register/start") => Some(Route::RegisterStart),
         ("POST", "/v1/register/finish") => Some(Route::RegisterFinish),
         ("POST", "/v1/login/start") => Some(Route::LoginStart),
@@ -213,6 +218,7 @@ pub fn route(method: &str, path: &str) -> Result<Route, ApiError> {
         ("DELETE", ["", "v1", "vaults", id, "files", file]) => {
             Ok(Route::FileDelete(vault(id)?, path_id(file)?))
         }
+        ("DELETE", ["", "v1", "vaults", id]) => Ok(Route::VaultDelete(vault(id)?)),
         ("PUT", ["", "v1", "vaults", id, "keys"]) => Ok(Route::VaultKeyPut(vault(id)?)),
         ("GET", ["", "v1", "vaults", id, "keys"]) => Ok(Route::VaultKeys(vault(id)?)),
         ("POST", ["", "v1", "emergency", id, "request"]) => {
@@ -545,6 +551,20 @@ pub const LOGIN_PER_IP: Limit = Limit {
     max: 100,
     window_ms: MINUTES_15,
 };
+/// `register/check`, per client IP address: enough for someone signing
+/// up, far too few to go through a list of addresses (spec 12.15).
+pub const EMAIL_CHECK_PER_IP: Limit = Limit {
+    name: "email-check-ip",
+    max: 10,
+    window_ms: 4 * MINUTES_15,
+};
+/// `register/check` from everyone together, so many addresses together
+/// can't go through a list either; sign-up still works without it.
+pub const EMAIL_CHECK_ALL: Limit = Limit {
+    name: "email-check-all",
+    max: 2000,
+    window_ms: 96 * MINUTES_15,
+};
 /// Failed `login/finish`, per email address; reaching it locks the address.
 pub const LOGIN_FAILURES: Limit = Limit {
     name: "login-fail",
@@ -789,6 +809,11 @@ mod tests {
             route("DELETE", &format!("/v1/vaults/{file}/files/{file}")),
             Ok(Route::FileDelete(vault_id, file_id))
         );
+        assert_eq!(
+            route("DELETE", &format!("/v1/vaults/{file}")),
+            Ok(Route::VaultDelete(vault_id))
+        );
+        assert_eq!(route("DELETE", "/v1/vaults/x"), Err(ApiError::NotFound));
         for bad in ["01", "-1", "1000", "x", ""] {
             assert_eq!(
                 route("GET", &format!("/v1/vaults/{file}/files/{file}/{bad}")),
