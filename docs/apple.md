@@ -1,14 +1,18 @@
 # Mac and iPhone apps
 
-Like the Android app, these are the desktop app built for Apple's systems
-with Tauri 2: the same Rust code for keys, encryption and the server, and
-the same Svelte screens. The Mac app uses the desktop screens; iPhones and
-iPads use the phone screens.
+- **Mac:** the desktop app built for macOS with Tauri 2, with the desktop
+  screens.
+- **iPhone and iPad:** a native SwiftUI app (`apps/ios`) on iOS 26, with
+  Apple's Liquid Glass look, and an AutoFill extension. Like the Android
+  app, it holds no keys itself: everything with keys, vaults or the server
+  happens in the shared Rust code (`crates/app-core`, through
+  `apps/ios/bridge`), and the screens ask for it by command.
 
-**State:** the code is written and type-checks for macOS and iOS. The
-**Apple** workflow builds the Mac app and runs the iPhone app in the iOS
-Simulator. Nothing is signed yet, so some parts only work once it is
-(below).
+**State:** the **Apple** workflow builds the Mac app and the iPhone app,
+runs the iPhone app in the Simulator, takes screenshots (with made-up
+data: the usual few items, hundreds of them, an empty account, and with
+Increase Contrast on) and records a video of a tour through the screens. Nothing is
+signed yet, so some parts only work once it is (below).
 
 ## What is different on Apple devices
 
@@ -16,10 +20,10 @@ Simulator. Nothing is signed yet, so some parts only work once it is
 | --- | --- | --- |
 | Secret Key storage | The login keychain | The keychain, "when unlocked, this device only": never in backups or moved to a new device |
 | Unlocking without the master password | Touch ID | Face ID or Touch ID |
-| Clipboard | Copies are marked concealed (`org.nspasteboard.ConcealedType`), which clipboard managers skip | Through Tauri's clipboard plugin, cleared after 30 seconds without reading it first (iOS would ask the person each time) |
+| Clipboard | Copies are marked concealed (`org.nspasteboard.ConcealedType`), which clipboard managers skip | This device only (no Universal Clipboard), gone after 30 seconds |
 | One-time code setup | Paste the setup key | Paste it, or scan the QR code (Apple's own camera code; the picture stays on the device) |
 | Browser extension | Chrome, Edge, Brave, Vivaldi, Chromium and Firefox, if installed | Not on phones |
-| Autofill in other apps | The browser extension | Not yet (below) |
+| Autofill in other apps | The browser extension | The AutoFill extension (below) |
 
 ### Touch ID and Face ID
 
@@ -29,78 +33,74 @@ protection" keychain, with the access control `biometryCurrentSet` and
 Touch ID or Face ID with the fingers or face enrolled when it was made.
 Enrolling another one, or removing the passcode, makes it unreadable for
 good, so unlock turns off and the master password is needed (as on
-Android). The app derives its device key from an HMAC of a fixed challenge
-under that secret (`src/hello.rs`, `apple` module).
+Android). The device key is an HMAC of a fixed challenge under that secret
+(`crates/app-core/src/hello.rs`, `apple` module).
 
 On a Mac, the data protection keychain is only open to signed apps, so an
 unsigned build hides the Touch ID setting.
 
-### The iPhone screens
+### AutoFill on iPhone and iPad
 
-The phone screens were made for Android first. On iPhones and iPads
-(`src/mobile/ios.ts` and the `html.ios` rules in `mobile.css`):
+`apps/ios/AutoFill` is a Credential Provider extension: the sheet iOS opens
+over Safari or an app when someone signs in.
 
-- **Notch, Dynamic Island, home indicator.** Every screen's top and bottom
-  spacing comes from the system's safe areas, so it fits the iPhone SE
-  (no notch) up to the Pro Max. In landscape the column stays clear of the
-  island and the rounded corners at the sides.
-- **Keyboard.** iOS slides the whole page up when the keyboard opens. The
-  app's frame is shrunk to the part above the keyboard instead, so headers
-  stay put and buttons stay visible, as on Android.
-- **Text size.** The system text size (Dynamic Type) is read from Apple's
-  body font and applied like Android's text zoom, up to 200%.
-- **Going back.** Swiping in from the left edge closes the page or sheet.
-- **No rubber-banding** of the whole page, and no zooming into fields.
-- **App switcher.** The screens are hidden as soon as the app goes to the
-  background, so the app switcher's snapshot shows no vault contents.
-- **Wording.** "Face ID" or "Touch ID" and "iPhone" or "iPad" instead of
-  "fingerprint" and "phone".
+- **It never opens the main app.** The sheet unlocks by itself, with
+  Face ID (asked once, by itself) or the master password, fills, and
+  closes, so the person stays on the page they were signing in to.
+- **Only the site's own logins come first.** Logins are matched to the
+  page by the same rules as the browser extension
+  (`crates/app-core/src/autofill.rs`), so a look-alike site gets nothing
+  unless the person looks through all logins themselves.
+- **Passwords and one-time codes.** A one-time code field gets the logins
+  that have codes.
+- **Suggestions above the keyboard.** The app keeps iOS's own list of
+  logins (`CredentialIdentities.swift`): each login's sites and username,
+  never its password. Choosing one opens the sheet, which unlocks and fills
+  that login. It is kept up to date after each sync, emptied on sign-out,
+  and can be turned off in Settings › AutoFill.
+- **Nothing stays behind.** The extension starts its own copy of the Rust
+  side, in the folder the app shares with it, and locks it again before it
+  hands anything over.
 
-`Info.ios.plist` adds what iOS asks for: why the app uses the camera and
-Face ID, light status bar text, and that the app's encryption is exempt
-from export paperwork (it only uses standard algorithms for its own data).
+The app and the extension share the account and vault files through the
+App Group `group.io.github.ktnreddy.blackboxus` (`Core.folder`; a folder
+from before is moved there once), and their keychain entries through the
+access group `<team>.io.github.ktnreddy.blackboxus.shared`, the first one
+listed, so new entries go there. People turn it on in Settings › General ›
+AutoFill & Passwords; the app's Settings say so and open that page.
+
+Passkeys come later, in the same extension (`docs/design/passkeys.md`).
 
 ## Building
 
-The **Apple** workflow (Actions › Apple › Run workflow) runs on GitHub's
-macOS runners. They count about ten times Linux minutes against the monthly
-allowance, so it only runs by hand, or when its own file changes.
+The **Apple** workflow runs on GitHub's macOS runners. They count about ten
+times Linux minutes against the monthly allowance, so it runs by hand,
+when its own file changes, or when the iPhone app or the Rust code under it
+changes.
 
 - **Mac app:** clippy and tests on macOS, then a `.dmg` for Apple silicon,
   ad-hoc signed. The first time, macOS refuses to open it: open System
   Settings › Privacy & Security and choose **Open Anyway**.
-- **iPhone app:** clippy for iOS, then `tauri ios init` makes the Xcode
-  project, which is built for the Simulator and started on an iPhone SE,
-  iPhone 16, iPhone 16 Pro Max and an iPad. Their screenshots are kept on
-  the run's page.
+- **iPhone app:** clippy for iOS, `xcodegen generate` makes the Xcode
+  project from `apps/ios/project.yml`, and it is built for the Simulator
+  (the Rust side is built by `apps/ios/build-rust.sh`). Then the
+  screenshots and the video, kept on the run's page.
 
-On a Mac with Xcode: `npm ci`, `npx tauri ios init`, then `npx tauri ios
-dev` for the Simulator or a connected iPhone. With only a free Apple ID,
-Xcode can install on your own iPhone, but the app stops opening after 7
-days.
+On a Mac with Xcode: `brew install xcodegen`, then in `apps/ios`
+`xcodegen generate` and open `BlackBoxus.xcodeproj`. Launch with
+`-BBPreview <screen>` (and `-BBData lots` or `-BBData empty`) to see a
+screen with made-up data, without an account.
 
 ## Icons
 
-- iPhone and iPad: `icons/ios`, made from `docs/brand/icon.png` (the
-  borderless square; iOS rounds the corners itself).
+- iPhone and iPad: the app icon is the full square (iOS rounds it); the
+  screens use the same icon set as desktop and Android
+  (`Assets.xcassets/Icons`), and site logos come from the Rust side.
 - Mac: `icons/icon.icns`, the icon's rounded tile on Apple's macOS grid
   (an 824-pixel tile in a 1024-pixel canvas), so it lines up with other
   apps in the Dock.
 
 ## Still to do
-
-First, before anyone uses the iPhone app for real:
-
-- **Keep copies off other devices.** Tauri's clipboard plugin sets the
-  general pasteboard, which Universal Clipboard shares with your nearby
-  Mac and iPad. A small Swift change is needed to copy with
-  `localOnly` and a 30-second `expirationDate`, which also clears it while
-  the app is in the background (a suspended app's timer doesn't run).
-- **Hide the vault in the app switcher, natively.** iOS has nothing like
-  Android's screenshot block. The screens hide themselves when the app
-  goes to the background (`ios.ts`), but iOS may take its snapshot before the web
-  view repaints; a few lines of Swift in the generated app delegate make
-  it certain.
 
 These need the Apple Developer Program (99 US dollars a year):
 
@@ -108,15 +108,12 @@ These need the Apple Developer Program (99 US dollars a year):
    without the warning and Touch ID unlock works. Set
    `bundle.macOS.signingIdentity` and the notarization secrets in the
    workflow.
-2. **iPhone builds for real devices**, through TestFlight: a development
-   team in `bundle.iOS.developmentTeam`, then `tauri ios build` and an
-   upload to App Store Connect.
-3. **Autofill on iPhone and iPad.** iOS runs password autofill as a
-   separate small app (a Credential Provider extension) with tight memory
-   limits. It can't ask the main app the way Android's service does, so it
-   needs its own copy of the Rust core and the vaults kept in a shared,
-   encrypted app group. Passkeys build on the same extension.
-4. **Safari extension.** Safari's extensions ship inside a Mac app built
+2. **iPhone builds for real devices**, through TestFlight: set the team in
+   `apps/ios/project.yml` (`DEVELOPMENT_TEAM`), and on the team's App IDs
+   for the app and `io.github.ktnreddy.blackboxus.autofill` turn on App
+   Groups (`group.io.github.ktnreddy.blackboxus`), AutoFill Credential
+   Provider and Keychain Sharing.
+3. **Safari extension.** Safari's extensions ship inside a Mac app built
    with Xcode, so this comes after signing.
-5. **Intel Macs:** a second build (`x86_64-apple-darwin`) or a universal
+4. **Intel Macs:** a second build (`x86_64-apple-darwin`) or a universal
    one.

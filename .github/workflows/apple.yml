@@ -1,11 +1,12 @@
 name: Apple
 
-# Builds the Mac app (.dmg) and checks the iPhone app builds and starts in
-# the iOS Simulator, taking screenshots on a few iPhones and an iPad.
+# Builds the Mac app (.dmg) and the native iPhone and iPad app (apps/ios),
+# which it starts in the iOS Simulator to take pictures of each screen.
 #
 # macOS runners cost about ten times Linux ones against the monthly Actions
 # allowance, so this runs only when started by hand (Actions > Apple > Run
-# workflow) or when this file changes, not on every push.
+# workflow) or when the iPhone app or the Rust code under it changes, not
+# on every push.
 #
 # Nothing here is signed yet. The Mac app is ad-hoc signed, so macOS asks
 # you to allow it the first time (System Settings > Privacy & Security >
@@ -14,9 +15,15 @@ name: Apple
 
 on:
   push:
-    branches: [main]
+    # check-0.3 is where changes are tried on GitHub before main.
+    branches: [main, check-0.3]
     paths:
       - ".github/workflows/apple.yml"
+      - "apps/ios/**"
+      # The shared Rust code the iPhone app is built from.
+      - "crates/app-core/**"
+      - "crates/app-bridge/**"
+      - "Cargo.lock"
   workflow_dispatch:
     inputs:
       build:
@@ -68,10 +75,10 @@ jobs:
         working-directory: .
         env:
           RUSTFLAGS: -D warnings
-        run: cargo clippy -p blackboxus-desktop --all-targets --locked
+        run: cargo clippy -p app-core -p blackboxus-desktop --all-targets --locked
       - name: Tests (macOS)
         working-directory: .
-        run: cargo test -p blackboxus-desktop --locked
+        run: cargo test -p app-core -p blackboxus-desktop --locked
       # Apple silicon only; Intel Macs would need a second build.
       - name: Build the .dmg
         run: npx tauri build --ci --bundles app,dmg -- --locked
@@ -85,11 +92,11 @@ jobs:
   iphone:
     name: iPhone app (Simulator)
     if: github.event_name == 'push' || inputs.build != 'mac'
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 75
     defaults:
       run:
-        working-directory: apps/desktop
+        working-directory: apps/ios
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,79 +108,179 @@ jobs:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: desktop-ios
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
+          key: ios-native
       - name: Install build tools
         run: |
-          npm ci --no-audit --no-fund
           brew install xcodegen
-      - name: Build the screens
-        run: npm run build
+          xcodebuild -version
       - name: Clippy (iOS)
         working-directory: .
         env:
           RUSTFLAGS: -D warnings
-        run: cargo clippy -p blackboxus-desktop --lib --target aarch64-apple-ios --locked
-      # The Xcode project is generated here each time from tauri.conf.json,
-      # Info.ios.plist and icons/ios, so nothing Apple-specific is kept in
-      # the repository until the app is signed and shipped.
+        run: cargo clippy -p app-core -p app-bridge -p blackboxus-ios --lib --target aarch64-apple-ios --locked
+      # The Xcode project is generated from project.yml each time.
       - name: Generate the Xcode project
-        run: npx tauri ios init --ci
-      # Through the Tauri CLI: Xcode's build phase calls back into it to
-      # build the Rust code, so plain xcodebuild can't build the app.
+        run: xcodegen generate
       - name: Build for the Simulator
         run: |
-          npx tauri ios build --ci --debug --target aarch64-sim --no-sign
-          app=$(find src-tauri/gen/apple/build -maxdepth 3 -name '*.app' -type d | head -1)
-          [ -n "$app" ] || { echo "::error::No .app was built"; exit 1; }
-          echo "Built $app"
+          set -o pipefail
+          xcodebuild -project BlackBoxus.xcodeproj -scheme BlackBoxus -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: .*BlackBoxus/|BUILD" || true
+          app=$(find build/dd/Build/Products -maxdepth 2 -name 'BlackBoxus.app' -type d | head -1)
+          if [ -z "$app" ] || [ ! -f "$app/BlackBoxus" ]; then
+            # Each compile or link error as an annotation, readable on the run's page.
+            grep -E "error:|Undefined symbol|ld: |\*\* BUILD FAILED" "$RUNNER_TEMP/build.log" | sort -u | head -60 | while IFS= read -r line; do
+              echo "::error::${line//$PWD\//}"
+            done
+            echo "::error::The app wasn't built"
+            exit 1
+          fi
+          # The Simulator only installs signed apps; "-" is a local signature,
+          # no account. The AutoFill extension inside first, then the app,
+          # keeping each one's entitlements (the shared App Group and keychain).
+          for part in "$app"/PlugIns/*.appex "$app"; do
+            [ -e "$part" ] || continue
+            codesign --force --sign - --timestamp=none --preserve-metadata=entitlements "$part" \
+              || echo "::warning::Couldn't sign ${part##*/}"
+          done
+          codesign --verify --deep --verbose "$app" 2>&1 | sed 's/^/::notice::/' || true
+          ls "$app/PlugIns" 2>/dev/null | sed 's/^/::notice::Inside: /' || true
+          plutil -p "$app/Info.plist" | grep -E "CFBundle(Identifier|Executable|Version)|MinimumOS" | sed 's/^/::notice::/'
           echo "APP=$PWD/$app" >> "$GITHUB_ENV"
-      # Starts the app on a few devices and takes a screenshot of each, to
-      # check the screens around the notch, Dynamic Island and home
-      # indicator, and on the iPad.
+      # Each screen with made-up data (-BBPreview), on a standard iPhone and
+      # an iPad, then again with Increase Contrast on, which makes Liquid
+      # Glass more solid. (Very large text is left to a check by hand, when
+      # a screen's layout changes.)
       - name: Screenshots in the Simulator
+        shell: bash
         run: |
+          set +e
           mkdir -p "$RUNNER_TEMP/shots"
-          bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
-          # The runner's simulators change with each Xcode, so pick by kind:
-          # the smallest iPhone (an SE, mini or "e" model), a standard iPhone,
-          # a Pro Max and an iPad, whatever their exact names.
+          # Reports what failed as annotations on the run's page.
+          note() { echo "::warning::$*"; }
+          try() { out=$("$@" 2>&1); code=$?; [ $code -eq 0 ] || note "$* failed ($code): $(echo "$out" | tail -12 | tr '\n' ' ' | cut -c1-1500)"; return $code; }
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
           python3 - "$RUNNER_TEMP/devices.json" > "$RUNNER_TEMP/picked.txt" <<'PY'
           import json, re, sys
           devices = [d for r in json.load(open(sys.argv[1]))["devices"].values() for d in r]
           names = {d["name"]: d["udid"] for d in devices}
-          phones = sorted(n for n in names if n.startswith("iPhone"))
-          def first(test):
-              return next((n for n in reversed(phones) if test(n)), None)
-          picks = [
-              first(lambda n: "SE" in n) or first(lambda n: "mini" in n)
-              or first(lambda n: re.fullmatch(r"iPhone \d+e", n) is not None),
-              first(lambda n: re.fullmatch(r"iPhone \d+", n) is not None),
-              first(lambda n: n.endswith("Pro Max")),
-              next((n for n in sorted(names, reverse=True) if n.startswith("iPad Air") or n.startswith("iPad (")), None),
-          ]
-          for n in dict.fromkeys(p for p in picks if p):
+          phones = sorted(n for n in names if re.fullmatch(r"iPhone \d+( Pro)?", n))
+          pads = sorted(n for n in names if n.startswith("iPad Air") or n.startswith("iPad Pro"))
+          for n in [p for p in (phones[-1:] + pads[-1:])]:
               print(f"{names[n]}\t{n}")
           PY
+          [ -s "$RUNNER_TEMP/picked.txt" ] || note "No iPhone or iPad simulator found: $(xcrun simctl list devices available | grep -E 'iPhone|iPad' | head -5 | tr '\n' ';')"
           cat "$RUNNER_TEMP/picked.txt"
+          screens="welcome signin unlock kit faceid vaults offline item edit generator security settings account twostep devices members trash"
+          # shoot <udid> <device> <file suffix> <data set> <screens...>
+          shoot() {
+            local id=$1 device=$2 suffix=$3 data=$4; shift 4
+            for s in "$@"; do
+              xcrun simctl terminate "$id" io.github.ktnreddy.blackboxus >/dev/null 2>&1
+              try xcrun simctl launch "$id" io.github.ktnreddy.blackboxus -BBPreview "$s" -BBData "$data"
+              sleep 6
+              try xcrun simctl io "$id" screenshot "$RUNNER_TEMP/shots/${device// /-}-$s$suffix.png"
+            done
+          }
           while IFS=$'\t' read -r id device; do
-            xcrun simctl boot "$id" || true
-            xcrun simctl bootstatus "$id" -b
-            xcrun simctl install "$id" "$APP"
-            xcrun simctl launch "$id" "$bundle"
-            sleep 15
-            xcrun simctl io "$id" screenshot "$RUNNER_TEMP/shots/${device// /-}.png"
-            xcrun simctl shutdown "$id" || true
+            try xcrun simctl boot "$id"
+            try xcrun simctl bootstatus "$id" -b || continue
+            try xcrun simctl install "$id" "$APP" || continue
+            xcrun simctl ui "$id" increase_contrast disabled >/dev/null 2>&1
+            xcrun simctl ui "$id" content_size large >/dev/null 2>&1
+            shoot "$id" "$device" "" usual $screens
+            # Lots of data: long names, hundreds of items, many of everything.
+            shoot "$id" "$device" "-lots" lots vaults offline item edit generator security settings devices members
+            case "$device" in
+              iPhone*)
+                shoot "$id" "$device" "-empty" empty vaults security devices members
+                xcrun simctl ui "$id" increase_contrast enabled >/dev/null 2>&1 || note "Increase Contrast couldn't be set on $device"
+                shoot "$id" "$device" "-contrast" usual $screens
+                xcrun simctl ui "$id" increase_contrast disabled >/dev/null 2>&1
+                ;;
+            esac
+            xcrun simctl shutdown "$id" >/dev/null 2>&1
           done < "$RUNNER_TEMP/picked.txt"
+          # Crash reports, if the app crashed.
+          for f in ~/Library/Logs/DiagnosticReports/BlackBoxus*; do
+            [ -f "$f" ] || continue
+            note "Crash: $(grep -E '"exception"|"termination"|"asi"|"frames"' -m 6 "$f" | tr '\n' ' ' | cut -c1-900)"
+          done
+          n=$(ls "$RUNNER_TEMP/shots" | wc -l)
+          echo "::notice::$n screenshots taken"
+          [ "$n" -gt 0 ]
+      # A video of the iPhone while a UI test taps through the screens, to
+      # see the animations, which still pictures can't show.
+      - name: Video of the animations
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/videos"
+          id=$(grep -m1 "iPhone" "$RUNNER_TEMP/picked.txt" | cut -f1)
+          [ -n "$id" ] || { echo "::warning::No iPhone simulator for the video"; exit 0; }
+          xcodebuild -project BlackBoxus.xcodeproj -scheme BlackBoxus -configuration Debug \
+            -destination "id=$id" -derivedDataPath build/dd \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build-for-testing > "$RUNNER_TEMP/test-build.log" 2>&1 \
+            || { grep -E "error:" "$RUNNER_TEMP/test-build.log" | sort -u | head -20 | sed 's/^/::warning::/'; exit 0; }
+          xcrun simctl boot "$id" >/dev/null 2>&1
+          xcrun simctl bootstatus "$id" -b >/dev/null 2>&1
+          xcrun simctl ui "$id" content_size large >/dev/null 2>&1
+          xcrun simctl io "$id" recordVideo --codec=h264 --force "$RUNNER_TEMP/videos/iphone-animations.mp4" &
+          rec=$!
+          sleep 2
+          xcodebuild -project BlackBoxus.xcodeproj -scheme BlackBoxus -destination "id=$id" -derivedDataPath build/dd \
+            -only-testing:BlackBoxusUITests/AnimationTour/testTour test-without-building > "$RUNNER_TEMP/test.log" 2>&1 \
+            || echo "::warning::The tour didn't finish: $(grep -E 'error|failed' "$RUNNER_TEMP/test.log" | head -5 | tr '\n' ' ')"
+          kill -INT $rec; wait $rec
+          # Trim the home screen before the tour starts (while the test
+          # runner installs) and after it ends: keep from a second before
+          # the first change to a second after the last one.
+          video="$RUNNER_TEMP/videos/iphone-animations.mp4"
+          command -v ffmpeg >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet ffmpeg >/dev/null 2>&1
+          command -v ffmpeg >/dev/null || echo "::warning::ffmpeg isn't available, so the video wasn't trimmed"
+          if command -v ffmpeg >/dev/null && [ -s "$video" ]; then
+            ffmpeg -hide_banner -nostats -i "$video" -vf "freezedetect=n=0.002:d=4" -map 0:v -f null - 2> "$RUNNER_TEMP/freeze.txt"
+            read -r from to < <(python3 - "$RUNNER_TEMP/freeze.txt" <<'PY'
+          import re, sys
+          text = open(sys.argv[1]).read()
+          starts = [float(x) for x in re.findall(r"freeze_start: ([\d.]+)", text)]
+          ends = [float(x) for x in re.findall(r"freeze_end: ([\d.]+)", text)]
+          dur = re.search(r"Duration: (\d+):(\d+):([\d.]+)", text)
+          total = int(dur[1]) * 3600 + int(dur[2]) * 60 + float(dur[3]) if dur else 0
+          first = ends[0] if starts and starts[0] < 0.5 and ends else 0
+          last = starts[-1] if starts and (len(ends) < len(starts)) else total
+          print(max(0, first - 1), min(total, last + 1) if total else 0)
+          PY
+          )
+            if [ -n "$to" ] && python3 -c "import sys; sys.exit(0 if float('$to') - float('$from') > 10 else 1)"; then
+              # Re-encoded: the Simulator's variable frame rate trips a plain copy.
+              ffmpeg -hide_banner -loglevel error -i "$video" -ss "$from" -to "$to" -c:v libx264 -preset veryfast -crf 23 \
+                -pix_fmt yuv420p -movflags +faststart "$RUNNER_TEMP/trimmed.mp4" \
+                && mv "$RUNNER_TEMP/trimmed.mp4" "$video" && echo "::notice::Video trimmed to ${from} to ${to} seconds"
+            else
+              echo "::warning::The video wasn't trimmed: no clear start and end found (${from} to ${to})"
+            fi
+          fi
+          ls -la "$RUNNER_TEMP/videos"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: blackboxus-ios-simulator-screenshots
+          name: blackboxus-ios-video
+          path: ${{ runner.temp }}/videos/*.mp4
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: blackboxus-ios-screenshots
           path: ${{ runner.temp }}/shots/*.png
           if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: blackboxus-ios-build-log
+          path: ${{ runner.temp }}/build.log
           retention-days: 14
