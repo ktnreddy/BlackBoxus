@@ -16,7 +16,7 @@ crate-type = ["cdylib", "rlib"]
 app-bridge = { version = "0.3.0", path = "../../../crates/app-bridge" }
 app-core = { version = "0.3.0", path = "../../../crates/app-core" }
 # The same version the Keystore store uses, so the app carries one copy.
-jni = "0.21.1"
+jni = "0.22.4"
 serde_json = "1"
 zeroize = "1.9"
 
