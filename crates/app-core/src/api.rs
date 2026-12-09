@@ -350,6 +350,9 @@ pub fn list_items(
     owner: Option<String>,
 ) -> Result<Vec<ItemSummary>, AppError> {
     let id = vault_id(&vault)?;
+    // Online, a change kept here is on its way ([`crate::outbox`]): only a
+    // clash is worth showing.
+    let quiet = state.outbox.enabled() && !state.is_offline();
     state.read_session(|s| {
         let vaults = vaults_of(s, owner.as_deref())?;
         let mut list: Vec<ItemSummary> = vaults
@@ -357,7 +360,9 @@ pub fn list_items(
             .iter()
             .map(|(item_id, item)| {
                 let mut summary = items::summary(item_id, item);
-                summary.pending = vaults.pending_kind(&id, item_id);
+                summary.pending = vaults
+                    .pending_kind(&id, item_id)
+                    .filter(|kind| !quiet || *kind == "conflict");
                 summary
             })
             .collect();
@@ -459,6 +464,18 @@ fn store(
     if offline {
         return s.vaults.put_offline(&s.unlocked, id, existing, item);
     }
+    // Kept here, and sent in the background straight after. A full queue
+    // sends this one now instead.
+    if state.outbox.enabled() {
+        match s.vaults.put_offline(&s.unlocked, id, existing, item) {
+            Ok(item_id) => {
+                state.outbox.want();
+                return Ok(item_id);
+            }
+            Err(AppError::TooManyChanges) => {}
+            Err(e) => return Err(e),
+        }
+    }
     match s
         .vaults
         .put(&state.transport, &s.unlocked, id, existing, item)
@@ -479,6 +496,13 @@ fn erase(
 ) -> Result<(), AppError> {
     if offline {
         return s.vaults.delete_offline(&s.unlocked, id, item_id);
+    }
+    // A change to it is still on its way ([`crate::outbox`]): the deletion
+    // follows it, after it, rather than overtaking it.
+    if state.outbox.enabled() && s.vaults.has_waiting(&id, item_id) {
+        s.vaults.delete_offline(&s.unlocked, id, item_id)?;
+        state.outbox.want();
+        return Ok(());
     }
     let files = s
         .vaults
@@ -2368,6 +2392,43 @@ pub fn delete_account(state: &AppState, password: Zeroizing<String>) -> Result<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actions_asked_together_take_turns() -> Result<(), AppError> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = std::env::temp_dir().join(format!("blackboxus-turns-{}", std::process::id()));
+        let state = AppState::new(
+            crate::storage::Storage::new(dir.clone()),
+            crate::http::Https::new(),
+            crate::device_unlock::DeviceUnlock::new(
+                dir.join("unlock"),
+                Box::new(crate::hello::Unavailable),
+            ),
+        );
+        let running = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..6)
+                .map(|_| {
+                    s.spawn(|| -> Result<(), AppError> {
+                        let _turn = state.begin()?;
+                        let now = running.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+                        most.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        Ok(())
+                    })
+                })
+                .collect();
+            // Every one gets its turn, none is refused, and never two at once.
+            for job in jobs {
+                assert_eq!(job.join().ok(), Some(Ok(())));
+            }
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
 
     #[test]
     fn changing_one_setting_keeps_the_others() -> Result<(), AppError> {

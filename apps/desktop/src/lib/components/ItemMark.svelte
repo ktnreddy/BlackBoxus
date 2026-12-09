@@ -27,7 +27,7 @@
 
 <span
   class="mark"
-  class:light={drawn?.tile === "light"}
+  class:light={drawn?.tile === "light" || drawn?.tile === "full"}
   class:dark={drawn?.tile === "dark"}
   style:width="{size}px"
   style:height="{size}px"
@@ -36,7 +36,10 @@
   aria-hidden="true"
 >
   {#if drawn}
-    <img src={drawn.src} alt="" width={Math.round(size * 0.62)} height={Math.round(size * 0.62)} />
+    <!-- A logo that is itself a square (Netflix's) fills the tile, like an
+         app icon, rather than sitting small inside a white one. -->
+    {@const side = drawn.tile === "full" ? size : Math.round(size * 0.62)}
+    <img src={drawn.src} alt="" width={side} height={side} />
   {:else}
     {title.slice(0, 1).toUpperCase()}
   {/if}
@@ -44,6 +47,7 @@
 
 <style>
   .mark {
+    overflow: hidden;
     background: var(--panel-2);
     border: 1px solid var(--line);
     display: flex;

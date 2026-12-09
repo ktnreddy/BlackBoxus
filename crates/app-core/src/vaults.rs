@@ -490,6 +490,13 @@ impl Vaults {
         self.save_queue(unlocked)
     }
 
+    /// Whether a change to the item is waiting here.
+    pub fn has_waiting(&self, id: &VaultId, item_id: &ItemId) -> bool {
+        self.queue
+            .as_ref()
+            .is_some_and(|q| q.get(id, item_id).is_some())
+    }
+
     /// "new", "edited", "deleted" or "conflict" for an item with a change
     /// waiting, for the item list.
     pub fn pending_kind(&self, id: &VaultId, item_id: &ItemId) -> Option<&'static str> {
@@ -545,6 +552,21 @@ impl Vaults {
         Ok(false)
     }
 
+    /// Sends the changes waiting on this device ([`crate::outbox`]), as
+    /// after being offline.
+    ///
+    /// # Errors
+    ///
+    /// Returns a server or storage error. A lost connection leaves the
+    /// changes for next time.
+    pub fn send_waiting(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+    ) -> Result<(), AppError> {
+        self.flush(transport, unlocked)
+    }
+
     /// Sends the changes made while offline. Those that clash with changes
     /// made elsewhere wait for the user. A lost connection leaves the rest
     /// for next time.
@@ -557,6 +579,14 @@ impl Vaults {
             .cloned()
             .collect();
         for change in &todo {
+            // A deleted item's files go too, once the deletion is sent.
+            let files = if change.edit.is_none() {
+                self.item_on_server(&change.vault, &change.item)
+                    .map(|item| crate::items::attachments(&item))
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let sent = match self.send_change(transport, unlocked, change) {
                 Ok(sent) => sent,
                 Err(AppError::Offline) => break,
@@ -568,6 +598,20 @@ impl Vaults {
                     return Err(e);
                 }
             };
+            if sent {
+                // Best effort: a file left behind can't be opened without
+                // the deleted item, and counts until removed.
+                for file in &files {
+                    if let Some((file_id, _)) = file.parts() {
+                        let request = client_core::files::delete_request(
+                            &unlocked.session,
+                            &change.vault,
+                            &file_id,
+                        );
+                        let _ = transport.send(&request);
+                    }
+                }
+            }
             let queue = self.queue(unlocked)?;
             if sent {
                 queue.remove(&change.vault, &change.item);

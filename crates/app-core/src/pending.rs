@@ -1,5 +1,5 @@
-//! Changes made while offline, kept sealed on this device until the server
-//! can be reached again.
+//! Changes kept sealed on this device until they are sent: while offline,
+//! and, on phones, for a moment after each change ([`crate::outbox`]).
 //!
 //! A change is not a signed log entry: those are chained to the vault's
 //! latest entry, which may move on while this device is offline. Instead

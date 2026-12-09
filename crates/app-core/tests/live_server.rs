@@ -1858,3 +1858,82 @@ fn two_step_login_asks_new_devices_for_a_code() -> Result<(), AppError> {
     app_core::api::sign_in(&other, mail, key.into(), pw())?;
     Ok(())
 }
+
+#[test]
+#[ignore = "needs a running server and BLACKBOXUS_LOG_KEY"]
+fn changes_kept_here_first_reach_other_devices() -> Result<(), AppError> {
+    use app_core::vaults::{VaultFiles, Vaults, log_key};
+    use vault_core::{Field, FieldKind, Item, ItemType, VaultId};
+
+    let transport = Https::new();
+    let server = ServerIdentity::new(ORIGIN)?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let phone_dir = std::env::temp_dir().join(format!("blackboxus-outbox-a-{nonce}"));
+    let laptop_dir = std::env::temp_dir().join(format!("blackboxus-outbox-b-{nonce}"));
+    let (unlocked, _, _, _) = create_account(
+        &transport,
+        &server,
+        &format!("outbox-{nonce}@example.com"),
+        PASSWORD,
+    )?;
+    let mut phone = Vaults::new(VaultFiles::new(phone_dir.clone()), log_key()?);
+    phone.sync(&transport, &unlocked)?;
+    let id = VaultId::from_bytes(
+        wire::unb64_array(
+            &phone
+                .summaries(&unlocked)
+                .first()
+                .map(|v| v.id.clone())
+                .unwrap_or_default(),
+        )
+        .unwrap_or_default(),
+    );
+    let mut item = Item {
+        item_type: ItemType::Login,
+        created_ms: 1,
+        modified_ms: 1,
+        fields: vec![
+            Field::new(FieldKind::Title, "Harbor Mail"),
+            Field::new(FieldKind::Password, "tX9#q2Lm"),
+        ],
+    };
+
+    // Added and starred here: shown at once, nothing sent yet.
+    let item_id = phone.put_offline(&unlocked, id, None, &item)?;
+    item.set_favorite(true);
+    phone.put_offline(&unlocked, id, Some(item_id), &item)?;
+    assert_eq!(phone.pending_kind(&id, &item_id), Some("new"));
+    assert_eq!(phone.item(&id, &item_id)?, item);
+
+    let mut laptop = Vaults::new(VaultFiles::new(laptop_dir.clone()), log_key()?);
+    laptop.sync(&transport, &unlocked)?;
+    assert!(laptop.items(&id)?.is_empty());
+
+    // Sent in the background: the other device sees it as last changed.
+    phone.send_waiting(&transport, &unlocked)?;
+    assert_eq!(phone.pending_kind(&id, &item_id), None);
+    laptop.sync(&transport, &unlocked)?;
+    assert_eq!(laptop.item(&id, &item_id)?, item);
+
+    // Changed elsewhere first: the change made here waits for the person.
+    let mut theirs = item.clone();
+    theirs.set_favorite(false);
+    laptop.put(&transport, &unlocked, id, Some(item_id), &theirs)?;
+    let mut mine = item.clone();
+    mine.set_archived(Some(5));
+    phone.put_offline(&unlocked, id, Some(item_id), &mine)?;
+    phone.send_waiting(&transport, &unlocked)?;
+    assert_eq!(phone.pending_kind(&id, &item_id), Some("conflict"));
+
+    // An unsent new item that's deleted never reaches the server.
+    let gone = phone.put_offline(&unlocked, id, None, &item)?;
+    phone.delete_offline(&unlocked, id, &gone)?;
+    assert!(!phone.has_waiting(&id, &gone));
+
+    let _ = std::fs::remove_dir_all(&phone_dir);
+    let _ = std::fs::remove_dir_all(&laptop_dir);
+    Ok(())
+}

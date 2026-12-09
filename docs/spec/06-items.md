@@ -163,6 +163,10 @@ sealed = nonce ‖ XChaCha20-Poly1305(key, nonce, copy, aad)
 
 To unlock without the server, a client MAY also keep the account's salt and KDF parameters from `prelogin` and its key set wrapped for the master password (method 1, Section 5.4), exactly as received. Unlocking offline derives the Account Unlock Key as in Section 3.4, checking the KDF parameters against the same bounds as at login, and unwraps the key set. Someone holding this record and the device's Secret Key can test master password guesses offline at the cost of Argon2id per guess; this is the same exposure as any password manager that unlocks offline, and is why the Secret Key lives in the platform's secure storage. While unlocked offline, the client has no session: it MUST treat vaults as read-only and MUST sign in again with the master password before syncing.
 
+### Changes waiting to be sent
+
+A client MAY keep a change on the device before sending it: while it can't reach the server, and, to show changes at once, while it can. The waiting change is the edited item (or a deletion) with the item revision it was based on, sealed like the copies above. It is not a log entry, because a log entry is chained to the vault's latest entry, which may move on meanwhile. When the change is sent, it becomes a normal entry only if nobody changed the item since that revision; otherwise the client MUST NOT overwrite the other change, and asks the user which to keep. An item added and deleted again before being sent is never sent. Version 1 clients keep at most 500 waiting changes, and send a change straight away when that many are waiting.
+
 ## 6.9 Export
 
 A user can export the vaults they can read to one encrypted file, to keep as a backup or to import into another account. The file is opened with an *export password* the user chooses when exporting, not with their master password or Secret Key, so it can be opened anywhere, including after losing the account.
@@ -246,7 +250,8 @@ aad     = "BlackBoxus file v1" || vault_id || file_id
   once every piece is stored. Each account's files count against it, up to
   50 MiB in all; uploads left unfinished for a day are deleted.
 - Removing an attachment, or deleting its item for good, deletes the file.
-  Moving an item to the trash keeps it, so it can be restored. A file left
-  behind (for example, an item deleted for good while offline) can't be
+  Moving an item to the trash keeps it, so it can be restored. A deletion
+  kept on the device first (6.8) deletes the files once it is sent. A file
+  left behind (a deletion sent while the file couldn't be reached) can't be
   opened without the deleted item's key.
 - Attachments aren't imported, exported or shared by link.

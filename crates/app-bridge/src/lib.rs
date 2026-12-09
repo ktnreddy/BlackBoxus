@@ -24,6 +24,10 @@ pub fn invoke<H: app_core::Host>(host: Option<&H>, command: &str, args: &str) ->
         (Some(host), _) => dispatch::dispatch(host, command, args),
         (None, _) => Err(AppError::Internal),
     });
+    // A change kept on this device goes to the server in the background.
+    if let Some(host) = host {
+        app_core::outbox::send_soon(host);
+    }
     match result {
         Ok(value) => json!({ "ok": value }),
         Err(error) => json!({ "error": error }),

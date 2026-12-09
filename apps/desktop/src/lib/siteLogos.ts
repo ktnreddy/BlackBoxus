@@ -7,8 +7,9 @@ import { invoke } from "@tauri-apps/api/core";
 export interface SiteLogo {
   /** A data: URL of the picture. */
   src: string;
-  /** "light" for a white tile, "dark" for a pale logo. */
-  tile: "light" | "dark";
+  /** "light" for a white tile, "dark" for a pale logo, "full" for a logo
+   *  that is itself a square and fills its tile. */
+  tile: "light" | "dark" | "full";
 }
 
 // Drawn big enough for the item page's tile on a high-density screen.
@@ -34,7 +35,7 @@ export function siteLogo(name: string): Promise<SiteLogo | null> {
 async function askForWaiting(): Promise<void> {
   const batch = waiting;
   waiting = [];
-  let found: Record<string, { png: string; tile: "light" | "dark" }> = {};
+  let found: Record<string, { png: string; tile: "light" | "dark" | "full" }> = {};
   try {
     found = await invoke("site_logos", { names: batch.map((w) => w.name), size: SIZE });
   } catch {

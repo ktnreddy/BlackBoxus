@@ -74,7 +74,10 @@ const OTHER_NAMES: &[(&str, &str)] = &[
 pub struct LogoImage {
     /// The picture, PNG, base64 (standard alphabet).
     pub png: String,
-    /// "light" for a white tile, "dark" for a logo too pale for white.
+    /// "light" for a white tile, "dark" for a logo too pale for white, or
+    /// "full" for a logo that is itself a filled square (Netflix's, say):
+    /// it fills the whole tile, as an app icon would, rather than sitting
+    /// as a small square inside a white one.
     pub tile: &'static str,
 }
 
@@ -144,11 +147,13 @@ pub fn logos(names: &[String], size: u32) -> HashMap<String, LogoImage> {
         .iter()
         .filter_map(|name| {
             let (tile, svg) = table.get(name.as_str())?;
-            let png = draw(svg, size)?;
+            let pixmap = draw(svg, size)?;
+            let tile = if fills_square(&pixmap) { "full" } else { tile };
             Some((
                 name.clone(),
                 LogoImage {
-                    png: base64::engine::general_purpose::STANDARD.encode(png),
+                    png: base64::engine::general_purpose::STANDARD
+                        .encode(pixmap.encode_png().ok()?),
                     tile,
                 },
             ))
@@ -156,8 +161,65 @@ pub fn logos(names: &[String], size: u32) -> HashMap<String, LogoImage> {
         .collect()
 }
 
+/// Whether a drawn logo is a filled square, like an app icon: what it
+/// covers is about as tall as it is wide, fills most of the picture, and
+/// is solid all along a square just inside its edge. A circle isn't solid
+/// in that square's corners, so round logos stay on their tile; holes in
+/// the middle (LinkedIn's letters) don't matter.
+fn fills_square(pixmap: &tiny_skia::Pixmap) -> bool {
+    let solid = |x: u32, y: u32| pixmap.pixel(x, y).is_some_and(|p| p.alpha() > 200);
+    let (width, height) = (pixmap.width(), pixmap.height());
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0u32, 0u32);
+    let mut any = false;
+    for y in 0..height {
+        for x in 0..width {
+            if solid(x, y) {
+                any = true;
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x);
+                bottom = bottom.max(y);
+            }
+        }
+    }
+    if !any {
+        return false;
+    }
+    let (w, h) = (right.saturating_sub(left), bottom.saturating_sub(top));
+    let side = width.min(height);
+    let square =
+        w.saturating_mul(10) >= h.saturating_mul(9) && h.saturating_mul(10) >= w.saturating_mul(9);
+    let big = w.min(h).saturating_mul(5) >= side.saturating_mul(4);
+    if !square || !big {
+        return false;
+    }
+    // A square ring an eighth of the way in from the outline.
+    let (dx, dy) = (w / 8, h / 8);
+    let (x0, y0, x1, y1) = (
+        left.saturating_add(dx),
+        top.saturating_add(dy),
+        right.saturating_sub(dx),
+        bottom.saturating_sub(dy),
+    );
+    let mut ring = 0u32;
+    let mut filled = 0u32;
+    for x in x0..=x1 {
+        for y in [y0, y1] {
+            ring = ring.saturating_add(1);
+            filled = filled.saturating_add(u32::from(solid(x, y)));
+        }
+    }
+    for y in y0..=y1 {
+        for x in [x0, x1] {
+            ring = ring.saturating_add(1);
+            filled = filled.saturating_add(u32::from(solid(x, y)));
+        }
+    }
+    filled.saturating_mul(100) >= ring.saturating_mul(95)
+}
+
 /// Draws an SVG centred in a `size`-pixel square, keeping its shape.
-fn draw(svg: &str, size: u32) -> Option<Vec<u8>> {
+fn draw(svg: &str, size: u32) -> Option<tiny_skia::Pixmap> {
     let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(size, size)?;
     let side = f32::from(u16::try_from(size).ok()?);
@@ -166,7 +228,7 @@ fn draw(svg: &str, size: u32) -> Option<Vec<u8>> {
     let transform = tiny_skia::Transform::from_scale(scale, scale)
         .post_translate((side - w * scale) / 2.0, (side - h * scale) / 2.0);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    pixmap.encode_png().ok()
+    Some(pixmap)
 }
 
 #[cfg(test)]
@@ -209,6 +271,20 @@ mod tests {
                 "{site} → {logo} isn't in the set"
             );
         }
+    }
+
+    #[test]
+    fn square_logos_fill_their_tile() {
+        let names: Vec<String> = ["netflix", "linkedin", "spotify", "github", "youtube"]
+            .map(String::from)
+            .to_vec();
+        let got = logos(&names, 64);
+        assert_eq!(got["netflix"].tile, "full");
+        assert_eq!(got["linkedin"].tile, "full");
+        // Round and wide ones stay on their white tile.
+        assert_eq!(got["spotify"].tile, "light");
+        assert_eq!(got["github"].tile, "light");
+        assert_eq!(got["youtube"].tile, "light");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! What the app holds in memory while it runs.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 use zeroize::Zeroizing;
 
 use client_core::login::Unlocked;
@@ -77,7 +78,10 @@ struct Inner {
 /// Shared app state. Keys live here, never in the window.
 pub struct AppState {
     inner: Mutex<Inner>,
-    busy: AtomicBool,
+    /// Whether an action is running ([`AppState::begin`]), and the signal
+    /// that wakes the next one when it ends.
+    busy: Mutex<bool>,
+    turn: Condvar,
     /// Held by a sync for as long as it runs, and by anything that changes
     /// the vaults, so the two never overlap. Reading never waits for it,
     /// and neither does locking: a sync talks to the server without
@@ -105,6 +109,8 @@ pub struct AppState {
     /// The login whose password was last filled, and when: a site may ask
     /// to add a passkey to it straight after ([`crate::passkey::upgrade`]).
     pub recent_fill: Mutex<Option<crate::passkey::RecentFill>>,
+    /// Changes kept here first and sent in the background ([`crate::outbox`]).
+    pub outbox: crate::outbox::Outbox,
 }
 
 impl core::fmt::Debug for AppState {
@@ -115,13 +121,18 @@ impl core::fmt::Debug for AppState {
 
 /// Held while an account flow runs, so two cannot overlap.
 #[derive(Debug)]
-pub struct BusyGuard<'a>(&'a AtomicBool);
+pub struct BusyGuard<'a>(&'a AppState);
 
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        *self.0.busy.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        self.0.turn.notify_one();
     }
 }
+
+/// How long an action waits for the one before it to end
+/// ([`AppState::begin`]): longer than any request's timeout.
+const BUSY_WAIT: Duration = Duration::from_secs(90);
 
 impl AppState {
     /// State for an app keeping its files in `storage`. A damaged account
@@ -137,7 +148,8 @@ impl AppState {
                 session: None,
                 offline: false,
             }),
-            busy: AtomicBool::new(false),
+            busy: Mutex::new(false),
+            turn: Condvar::new(),
             sync_gate: Mutex::new(()),
             sessions: AtomicU64::new(0),
             storage,
@@ -150,6 +162,7 @@ impl AppState {
             two_step_secret: Mutex::new(None),
             pending_code: Mutex::new(None),
             recent_fill: Mutex::new(None),
+            outbox: crate::outbox::Outbox::default(),
         }
     }
 
@@ -166,16 +179,26 @@ impl AppState {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Marks an account flow as running.
+    /// Marks an action as running, so actions run one at a time. If one
+    /// already is, waits for it to end: screens ask for several things at
+    /// once, and each should get its answer, not an error.
     ///
     /// # Errors
     ///
-    /// Returns [`AppError::Busy`] if one already is.
+    /// Returns [`AppError::Busy`] if the running action hasn't ended
+    /// after [`BUSY_WAIT`].
     pub fn begin(&self) -> Result<BusyGuard<'_>, AppError> {
-        self.busy
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .map(|_| BusyGuard(&self.busy))
-            .map_err(|_| AppError::Busy)
+        let running = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut running, waited) = self
+            .turn
+            .wait_timeout_while(running, BUSY_WAIT, |running| *running)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *running {
+            debug_assert!(waited.timed_out());
+            return Err(AppError::Busy);
+        }
+        *running = true;
+        Ok(BusyGuard(self))
     }
 
     /// The status to show in the window.
