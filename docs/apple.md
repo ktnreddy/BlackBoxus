@@ -11,7 +11,10 @@
 **State:** the **Apple** workflow builds the Mac app and the iPhone app,
 runs the iPhone app in the Simulator, takes screenshots (with made-up
 data: the usual few items, hundreds of them, an empty account, and with
-Increase Contrast on) and records a video of a tour through the screens. Nothing is
+Increase Contrast on) and records a video of a tour through the screens.
+The pictures and video are made only when asked for: Actions › Apple ›
+Run workflow, with "Screenshots and video" ticked. Pushes only build and
+check. Nothing is
 signed yet, so some parts only work once it is (below).
 
 ## What is different on Apple devices
@@ -83,8 +86,8 @@ changes.
   Settings › Privacy & Security and choose **Open Anyway**.
 - **iPhone app:** clippy for iOS, `xcodegen generate` makes the Xcode
   project from `apps/ios/project.yml`, and it is built for the Simulator
-  (the Rust side is built by `apps/ios/build-rust.sh`). Then the
-  screenshots and the video, kept on the run's page.
+  (the Rust side is built by `apps/ios/build-rust.sh`). Then, when asked
+  for, the screenshots and the video, kept on the run's page.
 
 On a Mac with Xcode: `brew install xcodegen`, then in `apps/ios`
 `xcodegen generate` and open `BlackBoxus.xcodeproj`. Launch with
