@@ -400,7 +400,7 @@
             {#if f.kind === "totp"}
               <button
                 type="button"
-                class="btn primary sm"
+                class="btn ghost sm"
                 disabled={!codes[i]}
                 onclick={() => copyCode(i)}
               >
@@ -416,7 +416,7 @@
               >
                 <Icon name={i in revealed ? "eyeOff" : "eye"} />
               </button>
-              <button type="button" class="btn primary sm" onclick={() => copy(i, true)}>
+              <button type="button" class="btn ghost sm" onclick={() => copy(i, true)}>
                 <Icon name="copy" size={15} />Copy
               </button>
             {:else}

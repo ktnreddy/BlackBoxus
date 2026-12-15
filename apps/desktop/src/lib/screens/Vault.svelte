@@ -41,6 +41,7 @@
   import SettingsDialog from "./vault/SettingsDialog.svelte";
   import ShareVault from "./vault/ShareVault.svelte";
   import VaultNameDialog from "./vault/VaultNameDialog.svelte";
+  import DeleteVaultDialog from "./vault/DeleteVaultDialog.svelte";
   import TrustedContactsDialog from "./vault/TrustedContactsDialog.svelte";
   import EmergencyViewer from "./vault/EmergencyViewer.svelte";
   import ConflictDialog from "./vault/ConflictDialog.svelte";
@@ -142,6 +143,29 @@
   let settingsOpen = $state(false);
   /** Naming a vault: a new one, or renaming the one shown. */
   let naming = $state<"new" | "rename" | null>(null);
+  /** Asking for the master password to delete the vault shown. */
+  let deletingVault = $state(false);
+  /** The ⋯ menu beside "Vaults" is open. */
+  let vaultMenu = $state(false);
+
+  function vaultAction(action: "new" | "share" | "rename" | "delete") {
+    vaultMenu = false;
+    chose();
+    if (action === "new") naming = "new";
+    else if (action === "rename") naming = "rename";
+    else if (action === "delete") deletingVault = true;
+    else {
+      sharing = true;
+      forward();
+    }
+  }
+
+  /** Closes the ⋯ menu on a click outside it or Escape. */
+  function closeMenus(event: Event) {
+    if (!vaultMenu) return;
+    if (event instanceof KeyboardEvent ? event.key === "Escape" : !(event.target as Element)?.closest?.(".menu-wrap"))
+      vaultMenu = false;
+  }
   let now = $state(Date.now());
 
   const found = $derived(vaults.find((v) => v.id === vaultId) ?? null);
@@ -228,6 +252,46 @@
     });
     return shown;
   });
+
+  /** Other vaults' items, loaded once a search starts, for matches there. */
+  let otherItems = $state<Record<string, ItemSummary[]>>({});
+  let otherLoaded = $state("");
+
+  $effect(() => {
+    const searching = query.trim() !== "";
+    const others = vaults.filter((v) => v.id !== vaultId);
+    // The vaults and their item counts: a change means something to reload.
+    const key = others.map((v) => `${v.id}:${v.items}`).join(",");
+    if (!searching || others.length === 0 || key === otherLoaded) return;
+    otherLoaded = key;
+    Promise.all(others.map((v) => listItems(v.id).then((list) => [v.id, list] as const))).then(
+      (pairs) => (otherItems = Object.fromEntries(pairs)),
+      () => {},
+    );
+  });
+
+  /** What a search finds in the other vaults, up to 20. */
+  const elsewhere = $derived.by(() => {
+    const words = query.trim().toLowerCase();
+    if (words === "") return [];
+    const found: { vault: VaultSummary; item: ItemSummary }[] = [];
+    for (const v of vaults) {
+      if (v.id === vaultId) continue;
+      for (const i of otherItems[v.id] ?? []) {
+        if (i.trashed_ms !== null || i.archived_ms !== null) continue;
+        if (`${i.title} ${i.subtitle} ${i.tags.join(" ")}`.toLowerCase().includes(words)) {
+          found.push({ vault: v, item: i });
+        }
+      }
+    }
+    return found.slice(0, 20);
+  });
+
+  function openElsewhere(vault: string, item: string) {
+    chooseVault(vault);
+    selected = item;
+    forward();
+  }
 
   // A tag filter goes back to all items once no item has that tag.
   $effect(() => {
@@ -498,6 +562,8 @@
   ];
 </script>
 
+<svelte:window onclick={closeMenus} onkeydown={closeMenus} />
+
 {#if unknownKeys && !dismissed.unknownKeys}
   <StatusBar icon="alert" tone="danger" ondismiss={() => (dismissed.unknownKeys = true)}>
     Warning: the public key log lists keys for your account that you didn't make. Someone may be
@@ -581,7 +647,45 @@
   {/if}
   <nav class="side" class:open={drawerOpen} aria-label="Vaults" inert={narrow && !drawerOpen}>
     <div class="brand"><Logo /></div>
-    <div class="small group">Vaults</div>
+    <div class="group-row">
+      <span class="small group">Vaults</span>
+      {#if !offline}
+        <div class="menu-wrap">
+          <button
+            type="button"
+            class="icon-btn sm"
+            aria-label="Vault actions"
+            aria-haspopup="menu"
+            aria-expanded={vaultMenu}
+            onclick={() => (vaultMenu = !vaultMenu)}
+          >
+            <Icon name="more" size={18} />
+          </button>
+          {#if vaultMenu}
+            <div class="menu" role="menu" aria-label="Vault actions">
+              <button type="button" role="menuitem" onclick={() => vaultAction("new")}>
+                <Icon name="plus" size={16} />New vault
+              </button>
+              {#if vault}
+                <button type="button" role="menuitem" onclick={() => vaultAction("share")}>
+                  <Icon name="users" size={16} />Share {vault.name}
+                </button>
+                {#if vault.writable}
+                  <button type="button" role="menuitem" onclick={() => vaultAction("rename")}>
+                    <Icon name="edit" size={16} />Rename {vault.name}
+                  </button>
+                {/if}
+                {#if vault.owner}
+                  <button type="button" role="menuitem" class="danger-item" onclick={() => vaultAction("delete")}>
+                    <Icon name="trash" size={16} />Delete {vault.name}
+                  </button>
+                {/if}
+              {/if}
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
     {#each vaults as v (v.id)}
       <button
         type="button"
@@ -598,45 +702,6 @@
         <span class="count">{v.items}</span>
       </button>
     {/each}
-    {#if !offline}
-      <button
-        type="button"
-        class="side-item plain"
-        onclick={() => {
-          chose();
-          naming = "new";
-        }}
-      >
-        <span class="side-name"><Icon name="plus" size={16} />New vault</span>
-      </button>
-    {/if}
-    {#if vault && !offline}
-      <button
-        type="button"
-        class="side-item plain"
-        class:on={sharing}
-        aria-pressed={sharing}
-        onclick={() => {
-          chose();
-          sharing = !sharing;
-          if (sharing) forward();
-        }}
-      >
-        <span class="side-name"><Icon name="users" size={16} />Share this vault</span>
-      </button>
-      {#if vault.writable}
-        <button
-          type="button"
-          class="side-item plain"
-          onclick={() => {
-            chose();
-            naming = "rename";
-          }}
-        >
-          <span class="side-name"><Icon name="edit" size={16} />Rename this vault</span>
-        </button>
-      {/if}
-    {/if}
     <div class="rule spacer"></div>
     <div class="small group">Show</div>
     {#each FILTERS as [value, text, icon] (value)}
@@ -744,6 +809,7 @@
     >
       <span class="side-name"><Icon name="key" size={16} />Trusted contacts</span>
     </button>
+    <div class="side-bottom">
     <div
       class="sync-line small"
       class:warn={offline || !!syncError}
@@ -811,6 +877,7 @@
         <Icon name="refresh" />
       </button>
     </div>
+    </div>
   </nav>
 
   {#if sharing && vault}
@@ -835,7 +902,7 @@
       <label class="field search">
         <Icon name="search" size={16} />
         <span class="visually-hidden">Search</span>
-        <input type="search" bind:value={query} placeholder={`Search ${vault?.name ?? ""}`} />
+        <input type="search" bind:value={query} placeholder={vaults.length > 1 ? "Search all vaults" : `Search ${vault?.name ?? ""}`} />
       </label>
       <button
         type="button"
@@ -917,7 +984,23 @@
         </li>
       {/each}
     </ul>
-    {#if !syncing && items.length > 0 && shownItems.length === 0}
+    {#if elsewhere.length > 0}
+      <div class="small group elsewhere-head">In other vaults</div>
+      <ul class="items">
+        {#each elsewhere as { vault: v, item: i } (`${v.id}/${i.id}`)}
+          <li>
+            <button type="button" class="item" onclick={() => openElsewhere(v.id, i.id)}>
+              <ItemMark title={i.title} logo={i.logo} />
+              <span class="item-text">
+                <span class="item-title">{i.title}</span>
+                <span class="small item-sub">{v.name} · {i.subtitle}</span>
+              </span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if !syncing && items.length > 0 && shownItems.length === 0 && elsewhere.length === 0}
       <p class="small empty">
         {filter === "trash" ? "The trash is empty." : query.trim() ? "Nothing matches." : "Nothing here."}
       </p>
@@ -1010,6 +1093,21 @@
       naming = null;
       vaults = list;
       chooseVault(id);
+    }}
+  />
+{/if}
+
+{#if deletingVault && vault}
+  {@const name = vault.name}
+  <DeleteVaultDialog
+    {vault}
+    onclose={() => (deletingVault = false)}
+    ondone={(list) => {
+      deletingVault = false;
+      vaults = list;
+      const next = list.find((v) => v.owner) ?? list[0];
+      if (next) chooseVault(next.id);
+      showNotice(`${name} deleted.`);
     }}
   />
 {/if}
@@ -1191,8 +1289,73 @@
   .update-line:hover {
     color: var(--text);
   }
-  .side-foot {
+  .elsewhere-head {
+    padding: 16px 16px 6px;
+  }
+  .side-bottom {
     margin-top: auto;
+    /* Stays in view while the list above it scrolls. */
+    position: sticky;
+    bottom: -20px;
+    margin-bottom: -20px;
+    padding: 12px 0 20px;
+    background: var(--side);
+  }
+  .group-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-right: 6px;
+  }
+  .group-row .group {
+    padding-bottom: 0;
+  }
+  .icon-btn.sm {
+    width: 32px;
+    height: 32px;
+  }
+  .menu-wrap {
+    position: relative;
+  }
+  .menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 5;
+    width: 200px;
+    padding: 6px;
+    border-radius: 16px;
+    background: var(--panel-2, #1b1b1e);
+    border: 1px solid var(--line);
+    box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.8);
+    display: flex;
+    flex-direction: column;
+  }
+  .menu button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .menu button:hover,
+  .menu button:focus-visible {
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .menu .danger-item {
+    color: #ffb4a0;
+  }
+  .side-foot {
     display: flex;
     gap: 8px;
     padding: 0 6px;

@@ -561,6 +561,16 @@ export function removeMember(vault: string, sharingId: string): Promise<Member[]
   return invoke<Member[]>("remove_member", { vault, sharingId });
 }
 
+/** Whether an account can be made with an address (sign-up, step 1). */
+export function emailAvailable(email: string): Promise<boolean> {
+  return invoke<boolean>("email_available", { email });
+}
+
+/** Deletes a vault for good, after the master password; the vaults left. */
+export function deleteVault(vault: string, password: string): Promise<VaultSummary[]> {
+  return invoke<VaultSummary[]>("delete_vault", { vault, password });
+}
+
 export function leaveVault(vault: string): Promise<void> {
   return invoke<void>("leave_vault", { vault });
 }

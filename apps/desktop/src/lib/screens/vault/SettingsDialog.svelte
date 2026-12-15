@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "../../components/Icon.svelte";
+  import Icon, { type IconName } from "../../components/Icon.svelte";
   import Select from "../../components/Select.svelte";
   import NewPasswordFields from "../../components/NewPasswordFields.svelte";
   import PasswordField from "../../components/PasswordField.svelte";
@@ -245,6 +245,27 @@
     }
   }
 
+  type Section = "unlocking" | "browser" | "signin" | "account" | "links" | "about";
+  const SECTIONS: { id: Section; label: string; icon: IconName; desktopOnly?: boolean }[] = [
+    { id: "unlocking", label: "Unlocking", icon: "lock" },
+    { id: "browser", label: "Browser extension", icon: "globe", desktopOnly: true },
+    { id: "signin", label: "Sign-in & devices", icon: "users" },
+    { id: "account", label: "Account", icon: "key" },
+    { id: "links", label: "Shared links", icon: "link" },
+    { id: "about", label: "About", icon: "message" },
+  ];
+  const shown = $derived(SECTIONS.filter((s) => !s.desktopOnly || !status.mobile));
+  let section = $state<Section>("unlocking");
+  let pane = $state<HTMLElement | null>(null);
+
+  function choose(next: Section) {
+    if (next === section) return;
+    section = next;
+    error = "";
+    confirmSignOut = false;
+    pane?.scrollTo({ top: 0 });
+  }
+
   function onkeydown(event: KeyboardEvent) {
     if (event.key === "Escape") onclose();
   }
@@ -254,12 +275,31 @@
 
 <div class="backdrop" role="presentation">
   <div class="card accent dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-    <div class="top">
+    <nav class="menu" aria-label="Settings sections">
       <h1 id="settings-title" class="title">Settings</h1>
+      <p class="who small">{status.account?.email ?? ""}</p>
+      {#each shown as s (s.id)}
+        <button
+          type="button"
+          class="entry"
+          class:on={section === s.id}
+          aria-current={section === s.id ? "page" : undefined}
+          onclick={() => choose(s.id)}
+        >
+          <Icon name={s.icon} size={17} />{s.label}
+        </button>
+      {/each}
+    </nav>
+
+    <section class="pane" bind:this={pane} aria-label={shown.find((s) => s.id === section)?.label}>
+    <div class="top">
+      <h2 class="heading">{shown.find((s) => s.id === section)?.label}</h2>
       <button type="button" class="icon-btn" aria-label="Close" onclick={onclose}>
         <Icon name="x" />
       </button>
     </div>
+
+    {#if section === "unlocking"}
 
     <!-- Windows Hello, or Touch ID on a Mac. Phones show their own settings;
          Linux has no such unlock yet. -->
@@ -312,6 +352,7 @@
       </div>
     </div>
 
+    {:else if section === "account"}
     <EmailSetting {status} {offline} {onchange} {onnotice} />
 
     <div class="setting column">
@@ -396,49 +437,6 @@
       {/if}
     </div>
 
-    {#if !status.mobile}
-    <div class="setting">
-      <div class="text">
-        <span class="name"><Icon name="globe" size={18} />Browser extension</span>
-        <span class="small">
-          Lets the BlackBoxus extension in Chrome, Edge, Brave or Firefox fill logins on this device. It
-          asks this app for one login at a time, only when you click fill, and only while your
-          vaults are unlocked. Turning it off disconnects every browser.
-        </span>
-        {#if browser?.enabled && browser.pairings.length > 0}
-          <ul class="browsers">
-            {#each browser.pairings as p (p.id)}
-              <li>
-                <span>{p.browser}</span>
-                <span class="small"
-                  >since {new Date(p.created_ms).toLocaleDateString(undefined, {
-                    day: "numeric",
-                    month: "short",
-                    year: "numeric",
-                  })}</span
-                >
-                <button type="button" class="btn ghost sm" onclick={() => removeBrowser(p.id)}>
-                  Remove
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {:else if browser?.enabled}
-          <span class="small">No browsers yet. Click the BlackBoxus button in your browser to pair.</span>
-        {/if}
-      </div>
-      <label class="switch">
-        <span class="visually-hidden">Browser extension</span>
-        <input
-          type="checkbox"
-          role="switch"
-          checked={browser?.enabled ?? false}
-          disabled={busy || browser === null}
-          onchange={toggleBrowser}
-        />
-      </label>
-    </div>
-    {/if}
 
     <div class="setting column">
       <div class="text">
@@ -490,16 +488,6 @@
       {/if}
     </div>
 
-    <TwoStepSetting {offline} {onnotice} />
-
-    <DevicesSetting {offline} {onnotice} />
-
-    <SignInHistorySetting {offline} />
-
-    <LinksSetting {offline} {onnotice} />
-
-    <FeedbackSetting {offline} {onnotice} />
-
     <div class="setting column">
       <div class="text">
         <span class="name"><Icon name="arrowLeft" size={18} />Sign out of this device</span>
@@ -522,40 +510,87 @@
 
     <DeleteAccountSetting {offline} ondeleted={(s, why) => onchange(s, why)} />
 
+    {:else if section === "browser"}
+    <div class="setting">
+      <div class="text">
+        <span class="name"><Icon name="globe" size={18} />Browser extension</span>
+        <span class="small">
+          Lets the BlackBoxus extension in Chrome, Edge, Brave or Firefox fill logins on this device. It
+          asks this app for one login at a time, only when you click fill, and only while your
+          vaults are unlocked. Turning it off disconnects every browser.
+        </span>
+        {#if browser?.enabled && browser.pairings.length > 0}
+          <ul class="browsers">
+            {#each browser.pairings as p (p.id)}
+              <li>
+                <span>{p.browser}</span>
+                <span class="small"
+                  >since {new Date(p.created_ms).toLocaleDateString(undefined, {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  })}</span
+                >
+                <button type="button" class="btn ghost sm" onclick={() => removeBrowser(p.id)}>
+                  Remove
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else if browser?.enabled}
+          <span class="small">No browsers yet. Click the BlackBoxus button in your browser to pair.</span>
+        {/if}
+      </div>
+      <label class="switch">
+        <span class="visually-hidden">Browser extension</span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={browser?.enabled ?? false}
+          disabled={busy || browser === null}
+          onchange={toggleBrowser}
+        />
+      </label>
+    </div>
+
+    {:else if section === "signin"}
+    <TwoStepSetting {offline} {onnotice} />
+
+    <DevicesSetting {offline} {onnotice} />
+
+    <SignInHistorySetting {offline} />
+
+    {:else if section === "links"}
+    <LinksSetting {offline} {onnotice} />
+
+    {:else}
+    <div class="setting column">
+      <div class="text">
+        <span class="name"><Icon name="shield" size={18} />BlackBoxus {status.version}</span>
+        <span class="small">
+          Your vaults are encrypted on this device before anything is sent. The server never sees
+          your master password, your Secret Key or what's in your vaults.
+        </span>
+      </div>
+      <div class="row">
+        <button type="button" class="btn ghost sm" onclick={() => openSitePage("whats-new").catch(() => {})}>What's new</button>
+        <button type="button" class="btn ghost sm" onclick={() => openSitePage("privacy").catch(() => {})}>Privacy</button>
+        <button type="button" class="btn ghost sm" onclick={() => openSitePage("source").catch(() => {})}>Source code</button>
+      </div>
+    </div>
+
+    <FeedbackSetting {offline} {onnotice} />
+    {/if}
+
     {#if error}
       <p class="note" role="alert"><Icon name="alert" />{error}</p>
     {/if}
 
-    <div class="row actions">
-      <span class="small version">
-        BlackBoxus {status.version} ·
-        <button type="button" class="linkish" onclick={() => openSitePage("whats-new").catch(() => {})}>What's new</button>
-        ·
-        <button type="button" class="linkish" onclick={() => openSitePage("privacy").catch(() => {})}>Privacy</button>
-        ·
-        <button type="button" class="linkish" onclick={() => openSitePage("source").catch(() => {})}>Source code</button>
-      </span>
-      <button type="button" class="btn primary" onclick={onclose}>Done</button>
-    </div>
+    </section>
   </div>
 </div>
 
 <style>
-  .linkish {
-    border: 0;
-    padding: 0;
-    background: none;
-    color: var(--accent-soft);
-    font: inherit;
-    cursor: pointer;
-  }
-  .linkish:hover {
-    color: var(--text);
-  }
-  .version {
-    margin-right: auto;
-    color: var(--muted);
-  }
   .backdrop {
     position: fixed;
     inset: 0;
@@ -566,26 +601,81 @@
     z-index: 10;
   }
   .dialog {
-    width: min(600px, calc(100vw - 48px));
-    max-height: calc(100vh - 48px);
+    width: min(880px, calc(100vw - 48px));
+    height: min(700px, calc(100vh - 48px));
+    padding: 0;
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    overflow: hidden;
+    box-shadow: 0 50px 120px -40px rgba(0, 0, 0, 0.9);
+  }
+  .menu {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 28px 14px;
+    border-right: 1px solid var(--hair);
     overflow-y: auto;
-    padding: 28px 34px;
+  }
+  .title {
+    margin: 0 12px;
+    font-size: 26px;
+    font-weight: 300;
+    letter-spacing: -0.02em;
+  }
+  .who {
+    margin: 4px 12px 18px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .entry {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 15px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .entry:hover {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .entry.on {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.07);
+  }
+  .entry.on :global(svg) {
+    color: var(--accent);
+  }
+  .pane {
+    overflow-y: auto;
+    padding: 24px 34px 28px;
     display: flex;
     flex-direction: column;
     gap: 4px;
-    box-shadow: 0 50px 120px -40px rgba(0, 0, 0, 0.9);
   }
   .top {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 8px;
+    margin-bottom: 6px;
   }
-  .title {
+  .heading {
     margin: 0;
-    font-size: 28px;
-    font-weight: 300;
-    letter-spacing: -0.02em;
+    font-size: 20px;
+    font-weight: 500;
+  }
+  .top + .setting,
+  .top + :global(.setting) {
+    border-top: 0;
   }
   .setting {
     display: flex;
@@ -686,9 +776,5 @@
     background: #3a1414;
     border: 1px solid #6b2a2a;
     color: #ffc9c9;
-  }
-  .actions {
-    justify-content: flex-end;
-    margin-top: 8px;
   }
 </style>
