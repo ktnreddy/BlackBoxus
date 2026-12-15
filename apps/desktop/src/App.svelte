@@ -88,6 +88,7 @@
   {:else if status.account === null}
     {#if firstRun === "signup"}
       <Signup
+        onsignin={() => (firstRun = "signin")}
         oncreated={(created) => {
           kit = created.kit;
           kitStep = "Step 2 of 3";

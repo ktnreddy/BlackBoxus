@@ -3,12 +3,13 @@
   import NewPasswordFields from "../components/NewPasswordFields.svelte";
   import Steps from "../components/Steps.svelte";
   import TopNav from "../components/TopNav.svelte";
-  import { createAccount, errorMessage, type Created } from "../api";
+  import { createAccount, emailAvailable, errorMessage, isAppError, type Created } from "../api";
 
   let {
     oncreated,
     onback,
-  }: { oncreated: (created: Created) => void; onback: () => void } = $props();
+    onsignin,
+  }: { oncreated: (created: Created) => void; onback: () => void; onsignin: () => void } = $props();
 
   let email = $state("");
   let password = $state("");
@@ -17,7 +18,25 @@
   let busy = $state(false);
   let error = $state("");
 
-  const ready = $derived(email.includes("@") && ok && !busy);
+  /** An address the server says already has an account. */
+  let taken = $state<string | null>(null);
+  const isTaken = $derived(taken !== null && taken === email.trim());
+  const ready = $derived(email.includes("@") && ok && !busy && !isTaken);
+
+  /**
+   * Asked as soon as the address is typed, so a taken one is said before a
+   * password is chosen. Offline or past the server's limit, nothing is
+   * said, and creating the account still catches it.
+   */
+  async function checkEmail() {
+    const address = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) || address === taken) return;
+    try {
+      if (!(await emailAvailable(address))) taken = address;
+    } catch {
+      // Not known now: creating the account says so if it's taken.
+    }
+  }
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -30,7 +49,8 @@
     try {
       oncreated(await createAccount(email.trim(), pw, again));
     } catch (e) {
-      error = errorMessage(e);
+      if (isAppError(e) && e.code === "email_taken") taken = email.trim();
+      else error = errorMessage(e);
     } finally {
       busy = false;
     }
@@ -82,8 +102,19 @@
           autocomplete="email"
           spellcheck="false"
           disabled={busy}
+          onblur={checkEmail}
+          aria-invalid={isTaken}
+          aria-describedby={isTaken ? "email-taken" : undefined}
         />
       </div>
+      {#if isTaken}
+        <p id="email-taken" class="note error taken" role="alert">
+          <Icon name="alert" /><span
+            >There's already an account with this email. Use another address, or
+            <button type="button" class="linkish" onclick={onsignin}>sign in to it</button>.</span
+          >
+        </p>
+      {/if}
     </div>
 
     <NewPasswordFields {email} bind:password bind:confirm bind:ok disabled={busy} />
@@ -109,5 +140,17 @@
 <style>
   .submit {
     align-self: flex-start;
+  }
+  .taken {
+    margin-top: 10px;
+  }
+  .linkish {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--accent-soft);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
   }
 </style>

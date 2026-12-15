@@ -183,6 +183,13 @@ input {
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* A main button that can't be used yet is grey, not a faded orange that
+   still looks like the thing to press. */
+.btn.primary:disabled {
+  opacity: 1;
+  background: rgba(244, 244, 245, 0.12);
+  color: rgba(244, 244, 245, 0.45);
+}
 
 .icon-btn {
   width: 36px;

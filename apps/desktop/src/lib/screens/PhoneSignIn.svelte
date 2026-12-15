@@ -144,7 +144,8 @@
   <div class="stack">
     <h2 class="h2">Scan this with your phone</h2>
     <p class="small">
-      On your phone, open BlackBoxus › Settings › Add a device and point the camera here. It sends
+      On your phone, open BlackBoxus › Settings › Sign-in &amp; devices › Add a device and point
+      the camera here. It sends
       your email and Secret Key to this computer, so you won't need to type them. Your master
       password is never sent.
     </p>

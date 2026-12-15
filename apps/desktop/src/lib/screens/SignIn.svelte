@@ -158,9 +158,11 @@
       </button>
     </div>
     {#if held === null}
-      <button type="button" class="link start" onclick={() => (byPhone = true)} disabled={busy}>
-        Signed in on your phone? Use it instead of typing the Secret Key
+      <div class="or" aria-hidden="true"><span>or</span></div>
+      <button type="button" class="btn ghost phone" onclick={() => (byPhone = true)} disabled={busy}>
+        <Icon name="phone" size={16} />Use my phone instead
       </button>
+      <p class="small hint">Signed in on your phone? Scan a code with it instead of typing your Secret Key.</p>
     {/if}
   </form>
   {/if}
@@ -172,6 +174,28 @@
   }
   .start {
     align-self: flex-start;
+  }
+  .or {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .or::before,
+  .or::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--hair);
+  }
+  .phone {
+    align-self: stretch;
+  }
+  .hint {
+    margin: -6px 0 0;
+    color: var(--muted);
+    text-align: center;
   }
   .hint {
     margin-top: 8px;
