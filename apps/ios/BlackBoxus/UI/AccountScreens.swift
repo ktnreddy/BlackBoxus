@@ -1,4 +1,5 @@
 import SwiftUI
+import VisionKit
 
 private func deviceName(_ d: DeviceView) -> String {
     if d.readOnly { return "Trusted contact (read-only)" }
@@ -342,6 +343,87 @@ struct TrustedScreen: View {
         error = ""
         Task {
             do { try await task() } catch { self.error = errorMessage(error) }
+            busy = false
+        }
+    }
+}
+
+/// Settings › Sign-in & devices › Add a device (spec section 10.3): scans
+/// the code a new phone or computer shows and approves it, so it gets the
+/// email and Secret Key without typing them. The master password is never
+/// sent; the new device asks for it.
+struct AddDeviceScreen: View {
+    let onDone: () -> Void
+    @EnvironmentObject private var store: VaultStore
+    @State private var scanning = false
+    @State private var scanned: String?
+    @State private var busy = false
+    @State private var error = ""
+
+    private var canScan: Bool { DataScannerViewController.isSupported && DataScannerViewController.isAvailable }
+
+    var body: some View {
+        Group {
+            if let code = scanned {
+                FormPage(title: "Add a device",
+                         lede: "Add this device to your account?",
+                         button: busy ? "Adding…" : "Add it", busy: busy) {
+                    approve(code)
+                } content: {
+                    Section {
+                        Label("It gets your email and Secret Key. Only approve a code on a device of your own that you're setting up right now, never one someone sent you or showed you.", image: "alert")
+                            .foregroundStyle(Color.bbAccentSoft)
+                    }
+                    .listRowBackground(Color.bbPanel)
+                    Section {
+                        Button("Cancel") { scanned = nil; error = "" }.disabled(busy)
+                    }
+                    .listRowBackground(Color.bbPanel)
+                    ErrorText(text: error).listRowBackground(Color.clear)
+                }
+            } else {
+                FormPage(title: "Add a device",
+                         lede: "On the new phone or computer, start signing in and choose to use your phone (or a signed-in device) instead. Scan the code it shows, and it signs in without typing your Secret Key.",
+                         button: "Scan the code", enabled: canScan) {
+                    error = ""
+                    scanning = true
+                } content: {
+                    if !canScan {
+                        Section {
+                            Label("This \(Device.name) can't scan codes with its camera, or BlackBoxus isn't allowed to use it. You can allow it in Settings › Privacy & Security › Camera.", image: "alert")
+                                .foregroundStyle(Color.bbAccentSoft)
+                        }
+                        .listRowBackground(Color.bbPanel)
+                    }
+                    ErrorText(text: error).listRowBackground(Color.clear)
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $scanning) {
+            QrScanner { text in
+                scanning = false
+                if text.hasPrefix("blackboxus-enrol:") {
+                    scanned = text
+                } else {
+                    error = "That isn't a BlackBoxus code for adding a device. Scan the code your new device shows."
+                }
+            } onClose: { scanning = false }
+            .ignoresSafeArea()
+        }
+    }
+
+    private func approve(_ code: String) {
+        busy = true
+        error = ""
+        Task {
+            do {
+                try await Api.approveDevice(code)
+                Haptics.done()
+                store.notify("Approved. Type your master password on the new device to finish.")
+                onDone()
+            } catch {
+                self.error = errorMessage(error)
+            }
             busy = false
         }
     }

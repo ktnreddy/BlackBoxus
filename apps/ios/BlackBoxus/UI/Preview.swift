@@ -58,6 +58,7 @@ enum Preview {
         case "devices": [.signIn, .devices]
         case "account": [.account]
         case "twostep": [.signIn, .twoStep]
+        case "adddevice": [.signIn, .addDevice]
         default: []
         }
     }
@@ -65,7 +66,7 @@ enum Preview {
         switch screen {
         case "generator": .generator
         case "security": .security
-        case "settings", "devices", "account", "twostep": .settings
+        case "settings", "devices", "account", "twostep", "adddevice": .settings
         default: .vaults
         }
     }

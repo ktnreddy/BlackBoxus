@@ -48,8 +48,8 @@ targets:
         keychain-access-groups:
           - $(AppIdentifierPrefix)io.github.ktnreddy.blackboxus.shared
         com.apple.developer.authentication-services.autofill-credential-provider: true
-  # The AutoFill sheet: fills passwords and one-time codes in Safari and
-  # apps (AutoFill/CredentialProviderViewController.swift).
+  # The AutoFill sheet: fills passwords, passkeys, one-time codes, cards
+  # and addresses in Safari and apps, and saves new logins and passkeys (AutoFill/CredentialProviderViewController.swift).
   AutoFill:
     type: app-extension
     platform: iOS
@@ -73,7 +73,16 @@ targets:
           NSExtensionAttributes:
             ASCredentialProviderExtensionCapabilities:
               ProvidesPasswords: true
+              ProvidesPasskeys: true
               ProvidesOneTimeCodes: true
+              # Cards and addresses, from any field's AutoFill menu.
+              ProvidesTextToInsert: true
+              # iOS 26.2: logins caught after a sign-up or a password
+              # change, and strong passwords offered for new-password
+              # fields (made without a sheet).
+              SupportsSavePasswordCredentials: true
+              SupportsGeneratePasswordCredentials: true
+              SupportsGeneratePasswordCredentialsWithUI: false
               ShowsConfigurationUI: true
     entitlements:
       path: AutoFill/AutoFill.entitlements

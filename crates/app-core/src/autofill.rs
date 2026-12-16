@@ -895,7 +895,8 @@ pub fn answer(state: &AppState, ask: &Ask) -> Value {
                             .filter(|f| f.kind == FieldKind::Url)
                             .filter_map(|f| crate::items::host(&f.value))
                             .collect();
-                        if sites.is_empty() {
+                        let passkey = crate::passkey::identity(&item);
+                        if sites.is_empty() && passkey.is_none() {
                             continue;
                         }
                         identities.push(json!({
@@ -905,6 +906,7 @@ pub fn answer(state: &AppState, ask: &Ask) -> Value {
                             "sites": sites,
                             "has_password": first(&item, FieldKind::Password).is_some(),
                             "has_code": first(&item, FieldKind::TotpSecret).is_some(),
+                            "passkey": passkey,
                         }));
                     }
                 }

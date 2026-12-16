@@ -2,8 +2,8 @@ import AuthenticationServices
 import Foundation
 
 /// iOS's own list of logins to suggest above the keyboard, which it shows
-/// before BlackBoxus opens. It holds each login's site and username, never
-/// its password: the password comes from the AutoFill extension, after
+/// before BlackBoxus opens. It holds each login's site and username (and a
+/// passkey's IDs), never its password or key: the password comes from the AutoFill extension, after
 /// Face ID, when one is chosen. Kept up to date after each sync, emptied on
 /// sign-out, and off entirely if the person turns suggestions off.
 enum CredentialIdentities {
@@ -22,6 +22,13 @@ enum CredentialIdentities {
         var identities: [any ASCredentialIdentity] = []
         for login in logins {
             let record = login.vault + "/" + login.item
+            if let passkey = login.passkey,
+               let credential = Data(base64url: passkey.credentialId),
+               let handle = Data(base64url: passkey.userHandle) {
+                identities.append(ASPasskeyCredentialIdentity(
+                    relyingPartyIdentifier: passkey.rpId, userName: passkey.userName,
+                    credentialID: credential, userHandle: handle, recordIdentifier: record))
+            }
             for site in login.sites {
                 let service = ASCredentialServiceIdentifier(identifier: site, type: .domain)
                 if login.hasPassword {

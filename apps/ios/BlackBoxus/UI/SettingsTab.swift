@@ -13,7 +13,7 @@ enum SettingsRoute: Hashable {
     case unlocking, autofill, signIn, account, data, about
     // Their own pages.
     case password, recovery, kit, trusted, devices, links, importer, exporter, feedback, delete
-    case email, secretKey, twoStep, history
+    case email, secretKey, twoStep, history, addDevice
 }
 
 private let lockChoices = [0, 1, 5, 15, 60]
@@ -159,6 +159,7 @@ struct SettingsTab: View {
                 case .secretKey: NewSecretKeyScreen { kit in path.removeAll(); showKit(kit) }
                 case .twoStep: TwoStepScreen { path.removeLast() }
                 case .history: SignInHistoryScreen()
+                case .addDevice: AddDeviceScreen { path.removeLast() }
                 }
             }
             .task(id: path.isEmpty) {
@@ -260,6 +261,7 @@ struct SettingsTab: View {
             Section {
                 link(.twoStep, "Two-step login", "A code from an authenticator app when your account signs in on a new device.", online: true)
                 link(.devices, "Signed-in devices", "Where your account is signed in. Sign out any you don't recognise.", online: true)
+                link(.addDevice, "Add a device", "Scan the code a new phone or computer shows, so it signs in without your Secret Key.", online: true)
                 link(.history, "Sign-in history", "Recent sign-ins, and attempts with a wrong password or code.", online: true)
             }
         }

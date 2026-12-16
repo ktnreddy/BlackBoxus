@@ -27,7 +27,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock BlackBoxus without typing your master password.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the QR code a site shows to set up its one-time codes. The picture stays on this iPhone.</string>
+	<string>Scan a QR code: one a site shows to set up its one-time codes, or one a new device shows to be added. The picture stays on this device.</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

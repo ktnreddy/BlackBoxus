@@ -385,7 +385,7 @@ private struct PhoneSignInStep: View {
     var body: some View {
         FlowPage(title: email == nil ? "Scan this with your phone" : "Approved",
                  lede: email.map { "Type the master password for \($0) to finish signing in on this \(Device.name)." }
-                     ?? "On your Android phone, open BlackBoxus › Settings › Sign-in & devices › Add a device and point the camera here. It sends your email and Secret Key, so you won't need to type them. Your master password is never sent.") {
+                     ?? "On your phone, open BlackBoxus › Settings › Sign-in & devices › Add a device and point the camera here. It sends your email and Secret Key, so you won't need to type them. Your master password is never sent.") {
             if email == nil {
                 if let code {
                     QRCodeImage(text: code)

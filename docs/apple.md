@@ -13,9 +13,9 @@ runs the iPhone app in the Simulator, takes screenshots (with made-up
 data: the usual few items, hundreds of them, an empty account, and with
 Increase Contrast on) and records a video of a tour through the screens.
 The pictures and video are made only when asked for: Actions › Apple ›
-Run workflow, with "Screenshots and video" ticked. Pushes only build and
-check. Nothing is
-signed yet, so some parts only work once it is (below).
+Run workflow, with "Screenshots and video" ticked: on the test branch
+whenever a change adds or changes something on iPhone or iPad, otherwise
+not. Pushes only build and check. Nothing is signed yet, so some parts only work once it is (below).
 
 ## What is different on Apple devices
 
@@ -61,6 +61,25 @@ over Safari or an app when someone signs in.
   never its password. Choosing one opens the sheet, which unlocks and fills
   that login. It is kept up to date after each sync, emptied on sign-out,
   and can be turned off in Settings › AutoFill.
+- **Passkeys.** Sites and apps that ask for a passkey get BlackBoxus's,
+  listed above the site's logins, and can make new ones; they're kept in
+  the vault like the Android app's (`crates/app-core/src/passkey.rs`). iOS
+  checks that the app or page may use the site's passkeys (its associated
+  domains, or Safari's address) and hands the extension only the site's
+  name and a hash of the request, so the Rust side treats the request as
+  coming from that site. Passkeys are in iOS's suggestion list too, by
+  site, account name and IDs only.
+- **Saving logins and suggesting passwords (iOS 26.2).** When iOS catches
+  a login after a sign-up or a password change, the sheet asks before
+  saving it (an existing login with the same username gets the new
+  password). New-password fields get a strong password, letters-and-digits
+  one and a passphrase from the same generator as the app, following the
+  site's password rules; made without unlocking, as nothing from the
+  vaults is needed.
+- **Cards and addresses.** In any field's AutoFill menu, BlackBoxus lists
+  saved cards and addresses; choosing one, then a part (the card number,
+  the postal code…), puts that part in the field. iOS gives other
+  password managers no way to fill a whole card form at once.
 - **Nothing stays behind.** The extension starts its own copy of the Rust
   side, in the folder the app shares with it, and locks it again before it
   hands anything over.
@@ -72,7 +91,9 @@ access group `<team>.io.github.ktnreddy.blackboxus.shared`, the first one
 listed, so new entries go there. People turn it on in Settings › General ›
 AutoFill & Passwords; the app's Settings say so and open that page.
 
-Passkeys come later, in the same extension (`docs/design/passkeys.md`).
+Adding a device works from the phone too: Settings › Sign-in & devices ›
+Add a device scans the code a new device shows (Apple's own scanner), as
+on Android.
 
 ## Building
 
