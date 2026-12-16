@@ -183,7 +183,7 @@ jobs:
           PY
           [ -s "$RUNNER_TEMP/picked.txt" ] || note "No iPhone or iPad simulator found: $(xcrun simctl list devices available | grep -E 'iPhone|iPad' | head -5 | tr '\n' ';')"
           cat "$RUNNER_TEMP/picked.txt"
-          screens="welcome signin unlock kit faceid vaults offline item edit generator security settings account twostep devices members trash"
+          screens="welcome signin unlock kit faceid vaults offline item edit generator security settings account twostep devices adddevice members trash"
           # shoot <udid> <device> <file suffix> <data set> <screens...>
           shoot() {
             local id=$1 device=$2 suffix=$3 data=$4; shift 4

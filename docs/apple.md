@@ -13,9 +13,9 @@ runs the iPhone app in the Simulator, takes screenshots (with made-up
 data: the usual few items, hundreds of them, an empty account, and with
 Increase Contrast on) and records a video of a tour through the screens.
 The pictures and video are made only when asked for: Actions › Apple ›
-Run workflow, with "Screenshots and video" ticked. Pushes only build and
-check. Nothing is
-signed yet, so some parts only work once it is (below).
+Run workflow, with "Screenshots and video" ticked: on the test branch
+whenever a change adds or changes something on iPhone or iPad, otherwise
+not. Pushes only build and check. Nothing is signed yet, so some parts only work once it is (below).
 
 ## What is different on Apple devices
 
