@@ -285,6 +285,26 @@ async function renderSites() {
     }
   });
   sitesBox.replaceChildren(el("p", text, "small"), button);
+  if (status.on) void renderPasskeys();
+}
+
+/** Passkeys on websites: off until turned on, and only with the website
+ *  features on, as they need the same access to pages. */
+async function renderPasskeys() {
+  const status = await send<{ on: boolean }>({ cmd: "passkeys" });
+  if (!status) return;
+  const text = status.on
+    ? "Passkeys: on. Sites that ask for a passkey can save one in BlackBoxus and sign in with it."
+    : "Passkeys: off. Turn on to save passkeys in BlackBoxus and sign in with them.";
+  const button = el("button", status.on ? "Turn off" : "Turn on");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    await send({ cmd: "passkeys_set", keep: !status.on });
+    void renderSites();
+  });
+  const line = el("div", undefined, "line");
+  line.append(el("p", text, "small"), button);
+  sitesBox.append(line);
 }
 
 async function startPairing() {

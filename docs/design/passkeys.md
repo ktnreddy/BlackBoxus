@@ -3,8 +3,11 @@
 Status: reviewed and decided (see "Decided" below). Built in the Rust
 core (`crates/app-core/src/passkey.rs`, ES256 and EdDSA, tested against a
 local server) and on Android 14+ as a Credential Manager provider
-(`apps/android/.../passkeys/`), waiting for a test on a phone. iPhone,
-Windows and the browser extension come next. The item format change
+(`apps/android/.../passkeys/`), waiting for a test on a phone; in the
+browser extension (spec section 14.8, tested in Chromium against a site
+using SimpleWebAuthn); and in the iPhone and iPad AutoFill extension
+(compiled, not yet tried on a device, which needs a signed app). Windows
+comes next. The item format change
 it needed (schema version 2) shipped in 0.3, so imported passkeys are
 already kept. Changes since the first draft are marked *(updated)*.
 
@@ -112,8 +115,8 @@ when there is no doubt (`passkey::upgrade` in the core):
 The passkey joins that login, and only that one; each fill allows one.
 Android shows a short notice ("Passkey saved in BlackBoxus for …"). In
 every other case the answer is an empty response, and the site carries
-on with the password. On iPhone the same rules apply once the AutoFill
-extension handles passkeys.
+on with the password. On iPhone and in the browser extension, passkey
+upgrades stay with the system or the browser for now.
 
 ## Sharing, export and other managers
 

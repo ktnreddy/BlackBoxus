@@ -142,6 +142,33 @@ pub enum Request {
         /// Item ID, base64url.
         item: String,
     },
+    /// The passkeys a page may sign in with (spec 14.8): which vault and
+    /// login, and the account name. No key.
+    PasskeyList {
+        /// The page's origin, as the browser reports the frame's address.
+        origin: String,
+        /// The page's request (`PublicKeyCredentialRequestOptionsJSON`).
+        request: String,
+    },
+    /// Makes and saves a passkey for a page, after the user said yes.
+    PasskeyCreate {
+        /// The page's origin.
+        origin: String,
+        /// The page's request (`PublicKeyCredentialCreationOptionsJSON`).
+        request: String,
+    },
+    /// Signs a page's sign-in request with one login's passkey, after the
+    /// user chose it.
+    PasskeyGet {
+        /// The page's origin.
+        origin: String,
+        /// The page's request (`PublicKeyCredentialRequestOptionsJSON`).
+        request: String,
+        /// Vault ID, base64url.
+        vault: String,
+        /// Item ID, base64url.
+        item: String,
+    },
     /// A username and password just submitted on a page. The app keeps
     /// them, in memory only and for a few minutes, as an offer the user
     /// can accept with [`Request::Save`]; nothing is saved yet.
@@ -480,6 +507,19 @@ mod tests {
             .unwrap(),
             Request::CopyCode { .. }
         ));
+        assert!(matches!(
+            serde_json::from_str::<Request>(
+                r#"{"op":"passkey_get","origin":"https://a.example","request":"{}","vault":"v","item":"i"}"#
+            )
+            .unwrap(),
+            Request::PasskeyGet { .. }
+        ));
+        assert!(
+            serde_json::from_str::<Request>(
+                r#"{"op":"passkey_create","origin":"https://a.example","request":"{}","client_data_hash":"x"}"#
+            )
+            .is_err()
+        );
         assert_eq!(
             serde_json::to_string(&Outgoing::Error { code: "denied" }).unwrap(),
             r#"{"t":"error","code":"denied"}"#

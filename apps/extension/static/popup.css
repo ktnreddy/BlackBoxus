@@ -181,8 +181,19 @@ li {
   align-items: center;
   gap: 12px;
 }
+#sites:not(:empty) {
+  flex-wrap: wrap;
+}
 #sites p {
   flex: 1;
+}
+#sites .line {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 #sites button {
   flex: none;

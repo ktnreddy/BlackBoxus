@@ -599,6 +599,46 @@ fn answer(
                 item: item.clone(),
             },
         ),
+        Request::PasskeyList { origin, request } => match caller(origin) {
+            Some(caller) => app_core::autofill::answer(
+                state,
+                &Ask::PasskeyList {
+                    request: request.clone(),
+                    caller,
+                },
+            ),
+            None => json!({ "error": "insecure" }),
+        },
+        Request::PasskeyCreate { origin, request } => match caller(origin) {
+            Some(caller) => app_core::autofill::answer(
+                state,
+                &Ask::PasskeyCreate {
+                    request: request.clone(),
+                    caller,
+                    client_data_hash: None,
+                    vault: None,
+                },
+            ),
+            None => json!({ "error": "insecure" }),
+        },
+        Request::PasskeyGet {
+            origin,
+            request,
+            vault,
+            item,
+        } => match caller(origin) {
+            Some(caller) => app_core::autofill::answer(
+                state,
+                &Ask::PasskeyGet {
+                    request: request.clone(),
+                    caller,
+                    client_data_hash: None,
+                    vault: vault.clone(),
+                    item: item.clone(),
+                },
+            ),
+            None => json!({ "error": "insecure" }),
+        },
         Request::OfferSave {
             url,
             username,
@@ -628,6 +668,23 @@ fn look_alike(s: &app_core::state::Session, page: &str) -> Option<String> {
         }
     }
     matching::looks_like(page, sites.iter().map(String::as_str))
+}
+
+/// The page asking for a passkey, from the origin the extension read off
+/// the browser's own record of the frame (never from the page). Secure
+/// pages only, with a plain host name: no path, user or query.
+fn caller(origin: &str) -> Option<app_core::passkey::Caller> {
+    let host = origin.strip_prefix("https://")?;
+    let plain = !host.is_empty()
+        && host.len() <= 260
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'));
+    plain.then(|| app_core::passkey::Caller {
+        origin: origin.to_ascii_lowercase(),
+        package: None,
+        fingerprint: None,
+    })
 }
 
 /// Copies a login's current one-time code, if it is saved for `url`.
@@ -1072,6 +1129,125 @@ mod tests {
         );
         assert_eq!(after["error"], "expired");
 
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "needs a running server and BLACKBOXUS_LOG_KEY"]
+    fn passkeys_for_pages_against_the_server() -> Result<(), AppError> {
+        let nonce = crate::state::now_ms();
+        let email = format!("pagekeys-{nonce}@example.com");
+        let dir = std::env::temp_dir().join(format!("blackboxus-pagekeys-{nonce}"));
+        let transport = Https::new();
+        let server = vault_core::ServerIdentity::new(ORIGIN)?;
+        let (unlocked, _, _, _) = app_core::flows::create_account(
+            &transport,
+            &server,
+            &email,
+            "correct horse battery staple 42",
+        )?;
+        let identity = vault_core::ClientIdentity::new(&email)?;
+        let record = AccountRecord::new(&identity, unlocked.session.account_id(), ORIGIN);
+        let state = AppState::new(
+            Storage::new(dir.clone()),
+            transport,
+            crate::device_unlock::DeviceUnlock::new(dir.join("hello"), hello_keys()),
+        );
+        state.set_account(record, unlocked)?;
+        state.with_session(|s| s.vaults.sync(&state.transport, &s.unlocked))?;
+        let bridge = Bridge::default();
+        let op = |body: serde_json::Value| ask(&state, &bridge, "p1", &body.to_string());
+        let origin = "https://login.example.com";
+        let create = serde_json::json!({
+            "rp": { "id": "example.com", "name": "Example" },
+            "user": { "id": "dXNlci0x", "name": "maya@example.com", "displayName": "Maya" },
+            "challenge": "Y2hhbGxlbmdlLWNyZWF0ZQ",
+            "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }],
+            "excludeCredentials": [],
+        })
+        .to_string();
+
+        // Made for the page that asked, with the client data the app built
+        // for that page's origin.
+        let made =
+            op(serde_json::json!({ "op": "passkey_create", "origin": origin, "request": create }));
+        let response: serde_json::Value =
+            serde_json::from_str(made["response"].as_str().unwrap_or("null")).unwrap_or_default();
+        let client: serde_json::Value = serde_json::from_slice(
+            &wire::unb64(
+                response["response"]["clientDataJSON"]
+                    .as_str()
+                    .unwrap_or(""),
+                4096,
+            )
+            .unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(client["origin"], origin, "{made}");
+        assert_eq!(client["type"], "webauthn.create");
+        assert_eq!(client["challenge"], "Y2hhbGxlbmdlLWNyZWF0ZQ");
+        let credential = response["id"].as_str().unwrap_or_default().to_owned();
+
+        // Another site, or a page that isn't secure, gets nothing.
+        let elsewhere = op(
+            serde_json::json!({ "op": "passkey_create", "origin": "https://example.net", "request": create }),
+        );
+        assert_eq!(elsewhere["error"], "no_match");
+        let plain = op(
+            serde_json::json!({ "op": "passkey_create", "origin": "http://login.example.com", "request": create }),
+        );
+        assert_eq!(plain["error"], "insecure");
+        let tricky = op(
+            serde_json::json!({ "op": "passkey_list", "origin": "https://evil.net/@example.com", "request": "{}" }),
+        );
+        assert_eq!(tricky["error"], "insecure");
+        // The site asked not to make a second one for this account.
+        let again = serde_json::json!({
+            "rp": { "id": "example.com" },
+            "user": { "id": "dXNlci0x", "name": "maya@example.com" },
+            "challenge": "AA",
+            "excludeCredentials": [{ "type": "public-key", "id": credential }],
+        })
+        .to_string();
+        assert_eq!(
+            op(serde_json::json!({ "op": "passkey_create", "origin": origin, "request": again }))["error"],
+            "exists"
+        );
+
+        // Signing in: listed for the site, then signed for the page.
+        let get = serde_json::json!({ "rpId": "example.com", "challenge": "Y2hhbGxlbmdlLWdldA", "allowCredentials": [] })
+            .to_string();
+        let listed =
+            op(serde_json::json!({ "op": "passkey_list", "origin": origin, "request": get }));
+        let passkey = &listed["passkeys"][0];
+        assert_eq!(passkey["user_name"], "maya@example.com", "{listed}");
+        assert_eq!(
+            op(
+                serde_json::json!({ "op": "passkey_list", "origin": "https://example.org", "request": get })
+            )["error"],
+            "no_match"
+        );
+        let signed = op(serde_json::json!({
+            "op": "passkey_get", "origin": origin, "request": get,
+            "vault": passkey["vault"], "item": passkey["item"],
+        }));
+        assert!(signed["response"].is_string(), "{signed}");
+
+        // For checking with a WebAuthn library, when asked.
+        if let Ok(path) = std::env::var("BLACKBOXUS_PASSKEY_DUMP") {
+            let dump = serde_json::json!({
+                "origin": origin, "rpId": "example.com",
+                "create": create, "made": made["response"],
+                "get": get, "signed": signed["response"],
+            });
+            let _ = std::fs::write(path, dump.to_string());
+        }
+        state.lock();
+        assert_eq!(
+            op(serde_json::json!({ "op": "passkey_list", "origin": origin, "request": get }))["error"],
+            "locked"
+        );
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }

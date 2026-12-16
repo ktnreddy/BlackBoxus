@@ -1,0 +1,33 @@
+/* The passkey window: the popup's look, at the window's own width. */
+body {
+  width: auto;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+main {
+  flex: 1;
+}
+.account {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.account .name {
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+li button.primary {
+  flex: none;
+}
+#other:not(:empty) {
+  border-top: 1px solid var(--line);
+  padding: 12px 16px 14px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}

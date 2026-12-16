@@ -11,7 +11,7 @@
 // and layers that let clicks through) makes it false. The page script
 // doesn't show this frame in browsers without it.
 
-import type { LoginChoice } from "./background.js";
+import type { LoginChoice, PasskeyChoice } from "./background.js";
 
 /** How long the menu must have been fully visible before a click counts. */
 const SETTLE_MS = 500;
@@ -94,7 +94,9 @@ function header(site: string) {
 }
 
 async function fillMenu() {
-  const answer = await send<{ site: string; logins: LoginChoice[] } | { locked: true } | { none: true }>({
+  const answer = await send<
+    { site: string; logins: LoginChoice[]; passkeys?: PasskeyChoice[] } | { locked: true } | { none: true }
+  >({
     cmd: "menu_logins",
   });
   if (!answer || "none" in answer) return void send({ cmd: "menu_close" });
@@ -102,6 +104,28 @@ async function fillMenu() {
     return main.replaceChildren(header(""), el("p", "BlackBoxus is locked. Unlock the app, then try again.", "note"));
   }
   const list = el("ul");
+  // Passkeys first: the page asked for one (its sign-in field's suggestions).
+  for (const passkey of answer.passkeys ?? []) {
+    const name = passkey.user_name || passkey.display_name || passkey.title;
+    const button = el("button");
+    button.type = "button";
+    const avatar = el("span", (name.trim()[0] ?? "?").toUpperCase(), "avatar");
+    const who = el("span", undefined, "who");
+    who.append(el("span", name), el("span", `Passkey · ${passkey.vault_name}`, "sub"));
+    button.append(avatar, who);
+    button.setAttribute("aria-label", `Sign in with the passkey for ${name}`);
+    guarded(button, async () => {
+      button.disabled = true;
+      const result = await send<string>({ cmd: "menu_passkey", vault: passkey.vault, item: passkey.item });
+      if (result !== "filled") {
+        button.disabled = false;
+        hint.textContent = "Couldn't sign in with this passkey.";
+      }
+    });
+    const li = el("li");
+    li.append(button);
+    list.append(li);
+  }
   for (const login of answer.logins) {
     const button = el("button");
     button.type = "button";
