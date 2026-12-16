@@ -57,13 +57,21 @@ A request the app cannot open is answered `{"t":"error","code":"unpaired"}`, and
 | Request | Answer |
 | --- | --- |
 | `{"op":"status"}` | `{"unlocked","account"}` |
-| `{"op":"logins","url"}` | `{"logins":[{"vault","vault_name","item","title","username"}]}`: logins whose website matches `url` (14.5), at most 50, no secrets. |
-| `{"op":"fill","url","vault","item"}` | `{"origin","username","password","totp"}`: the login's username, password and current one-time code, if it still matches `url`. `origin` is the page origin the extension must check before filling. |
+| `{"op":"logins","url"}` | `{"logins":[{"vault","vault_name","item","title","username"}],"lookalike"}`: logins whose website matches `url` (14.5), at most 50, no secrets. When there are none and the page looks like a saved site, `lookalike` is that site's domain, otherwise `null`. |
+| `{"op":"fill","url","vault","item","top"?}` | `{"origin","username","password","totp"}`: the login's username, password and current one-time code, if it still matches `url`. `origin` is the page origin the extension must check before filling. For a sign-in frame inside a page, `url` is the frame's address and `top` the page's; the frame must be the same site as the page. |
+| `{"op":"copy_code","url","vault","item"}` | `{"copied"}`: copies the login's current one-time code to the clipboard, cleared again like any copy, if the login matches `url`; `{"error":"no_code"}` if it has none. |
+| `{"op":"cards"}` | `{"cards":[{"vault","vault_name","item","title","last4","expiry"}]}`: saved cards, with no full number or security code. |
+| `{"op":"fill_card","url","vault","item"}` | `{"name","number","expiry","month","year","code"}`: the card's details to fill into `url`, which must be `https` (`{"error":"insecure"}` otherwise). |
+| `{"op":"addresses"}` | `{"addresses":[{"vault","vault_name","item","title","name","line"}]}`: saved addresses, `line` being the street and city. |
+| `{"op":"fill_address","vault","item"}` | The address's parts by name: `name`, `given_name`, `family_name`, `email`, `phone`, `street`, `line2`, `city`, `region`, `postal_code`, `country`, `company`. |
+| `{"op":"passkey_list","origin","request"}` | `{"rp_id","passkeys":[{"vault","vault_name","item","title","user_name","display_name"}]}`: the passkeys `origin` may sign in with for its request (`PublicKeyCredentialRequestOptionsJSON`), no key (14.8). |
+| `{"op":"passkey_create","origin","request"}` | `{"response","vault_name"}`: makes a passkey for the request (`PublicKeyCredentialCreationOptionsJSON`) and saves it; `response` is the answer for the page (`RegistrationResponseJSON`). `{"error":"exists"}` if the site already has one of ours for the account, `"unsupported"` for an algorithm we can't make. |
+| `{"op":"passkey_get","origin","request","vault","item"}` | `{"response"}`: the login's passkey signs the request (`AuthenticationResponseJSON`). |
 | `{"op":"offer_save","url","username","password"}` | `{"offer","update","site","username"}`: a login just submitted on `url` (14.7), kept by the app as an offer. `offer` is `null` when the same login is already saved, and `update` is true when a login for the site and username exists with another password. |
 | `{"op":"save","offer"}` | `{"saved","updated","vault_name"}`: saves an offer this pairing made. |
 | `{"op":"discard","offer"}` | `{"discarded"}`: forgets an offer this pairing made. |
 
-While the app is locked, `logins`, `fill` and `offer_save` answer `{"error":"locked"}`. A `fill` for a login that does not match the page answers `{"error":"no_match"}`: the app checks again rather than trusting the extension's choice. A `save` or `discard` for an offer that is unknown, expired, already answered or made by another pairing answers `{"error":"expired"}`.
+While the app is locked, `logins`, `fill`, `copy_code`, the card, address and passkey requests and `offer_save` answer `{"error":"locked"}`. A `fill` for a login that does not match the page answers `{"error":"no_match"}`: the app checks again rather than trusting the extension's choice. A `save` or `discard` for an offer that is unknown, expired, already answered or made by another pairing answers `{"error":"expired"}`.
 
 Replaying a recorded request gains little: every answer is sealed to the pairing key, `save` and `discard` act once per offer, and a replayed `offer_save` only creates an offer the user still has to accept.
 
@@ -87,7 +95,7 @@ Filling starts from one of three places:
 - **The keyboard shortcut**, which fills the page's only login or opens the popup.
 - **The fill menu** next to a login field, if the user turned it on. It is off until then (14.6.1).
 
-In each case, the extension runs one function in the page's top frame, in the extension's isolated world, which:
+In each case, the extension first finds where the sign-in is: the page's top frame if it has visible sign-in fields, otherwise the first frame inside the page that does (many banks and shops put their sign-in in one). For a frame, the app checks that the login matches the frame's address and that the frame is the same site as the page, with the same registrable domain, and https if the page is; so another site can't embed a bank's sign-in frame and have the login filled there. The extension then runs one function in that frame, in the extension's isolated world, which:
 
 - does nothing unless the page's origin is still the `origin` the app approved;
 - fills only fields that are visible: not hidden, transparent, off-screen, disabled or read-only;
@@ -95,9 +103,15 @@ In each case, the extension runs one function in the page's top frame, in the ex
 
 The password is requested at the moment of filling and is not kept by the extension.
 
+When the login has a one-time code and the page didn't ask for it yet, the code usually comes on the next screen. The extension then asks the app to copy it (`copy_code`); the app puts it on the clipboard, cleared again after the time set for copies, and the popup or menu says it is ready to paste.
+
+When a page or a frame in it has a payment card form or an address form, the popup also lists saved cards or addresses, and a click fills that form in every frame that has it, each frame checked against its own origin as above. Card forms are only filled on `https` pages and in `https` frames, so a card number never goes to a page anyone on the network can read. Fields are found by their `autocomplete` token first, then by words in their name, ID or label; drop-down lists for month, year, region or country are matched by value or by the text shown. Cards and addresses are only filled from the popup, never from the in-page menu, so a page can't trigger a card fill by faking clicks.
+
+When the page has no saved logins but looks like a site that has (14.5), the popup shows a warning, and a click on a login field opens a warning in the fill menu's place instead of logins: fake sign-in pages work this way.
+
 ### 14.6.1 Access to websites
 
-Without the fill menu and save offers, the extension has no access to websites: it uses `activeTab`, which lets it act on the current tab only after the user's click or shortcut. Turning them on in the popup asks the browser for the optional host permissions `https://*/*` and `http://*/*`, in the browser's own prompt. The extension then registers its page script for those pages, in top frames only. Turning them off removes the permissions and the script.
+Without the fill menu and save offers, the extension has no access to websites: it uses `activeTab`, which lets it act on the current tab only after the user's click or shortcut. Turning them on in the popup asks the browser for the optional host permissions `https://*/*` and `http://*/*`, in the browser's own prompt. The extension then registers its page script for those pages, in frames inside them too. The fill menu and save offers show only in the top frame; in other frames the script only passes on a login submitted there (14.7). Turning them off removes the permissions and the script.
 
 ### 14.6.2 The fill menu
 
@@ -113,7 +127,9 @@ Even when the menu does fill, the filling function above still refuses invisible
 
 ## 14.7 Saving logins
 
-When the website features are on, the page script notices a login being submitted in the top frame: a form submission, a click on a button in the same form as a filled password field (or anywhere on the page, for pages without forms), or Enter in a login field. It reads the password (on a sign-up or change form, the new one: the field marked `new-password`, or the second of three) and the username typed before it, and sends them to the extension, which passes them straight to the app as `offer_save`. The extension doesn't keep the password.
+When the website features are on, the page script notices a login being submitted in the page or in a frame inside it: a form submission, a click on a button in the same form as a filled password field (or anywhere on the page, for pages without forms), or Enter in a login field. It reads the password (on a sign-up or change form, the new one: the field marked `new-password`, or the second of three) and the username typed before it, and sends them to the extension, which passes them straight to the app as `offer_save`. The extension doesn't keep the password.
+
+Some sign-ins ask for the username on one screen and the password on the next. When a form with one plain username field and no password is submitted, the page script sends the username, and the extension keeps it, in session storage, for that tab and origin for 5 minutes. If a password is then submitted on the same origin without a username, the offer uses that one, once.
 
 The app checks the page is a web page and what is already saved for the site and username:
 
@@ -125,17 +141,31 @@ The app keeps each offer in memory only, with the pairing that made it, for 5 mi
 
 Most sign-ins load a new page, so the offer is shown on the next page in the same tab, for up to 2 minutes: in a frame like the fill menu (14.6.2), with its own token, at the top right. **Save** acts only on a confirmed click, as in the fill menu; **Not now** needs none. In browsers without Intersection Observer v2, and after the 2 minutes, the offer is shown in the toolbar popup instead. Saving an update keeps the old password in the login's password history (field kind 13, spec section 6.3).
 
-## 14.8 Security considerations
+## 14.8 Passkeys
 
-- **Other extensions and web pages** cannot reach the host: the browser starts it only for the allowed extension ID. The extension accepts messages only from itself: its popup for everything, its page script only to ask whether to open a frame and to pass on a submitted login, and its menu frame only with the token for its tab.
+Passkeys are off until the user turns them on in the popup, which needs the same access to websites as the fill menu. Then two scripts run on secure pages, from the start of each page: one in the page's own world wraps `navigator.credentials.create()` and `.get()`, and one in the extension's world passes requests on. Only requests for a passkey (`publicKey`) come to BlackBoxus; anything else goes to the browser unchanged.
+
+1. The page script sends the request as WebAuthn JSON. The extension takes the page's origin from the browser's record of the frame that asked, never from the page, and passes requests on only from `https` pages: from the page itself, or a frame of the same origin. A frame from another site, which the page may or may not allow to ask (WebAuthn's permissions policy), goes to the browser, which knows.
+2. The app checks the site the request names (its RP ID) against that origin, as browsers do: the same host or one it is under, and a real registrable domain, never a public suffix. It builds the client data itself, with that origin and the request's challenge, so a site checking the answer sees the page it served.
+3. Making a passkey, or signing in with one, asks the user in a small window of the extension's own: "Save a passkey for example.com?" with the account name, or the site's passkeys to choose from. The page can't see, cover or click that window, and nothing in it is focused when it opens, so a key pressed for the page doesn't act there. "Use another device" hands the request back to the browser (the computer's own passkeys, a phone, a security key); closing the window or Cancel refuses it (`NotAllowedError`). A page that gives up (its `AbortSignal`) closes the window.
+4. A sign-in with no passkey of ours for the site goes straight to the browser, with no window. While the app is locked, the window asks the user to unlock it and try again.
+5. A sign-in field's suggestions (`mediation: "conditional"`): the browser's own suggestions stay, and BlackBoxus's passkeys for the site are listed first in the fill menu (14.6.2) when the user clicks the field. Whichever is chosen first answers the page. Passkey upgrades (conditional create) stay with the browser.
+6. To be offered, the browser has to say a passkey provider is there, so `isUserVerifyingPlatformAuthenticatorAvailable()` answers true while passkeys are on, and `getClientCapabilities()` says so too.
+
+The passkeys are the same items as on Android and iPhone (`crates/app-core/src/passkey.rs`), so they work on the user's other devices. The answer says the user was verified: BlackBoxus has to be unlocked, with the master password or the computer's own unlock (Windows Hello, Touch ID), and the user has chosen in the window.
+
+## 14.9 Security considerations
+
+- **Other extensions and web pages** cannot reach the host: the browser starts it only for the allowed extension ID. The extension accepts messages only from itself: its popup for everything, its page script only to ask whether to open a frame and to pass on a submitted login, and its menu frame only with the token for its tab, and its passkey window only with the one-time ID of the request it was opened for.
 - **A page that wants the user's usernames** can't read them: they are only ever in the menu frame or the popup. It learns only whether the menu opened.
 - **A page that submits made-up logins** can create offers, which the user has to accept. An accepted update keeps the old password in the history.
 - **Other users of the computer** cannot open the named pipe.
 - **Programs running as the same user** can already read the app's memory and the browser's storage. The pairing key, kept in the credential store, does not protect against them, and nothing on the computer can.
 - **Phishing.** Matching by registrable domain means a look-alike domain gets no offer, which is itself a warning sign. A user can still copy a password by hand.
 - **Subdomains** of a site share its logins. A site that hosts other people's pages on its own subdomains, and is not in the Public Suffix List, could have them offered there; users can save a more specific address with a port, or keep such logins in a separate vault.
+- **A page that wants a passkey** for another site can't have one: the origin comes from the browser and the app checks the site against it. A page can make the window open, one at a time per tab, but gets nothing unless the user chooses in it.
 - **Compromised page after filling.** Whatever is filled into a page can be read by that page's script, as with any password entry.
 
-## 14.9 Tests
+## 14.10 Tests
 
-`docs/spec/vectors/14-browser.json` holds a pairing exchange with fixed keys and a sealed request and answer. It is checked by the app (Rust), by the extension's own tests (Web Crypto, under Node.js), and independently by `tools/vectors/verify_browser.py` (OpenSSL). The app's tests also cover matching, framing and message parsing. The whole path has been run end to end with Chromium, the extension, the app and a local server: pairing with the code, listing and filling a login, nothing offered on another origin, and nothing while locked. The app's handling of save offers is tested against a local server with real vaults: offered, saved, updated with the old password kept, declined, refused to another pairing, and forgotten on locking. The fill menu and save offers are tested in Chromium against pages that hide or cover the menu in each way described in 14.6.2.
+`docs/spec/vectors/14-browser.json` holds a pairing exchange with fixed keys and a sealed request and answer. It is checked by the app (Rust), by the extension's own tests (Web Crypto, under Node.js), and independently by `tools/vectors/verify_browser.py` (OpenSSL). The app's tests also cover matching, framing and message parsing. The whole path has been run end to end with Chromium, the extension, the app and a local server: pairing with the code, listing and filling a login, nothing offered on another origin, and nothing while locked. The app's handling of save offers is tested against a local server with real vaults: offered, saved, updated with the old password kept, declined, refused to another pairing, and forgotten on locking. The fill menu and save offers are tested in Chromium against pages that hide or cover the menu in each way described in 14.6.2. Passkeys are tested against a local server through the app: made for a page, refused for another site and for pages that aren't secure, refused again for an excluded account, listed and signed, and nothing while locked; the answers are checked with SimpleWebAuthn's server code as a site would. The extension's passkey path is tested in Chromium with a site using SimpleWebAuthn's browser code: making and signing in through the window, "Use another device", closing the window, an excluded account, unlocking, a frame from another site, the page giving up, and a sign-in field's suggestions in the fill menu.

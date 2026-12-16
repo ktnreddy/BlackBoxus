@@ -1,6 +1,8 @@
-// Runs in web pages' top frames, in the extension's isolated world, only
-// after the user turns on "Fill menu and save offers" in the popup (which
-// grants the extension access to websites). Spec section 14.6 and 14.7.
+// Runs in web pages, in the extension's isolated world, only after the user
+// turns on "Fill menu and save offers" in the popup (which grants the
+// extension access to websites). Spec section 14.6 and 14.7. In frames
+// inside a page it only passes on logins typed there; the menu and save
+// offers show in the page itself.
 //
 // It never sees usernames or saved passwords: the fill menu is a separate
 // extension page in a frame, which asks the extension directly. This script
@@ -17,12 +19,16 @@
   if (scope[marker]) return;
   scope[marker] = true;
 
-  type Frame = { host: HTMLElement; frame: HTMLIFrameElement; kind: "fill" | "save"; field: HTMLInputElement | null };
+  type Kind = "fill" | "save" | "warn";
+  type Frame = { host: HTMLElement; frame: HTMLIFrameElement; kind: Kind; field: HTMLInputElement | null };
+
+  /** Whether this is the page itself, not a frame inside it. */
+  const topFrame = window.top === window;
 
   /** Intersection Observer v2, which the menu needs to know it can be
    *  seen. Chrome, Edge and Brave have it; Firefox doesn't yet, so there
    *  the fill menu isn't shown and save offers wait in the toolbar. */
-  const inPageMenus = "isVisible" in IntersectionObserverEntry.prototype;
+  const inPageMenus = topFrame && "isVisible" in IntersectionObserverEntry.prototype;
 
   let open: Frame | null = null;
   let lastTab = 0;
@@ -93,7 +99,7 @@
   /** Shows the menu or the save offer in an extension page, in the top
    *  layer, inside a closed shadow root. The page can still hide or cover
    *  it; the frame itself then refuses clicks (see menu.ts). */
-  function show(kind: "fill" | "save", token: string, height: number, field: HTMLInputElement | null) {
+  function show(kind: Kind, token: string, height: number, field: HTMLInputElement | null) {
     close();
     const host = document.createElement("blackboxus-frame");
     host.setAttribute("popover", "manual");
@@ -117,7 +123,8 @@
     // The token is in the fragment, which is never sent anywhere and isn't
     // listed in the page's resource timings.
     frame.src = `${chrome.runtime.getURL("menu.html")}#${kind}.${token}`;
-    frame.title = kind === "save" ? "BlackBoxus: save this login?" : "BlackBoxus logins";
+    frame.title =
+      kind === "save" ? "BlackBoxus: save this login?" : kind === "warn" ? "BlackBoxus: check this site" : "BlackBoxus logins";
     frame.dataset.height = String(height);
     for (const [k, v] of Object.entries({
       display: "block",
@@ -143,9 +150,11 @@
   async function offerMenu(field: HTMLInputElement) {
     if (!inPageMenus || !loginField(field)) return;
     if (open?.kind === "fill" && open.field === field) return;
-    const answer = await send<{ token: string; count: number } | { none: true }>({ cmd: "menu_open" });
+    const answer = await send<{ token: string; count: number; warn?: true } | { none: true }>({ cmd: "menu_open" });
     // The field must still be the one in use.
     if (!answer || !("token" in answer) || document.activeElement !== field) return;
+    // A page that looks like a saved site: the warning, not logins.
+    if (answer.warn) return show("warn", answer.token, 168, field);
     const rows = Math.min(answer.count, 4);
     // Header, rows and room for a one-line note.
     show("fill", answer.token, 66 + rows * 50, field);
@@ -194,7 +203,7 @@
   addEventListener("resize", () => open && place(open), { passive: true });
 
   chrome.runtime.onMessage.addListener((message: { cmd?: string }, sender) => {
-    if (sender.id !== chrome.runtime.id || sender.tab) return;
+    if (!topFrame || sender.id !== chrome.runtime.id || sender.tab) return;
     if (message.cmd === "close_frame") close();
     if (message.cmd === "show_save") void offerSave();
   });
@@ -224,9 +233,30 @@
     return { username: user?.value.trim() ?? "", password: pw.value };
   }
 
+  /** On the first screen of a sign-in that asks for the password next:
+   *  the username typed, if the field is plainly one. */
+  function usernameOnly(root: ParentNode): string | null {
+    if (passwordFields(root).length > 0) return null;
+    const typed = [...root.querySelectorAll<HTMLInputElement>("input")].filter(
+      (i) => visible(i) && textual(i) && i.value.trim(),
+    );
+    const named = typed.filter(
+      (i) =>
+        /\b(username|email)\b/.test(i.autocomplete) ||
+        i.type === "email" ||
+        /user|email|login|account/i.test(`${i.name} ${i.id}`),
+    );
+    // One plain username field, not a search box or a longer form.
+    return named.length === 1 && typed.length <= 2 ? (named[0]?.value.trim() ?? null) : null;
+  }
+
   function capture(root: ParentNode) {
     const login = submitted(root);
-    if (!login) return;
+    if (!login) {
+      const username = usernameOnly(root);
+      if (username) void send({ cmd: "remember_username", username });
+      return;
+    }
     // Pressing Enter and clicking the button both count once.
     const key = `${login.username}\u0000${login.password}`;
     if (key === lastSent) return;
@@ -280,6 +310,10 @@
     (e) => {
       if (e.isTrusted && e.key === "Enter" && e.target instanceof HTMLInputElement && loginField(e.target)) {
         capture(e.target.form ?? document);
+      } else if (e.isTrusted && e.key === "Enter" && e.target instanceof HTMLInputElement && textual(e.target)) {
+        // Enter in a username-only field: remembered for the next screen.
+        const username = usernameOnly(e.target.form ?? document);
+        if (username) void send({ cmd: "remember_username", username });
       }
     },
     true,

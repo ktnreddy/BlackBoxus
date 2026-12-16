@@ -100,8 +100,70 @@ pub enum Request {
     /// One login's username, password and current one-time code, to fill
     /// into a page.
     Fill {
+        /// The address of the page, or of the frame in it, being filled.
+        url: String,
+        /// Vault ID, base64url.
+        vault: String,
+        /// Item ID, base64url.
+        item: String,
+        /// For a frame inside a page, the page's address: the frame must
+        /// be the same site as the page.
+        #[serde(default)]
+        top: Option<String>,
+    },
+    /// Copies a login's current one-time code to the clipboard, cleared
+    /// again as other copies are, for a code asked for after the sign-in.
+    CopyCode {
         /// The page's address.
         url: String,
+        /// Vault ID, base64url.
+        vault: String,
+        /// Item ID, base64url.
+        item: String,
+    },
+    /// The payment cards, for a card form: never their numbers, only the
+    /// last four digits.
+    Cards,
+    /// One card's details, for a card form on a secure page.
+    FillCard {
+        /// The page's address.
+        url: String,
+        /// Vault ID, base64url.
+        vault: String,
+        /// Item ID, base64url.
+        item: String,
+    },
+    /// The addresses, for a delivery or contact form.
+    Addresses,
+    /// One address's details, by part (name, street, city…).
+    FillAddress {
+        /// Vault ID, base64url.
+        vault: String,
+        /// Item ID, base64url.
+        item: String,
+    },
+    /// The passkeys a page may sign in with (spec 14.8): which vault and
+    /// login, and the account name. No key.
+    PasskeyList {
+        /// The page's origin, as the browser reports the frame's address.
+        origin: String,
+        /// The page's request (`PublicKeyCredentialRequestOptionsJSON`).
+        request: String,
+    },
+    /// Makes and saves a passkey for a page, after the user said yes.
+    PasskeyCreate {
+        /// The page's origin.
+        origin: String,
+        /// The page's request (`PublicKeyCredentialCreationOptionsJSON`).
+        request: String,
+    },
+    /// Signs a page's sign-in request with one login's passkey, after the
+    /// user chose it.
+    PasskeyGet {
+        /// The page's origin.
+        origin: String,
+        /// The page's request (`PublicKeyCredentialRequestOptionsJSON`).
+        request: String,
         /// Vault ID, base64url.
         vault: String,
         /// Item ID, base64url.
@@ -423,6 +485,41 @@ mod tests {
         // The password never shows in debug output.
         assert!(!format!("{offer:?}").contains("hunter2"));
         assert!(serde_json::from_str::<Request>(r#"{"op":"save","offer":"x","more":1}"#).is_err());
+        // A frame's fill carries the page it sits in; a page's doesn't.
+        assert!(matches!(
+            serde_json::from_str::<Request>(
+                r#"{"op":"fill","url":"https://l.a.example","vault":"v","item":"i","top":"https://a.example"}"#
+            )
+            .unwrap(),
+            Request::Fill { top: Some(t), .. } if t == "https://a.example"
+        ));
+        assert!(matches!(
+            serde_json::from_str::<Request>(
+                r#"{"op":"fill","url":"https://a.example","vault":"v","item":"i"}"#
+            )
+            .unwrap(),
+            Request::Fill { top: None, .. }
+        ));
+        assert!(matches!(
+            serde_json::from_str::<Request>(
+                r#"{"op":"copy_code","url":"https://a.example","vault":"v","item":"i"}"#
+            )
+            .unwrap(),
+            Request::CopyCode { .. }
+        ));
+        assert!(matches!(
+            serde_json::from_str::<Request>(
+                r#"{"op":"passkey_get","origin":"https://a.example","request":"{}","vault":"v","item":"i"}"#
+            )
+            .unwrap(),
+            Request::PasskeyGet { .. }
+        ));
+        assert!(
+            serde_json::from_str::<Request>(
+                r#"{"op":"passkey_create","origin":"https://a.example","request":"{}","client_data_hash":"x"}"#
+            )
+            .is_err()
+        );
         assert_eq!(
             serde_json::to_string(&Outgoing::Error { code: "denied" }).unwrap(),
             r#"{"t":"error","code":"denied"}"#

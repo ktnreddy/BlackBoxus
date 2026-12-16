@@ -6,7 +6,7 @@
 
 import { b64, unb64, utf8 } from "./codec.js";
 import { derivePairing, ephemeralKey, importKey, open, seal, sharedSecret } from "./crypto.js";
-import { fillLogin, type FillResult } from "./fill.js";
+import { fillForm, fillLogin, probeFields, type FillResult, type Probe } from "./fill.js";
 import { AppUnavailable, Connection } from "./native.js";
 import { forgetPairing, loadPairing, savePairing, type Paired } from "./store.js";
 
@@ -19,12 +19,41 @@ export interface LoginChoice {
   username: string;
 }
 
+/** A card offered for a card form: the last four digits only. */
+export interface CardChoice {
+  vault: string;
+  vault_name: string;
+  item: string;
+  title: string;
+  last4: string;
+  expiry: string;
+}
+
+/** An address offered for an address form: who and where, briefly. */
+export interface AddressChoice {
+  vault: string;
+  vault_name: string;
+  item: string;
+  title: string;
+  name: string;
+  line: string;
+}
+
 /** What the popup should show. */
 export type View =
   | { view: "unpaired"; pairing: PairingState | null }
   | { view: "app_closed" | "disabled" | "locked" | "no_account" }
   | { view: "no_page" }
-  | { view: "logins"; site: string; insecure: boolean; logins: LoginChoice[] }
+  | {
+      view: "logins";
+      site: string;
+      insecure: boolean;
+      logins: LoginChoice[];
+      lookalike: string | null;
+      /** Offered when the page has a card form, or an address form. */
+      cards: CardChoice[] | null;
+      addresses: AddressChoice[] | null;
+    }
   | { view: "error"; message: string };
 
 export interface PairingState {
@@ -98,11 +127,20 @@ async function state(): Promise<View> {
     if (!page) return { view: "no_page" };
     const answer = await ask(conn, p, { op: "logins", url: page.href });
     if (answer.error === "locked") return { view: "locked" };
+    const forms = tab?.id ? await probe(tab.id) : [];
+    const has = (part: "card" | "address") => forms.some((f) => f.probe[part]);
+    const cards = has("card") ? ((await ask(conn, p, { op: "cards" })).cards as CardChoice[] | undefined) ?? [] : null;
+    const addresses = has("address")
+      ? ((await ask(conn, p, { op: "addresses" })).addresses as AddressChoice[] | undefined) ?? []
+      : null;
     return {
       view: "logins",
+      cards,
+      addresses,
       site: page.hostname,
       insecure: page.protocol === "http:",
       logins: (answer.logins as LoginChoice[] | undefined) ?? [],
+      lookalike: typeof answer.lookalike === "string" ? answer.lookalike : null,
     };
   });
 }
@@ -156,35 +194,108 @@ async function pair(): Promise<PairingState> {
   return current;
 }
 
+/** How a fill went: "copied" when it filled and the login's one-time
+ *  code, which the page didn't ask for yet, went to the clipboard. */
+export type Filled = "filled" | "copied" | "failed";
+
 /** Fills one login into the active tab. */
-async function fill(vault: string, item: string): Promise<"filled" | "failed" | View> {
+async function fill(vault: string, item: string): Promise<Filled | View> {
   const tab = await activeTab();
   return tab?.id ? fillTab(tab.id, tab.url, vault, item) : "failed";
 }
 
-/** Fills one login into a tab's top frame, if it is still on `url`'s site. */
-async function fillTab(tabId: number, url: string | undefined, vault: string, item: string): Promise<"filled" | "failed" | View> {
-  const page = webPage(url);
-  if (!page) return "failed";
-  const outcome: { result: FillResult | "failed" } = { result: "failed" };
+/** What each frame of a tab holds, for the frames the extension can
+ *  reach; web pages only. */
+async function probe(tabId: number): Promise<{ frameId: number; url: URL; probe: Probe }[]> {
+  const probes = await chrome.scripting
+    .executeScript({ target: { tabId, allFrames: true }, func: probeFields })
+    .catch(() => []);
+  const found: { frameId: number; url: URL; probe: Probe }[] = [];
+  for (const p of probes) {
+    const result = p.result as Probe | undefined;
+    const url = webPage(result?.url);
+    if (result && url) found.push({ frameId: p.frameId, url, probe: result });
+  }
+  return found;
+}
+
+/** The frame of a tab to fill: the page itself if it has sign-in fields,
+ *  otherwise the first frame in it that does (many banks and shops put
+ *  their sign-in in one). Frames the extension can't reach are skipped. */
+async function frameToFill(tabId: number, page: URL): Promise<{ frameId: number; url: string }> {
+  const withFields = (await probe(tabId)).filter((p) => p.probe.fields);
+  const top = withFields.find((p) => p.frameId === 0);
+  const frame = top ?? withFields[0];
+  return frame ? { frameId: frame.frameId, url: frame.url.href } : { frameId: 0, url: page.href };
+}
+
+/** Fills a card or an address into every frame of the active tab that has
+ *  that form: card forms are often split over several frames of a payment
+ *  provider. Cards only on secure pages, in secure frames. */
+async function fillDetails(kind: "card" | "address", vault: string, item: string): Promise<Filled | View> {
+  const tab = await activeTab();
+  const page = webPage(tab?.url);
+  if (!tab?.id || !page) return "failed";
+  const tabId = tab.id;
+  if (kind === "card" && page.protocol !== "https:") {
+    return { view: "error", message: "Cards are filled only on secure pages (https)." };
+  }
+  const frames = (await probe(tabId)).filter(
+    (f) => f.probe[kind] && (kind === "address" || f.url.protocol === "https:"),
+  );
+  if (frames.length === 0) return "failed";
+  let filled = false;
   const view = await withApp(async (conn, p) => {
-    const answer = await ask(conn, p, { op: "fill", url: page.href, vault, item });
-    if (answer.error === "locked") return { view: "locked" };
-    if (typeof answer.origin !== "string") return { view: "error", message: "That login isn't for this site." };
-    const [injected] = await chrome.scripting.executeScript({
-      target: { tabId, frameIds: [0] },
-      func: fillLogin,
-      args: [
-        answer.origin,
-        String(answer.username ?? ""),
-        String(answer.password ?? ""),
-        typeof answer.totp === "string" ? answer.totp : null,
-      ],
-    });
-    outcome.result = (injected?.result as FillResult | undefined) ?? "failed";
+    const details =
+      kind === "card"
+        ? await ask(conn, p, { op: "fill_card", url: page.href, vault, item })
+        : await ask(conn, p, { op: "fill_address", vault, item });
+    if (details.error === "locked") return { view: "locked" };
+    if (details.error) return { view: "error", message: "That item couldn't be filled. Try again." };
+    const values: Record<string, string> = {};
+    for (const [k, v] of Object.entries(details)) if (typeof v === "string" && v) values[k] = v;
+    for (const f of frames) {
+      const [injected] = await chrome.scripting
+        .executeScript({ target: { tabId, frameIds: [f.frameId] }, func: fillForm, args: [f.url.origin, kind, values] })
+        .catch(() => []);
+      if (injected?.result === "filled") filled = true;
+    }
     return { view: "no_page" };
   });
-  if (outcome.result === "filled") return "filled";
+  if (filled) return "filled";
+  return view.view === "no_page" ? "failed" : view;
+}
+
+/** Fills one login into a tab, if it is still on `url`'s site: into the
+ *  page, or into a sign-in frame of the same site, which the app checks. */
+async function fillTab(tabId: number, url: string | undefined, vault: string, item: string): Promise<Filled | View> {
+  const page = webPage(url);
+  if (!page) return "failed";
+  const target = await frameToFill(tabId, page);
+  const outcome: { result: FillResult | "failed"; copied: boolean } = { result: "failed", copied: false };
+  const view = await withApp(async (conn, p) => {
+    const request: Record<string, string> = { op: "fill", url: target.url, vault, item };
+    if (target.frameId !== 0) request.top = page.href;
+    const answer = await ask(conn, p, request);
+    if (answer.error === "locked") return { view: "locked" };
+    if (typeof answer.origin !== "string") return { view: "error", message: "That login isn't for this site." };
+    const totp = typeof answer.totp === "string" ? answer.totp : null;
+    const [injected] = await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [target.frameId] },
+      func: fillLogin,
+      args: [answer.origin, String(answer.username ?? ""), String(answer.password ?? ""), totp],
+    });
+    outcome.result = (injected?.result as FillResult | undefined) ?? "failed";
+    // The login has a code the page didn't ask for yet: it usually does on
+    // the next screen, so the app puts it on the clipboard (cleared again
+    // as any copy is).
+    if (outcome.result === "filled" && totp) {
+      const copied = await ask(conn, p, { op: "copy_code", url: target.url, vault, item });
+      outcome.copied = copied.copied === true;
+    }
+    return { view: "no_page" };
+  });
+  if (outcome.result === "filled" || outcome.result === "filled_code") return outcome.copied ? "copied" : "filled";
   if (view.view === "no_page") return "failed";
   return view;
 }
@@ -195,7 +306,8 @@ chrome.commands.onCommand.addListener(async (command) => {
   const view = await state();
   if (view.view === "logins" && view.logins.length === 1 && view.logins[0]) {
     const only = view.logins[0];
-    if ((await fill(only.vault, only.item)) === "filled") return;
+    const result = await fill(only.vault, only.item);
+    if (result === "filled" || result === "copied") return;
   }
   await chrome.action.openPopup().catch(() => {});
 });
@@ -210,6 +322,7 @@ const SCRIPT_ID = "blackboxus-pages";
  *  otherwise. */
 async function syncPageScript(): Promise<boolean> {
   const allowed = await chrome.permissions.contains(SITES);
+  await syncPasskeyScripts(allowed && (await passkeysOn()));
   const registered = (await chrome.scripting.getRegisteredContentScripts({ ids: [SCRIPT_ID] })).length > 0;
   if (allowed && !registered) {
     await chrome.scripting.registerContentScripts([
@@ -218,7 +331,9 @@ async function syncPageScript(): Promise<boolean> {
         js: ["content.js"],
         matches: ["https://*/*", "http://*/*"],
         runAt: "document_idle",
-        allFrames: false,
+        // In frames too, to offer saving logins typed into sign-in frames;
+        // the menu and offers still show only in the page itself.
+        allFrames: true,
         persistAcrossSessions: true,
       },
     ]);
@@ -229,14 +344,19 @@ async function syncPageScript(): Promise<boolean> {
 }
 chrome.permissions.onAdded.addListener(() => void syncPageScript());
 chrome.permissions.onRemoved.addListener(() => void syncPageScript());
-chrome.runtime.onInstalled.addListener(() => void syncPageScript());
+// After an update, registered again, as the way it's registered may change.
+chrome.runtime.onInstalled.addListener(async () => {
+  await chrome.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] }).catch(() => {});
+  await chrome.scripting.unregisterContentScripts({ ids: PASSKEY_SCRIPT_IDS }).catch(() => {});
+  await syncPageScript();
+});
 chrome.runtime.onStartup.addListener(() => void syncPageScript());
 
 /** A frame the page script opened: its kind and one-time token. Kept in
  *  session storage, which is in memory and closed to page scripts, so it
  *  survives the service worker stopping. */
 interface Opened {
-  kind: "fill" | "save";
+  kind: "fill" | "save" | "warn";
   token: string;
   url: string;
   at: number;
@@ -283,7 +403,33 @@ async function dropOffer(tabId: number) {
   await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
 }
 
-chrome.tabs.onRemoved.addListener((tabId) => void session.remove([`offer:${tabId}`, `frame:${tabId}`]));
+chrome.tabs.onRemoved.addListener(
+  (tabId) => void session.remove([`offer:${tabId}`, `frame:${tabId}`, `username:${tabId}`]),
+);
+
+/** A username typed on the first screen of a sign-in that asks for the
+ *  password on the next one. Kept in memory for a few minutes only, for
+ *  the save offer when the password follows on the same site. */
+interface Typed {
+  origin: string;
+  username: string;
+  at: number;
+}
+const USERNAME_MS = 5 * 60_000;
+
+async function rememberUsername(tabId: number, url: string, username: unknown) {
+  const page = webPage(url);
+  if (!page || typeof username !== "string" || !username.trim() || username.length > 512) return;
+  await session.set({ [`username:${tabId}`]: { origin: page.origin, username: username.trim(), at: Date.now() } satisfies Typed });
+}
+
+/** The username from an earlier screen of this sign-in, used once. */
+async function earlierUsername(tabId: number, page: URL): Promise<string> {
+  const typed = await get<Typed>(`username:${tabId}`);
+  await session.remove(`username:${tabId}`);
+  if (!typed || typed.origin !== page.origin || Date.now() - typed.at > USERNAME_MS) return "";
+  return typed.username;
+}
 
 function newToken(): string {
   return b64(crypto.getRandomValues(new Uint8Array(16)));
@@ -305,21 +451,32 @@ async function quietly(body: object): Promise<Record<string, unknown> | null> {
 
 /** The page script asks whether to show the fill menu. It learns only how
  *  many logins there are; the menu frame gets the details itself. */
-async function menuOpen(tabId: number, url: string): Promise<{ token: string; count: number } | { none: true }> {
+async function menuOpen(
+  tabId: number,
+  url: string,
+): Promise<{ token: string; count: number; warn?: true } | { none: true }> {
   const page = webPage(url);
   if (!page) return { none: true };
   const answer = await quietly({ op: "logins", url: page.href });
-  const count = Array.isArray(answer?.logins) ? answer.logins.length : 0;
-  if (count === 0) return { none: true };
+  // Passkeys the page is waiting for, in its sign-in field's suggestions.
+  const passkeys = suggestedPasskeys(tabId, page)?.passkeys.length ?? 0;
+  const count = (Array.isArray(answer?.logins) ? answer.logins.length : 0) + passkeys;
+  // Nothing saved here, but the page looks like a site that has logins:
+  // the warning opens instead, as on a fake sign-in page (spec 14.5).
+  const warn = count === 0 && typeof answer?.lookalike === "string";
+  if (count === 0 && !warn) return { none: true };
   const token = newToken();
-  await session.set({ [`frame:${tabId}`]: { kind: "fill", token, url: page.href, at: Date.now() } satisfies Opened });
-  return { token, count };
+  const kind = warn ? "warn" : "fill";
+  await session.set({ [`frame:${tabId}`]: { kind, token, url: page.href, at: Date.now() } satisfies Opened });
+  return warn ? { token, count, warn } : { token, count };
 }
 
 /** A login was submitted on a page: the app keeps it as an offer. */
 async function offerSave(tabId: number, url: string, username: unknown, password: unknown) {
   const page = webPage(url);
   if (!page || typeof username !== "string" || typeof password !== "string" || !password) return;
+  // A password screen after a username screen: the username typed there.
+  if (!username.trim()) username = await earlierUsername(tabId, page);
   const answer = await quietly({ op: "offer_save", url: page.href, username, password });
   if (!answer || typeof answer.offer !== "string") return;
   const offer: Offer = {
@@ -367,7 +524,17 @@ async function closeFrame(tabId: number) {
   await chrome.tabs.sendMessage(tabId, { cmd: "close_frame" }, { frameId: 0 }).catch(() => {});
 }
 
-type Message = { cmd?: string; vault?: string; item?: string; token?: string; keep?: boolean; username?: string; password?: string };
+type Message = {
+  cmd?: string;
+  vault?: string;
+  item?: string;
+  token?: string;
+  keep?: boolean;
+  username?: string;
+  password?: string;
+  kind?: string;
+  id?: string;
+};
 
 /** Requests from the toolbar popup: no tab, our own page. */
 function fromPopup(message: Message): Promise<unknown> | null {
@@ -380,8 +547,19 @@ function fromPopup(message: Message): Promise<unknown> | null {
       return Promise.resolve(pairing);
     case "fill":
       return message.vault && message.item ? fill(message.vault, message.item) : null;
+    case "fill_details":
+      return (message.kind === "card" || message.kind === "address") && message.vault && message.item
+        ? fillDetails(message.kind, message.vault, message.item)
+        : null;
     case "sites":
       return syncPageScript().then((on) => ({ on, menu: !("browser_specific_settings" in chrome.runtime.getManifest()) }));
+    case "passkeys":
+      return Promise.all([passkeysOn(), chrome.permissions.contains(SITES)]).then(([on, sites]) => ({ on: on && sites }));
+    case "passkeys_set":
+      return chrome.storage.local
+        .set({ [PASSKEYS_KEY]: message.keep === true })
+        .then(() => syncPageScript())
+        .then(() => passkeysOn().then((on) => ({ on })));
     case "pending_save":
       return activeTab().then((t) => (t?.id ? offerFor(t.id) : null));
     case "save_answer":
@@ -391,10 +569,25 @@ function fromPopup(message: Message): Promise<unknown> | null {
   }
 }
 
+/** Requests from the page script in a frame inside the page: it may only
+ *  pass on what was typed into a sign-in there. */
+function fromFrame(message: Message, tabId: number, url: string): Promise<unknown> | null {
+  switch (message.cmd) {
+    case "offer_save":
+      return offerSave(tabId, url, message.username, message.password).then(() => null);
+    case "remember_username":
+      return rememberUsername(tabId, url, message.username).then(() => null);
+    default:
+      return null;
+  }
+}
+
 /** Requests from the page script, in a tab's top frame. It may only ask
  *  whether to open a frame and pass on a submitted login. */
 function fromPage(message: Message, tabId: number, url: string): Promise<unknown> | null {
   switch (message.cmd) {
+    case "remember_username":
+      return rememberUsername(tabId, url, message.username).then(() => null);
     case "menu_open":
       return menuOpen(tabId, url);
     case "save_open":
@@ -426,13 +619,32 @@ async function fromMenu(message: Message, tabId: number): Promise<unknown> {
       const answer = await quietly({ op: "logins", url: page.href });
       if (!answer) return { none: true };
       if (answer.error === "locked") return { locked: true };
-      return { site: page.hostname, logins: (answer.logins as LoginChoice[] | undefined) ?? [] };
+      return {
+        site: page.hostname,
+        logins: (answer.logins as LoginChoice[] | undefined) ?? [],
+        passkeys: suggestedPasskeys(tabId, page)?.passkeys ?? [],
+      };
+    }
+    case "menu_passkey": {
+      if (opened.kind !== "fill" || !message.vault || !message.item) return "failed";
+      const waiting = suggestedPasskeys(tabId, page);
+      if (!waiting) return "failed";
+      const result = await usePasskey(waiting, message.vault, message.item);
+      if (result.done) await closeFrame(tabId);
+      return result.done ? "filled" : "failed";
     }
     case "menu_fill": {
       if (opened.kind !== "fill" || !message.vault || !message.item) return "failed";
       const result = await fillTab(tabId, page.href, message.vault, message.item);
+      // When the code was copied, the menu says so before closing itself.
       if (result === "filled") await closeFrame(tabId);
       return typeof result === "string" ? result : "failed";
+    }
+    case "menu_warning": {
+      if (opened.kind !== "warn") return { none: true };
+      const answer = await quietly({ op: "logins", url: page.href });
+      const like = typeof answer?.lookalike === "string" ? answer.lookalike : null;
+      return like ? { site: page.hostname, like } : { none: true };
     }
     case "save_view": {
       const offer = await offerFor(tabId);
@@ -444,6 +656,306 @@ async function fromMenu(message: Message, tabId: number): Promise<unknown> {
     case "menu_close":
       await closeFrame(tabId);
       return null;
+    default:
+      return null;
+  }
+}
+
+// ── Passkeys (spec 14.8) ────────────────────────────────────────────────
+
+/** Whether the user turned passkeys on in the popup. Off until then. */
+const PASSKEYS_KEY = "passkeys";
+const PASSKEY_SCRIPT_IDS = ["blackboxus-passkeys", "blackboxus-passkeys-bridge"];
+
+async function passkeysOn(): Promise<boolean> {
+  return ((await chrome.storage.local.get(PASSKEYS_KEY))[PASSKEYS_KEY] as boolean | undefined) === true;
+}
+
+/** Registers the two passkey scripts on secure pages while passkeys are
+ *  on: one in the page's own world, where `navigator.credentials` is, and
+ *  its bridge to the extension. From the start of each page, so they are
+ *  there before the page asks. */
+async function syncPasskeyScripts(on: boolean) {
+  const registered = (await chrome.scripting.getRegisteredContentScripts({ ids: PASSKEY_SCRIPT_IDS })).length;
+  if (on && registered < PASSKEY_SCRIPT_IDS.length) {
+    await chrome.scripting.unregisterContentScripts({ ids: PASSKEY_SCRIPT_IDS }).catch(() => {});
+    const common = {
+      matches: ["https://*/*"],
+      runAt: "document_start" as const,
+      allFrames: true,
+      persistAcrossSessions: true,
+    };
+    await chrome.scripting.registerContentScripts([
+      { ...common, id: "blackboxus-passkeys", js: ["webauthn.js"], world: "MAIN" as chrome.scripting.ExecutionWorld },
+      { ...common, id: "blackboxus-passkeys-bridge", js: ["webauthn-bridge.js"] },
+    ]);
+  } else if (!on && registered > 0) {
+    await chrome.scripting.unregisterContentScripts({ ids: PASSKEY_SCRIPT_IDS });
+  }
+}
+
+/** A passkey the page may sign in with. No key: the app keeps it. */
+export interface PasskeyChoice {
+  vault: string;
+  vault_name: string;
+  item: string;
+  title: string;
+  user_name: string;
+  display_name: string;
+}
+
+/** A page's passkey request, waiting for the user. */
+interface PasskeyAsk {
+  id: string;
+  port: chrome.runtime.Port;
+  tabId: number;
+  /** The origin of the frame that asked, read off the browser's record of
+   *  it; the app builds the answer for this origin, which sites check. */
+  origin: string;
+  /** The site the passkey is for (its RP ID), as the page named it. */
+  site: string;
+  kind: "create" | "get";
+  /** The page's options, as WebAuthn JSON. */
+  request: string;
+  /** The account a new passkey is for. */
+  user: string;
+  /** Asked from a sign-in field's suggestions: shown in the fill menu,
+   *  not in a window. */
+  conditional: boolean;
+  passkeys: PasskeyChoice[];
+  locked: boolean;
+  windowId: number | null;
+  done: boolean;
+}
+
+type PasskeyAnswer = { outcome: "ok"; credential: string } | { outcome: "other" } | { outcome: "error"; name?: string };
+
+const asks = new Map<string, PasskeyAsk>();
+
+/** Answers the page and closes the window, once. */
+function finishPasskey(a: PasskeyAsk, answer: PasskeyAnswer) {
+  if (a.done) return;
+  a.done = true;
+  asks.delete(a.id);
+  try {
+    a.port.postMessage(answer);
+  } catch {
+    // The page went away.
+  }
+  if (a.windowId !== null) void chrome.windows.remove(a.windowId).catch(() => {});
+}
+
+/** The passkeys a page's sign-in field is waiting for, for the fill menu. */
+function suggestedPasskeys(tabId: number, page: URL): PasskeyAsk | null {
+  for (const a of asks.values()) {
+    if (a.tabId === tabId && a.conditional && !a.done && a.origin === page.origin && a.passkeys.length > 0) return a;
+  }
+  return null;
+}
+
+/** Reads the site and account from the page's options, which are only
+ *  shown to the user; the app checks the site against the origin itself. */
+function describe(kind: "create" | "get", options: Record<string, unknown>, page: URL): { site: string; user: string } {
+  if (kind === "create") {
+    const rp = options.rp as { id?: unknown } | undefined;
+    const user = options.user as { name?: unknown; displayName?: unknown } | undefined;
+    return {
+      site: typeof rp?.id === "string" && rp.id ? rp.id : page.hostname,
+      user: typeof user?.name === "string" ? user.name : typeof user?.displayName === "string" ? user.displayName : "",
+    };
+  }
+  return { site: typeof options.rpId === "string" && options.rpId ? options.rpId : page.hostname, user: "" };
+}
+
+/** Looks again: whether the app is unlocked, and the page's passkeys. */
+async function refreshPasskeys(a: PasskeyAsk): Promise<boolean> {
+  const status = await quietly({ op: "status" });
+  if (!status?.account) return false;
+  a.locked = status.unlocked !== true;
+  if (a.kind === "get" && !a.locked) {
+    const list = await quietly({ op: "passkey_list", origin: a.origin, request: a.request });
+    a.passkeys = Array.isArray(list?.passkeys) ? (list.passkeys as PasskeyChoice[]) : [];
+  }
+  return true;
+}
+
+async function beginPasskey(port: chrome.runtime.Port, message: unknown): Promise<PasskeyAsk | null> {
+  const other = (): null => {
+    try {
+      port.postMessage({ outcome: "other" } satisfies PasskeyAnswer);
+    } catch {
+      // Gone already.
+    }
+    return null;
+  };
+  const sender = port.sender;
+  const tabId = sender?.tab?.id;
+  const m = message as { kind?: unknown; options?: unknown; mediation?: unknown } | null;
+  if (tabId === undefined || !m || (m.kind !== "create" && m.kind !== "get")) return other();
+  if (typeof m.options !== "object" || m.options === null) return other();
+  if (!(await passkeysOn())) return other();
+  // The frame's address as the browser knows it; secure pages only.
+  const frame = webPage(sender?.url);
+  if (!frame || frame.protocol !== "https:") return other();
+  const origin = sender?.origin && sender.origin !== "null" ? sender.origin : frame.origin;
+  if (origin !== frame.origin) return other();
+  // A frame from another site inside the page goes to the browser, which
+  // knows whether the page allowed it to ask (WebAuthn's permissions).
+  if ((sender?.frameId ?? 0) !== 0 && webPage(sender?.tab?.url)?.origin !== origin) return other();
+  const kind = m.kind;
+  const conditional = m.mediation === "conditional";
+  // Passkey upgrades stay with the browser (webauthn.ts never sends them).
+  if (kind === "create" && conditional) return other();
+  const request = JSON.stringify(m.options);
+  if (request.length > 32_000) return other();
+  const { site, user } = describe(kind, m.options as Record<string, unknown>, frame);
+  const a: PasskeyAsk = {
+    id: newToken(),
+    port,
+    tabId,
+    origin,
+    site,
+    kind,
+    request,
+    user,
+    conditional,
+    passkeys: [],
+    locked: false,
+    windowId: null,
+    done: false,
+  };
+  if (!(await refreshPasskeys(a))) return other();
+  // Signing in: nothing of ours to offer, so the browser asks as usual. A
+  // suggestion needs the app unlocked; a window can ask to unlock it.
+  if (kind === "get" && (conditional ? a.locked || a.passkeys.length === 0 : !a.locked && a.passkeys.length === 0)) {
+    return other();
+  }
+  // One request per tab: a newer one replaces it.
+  for (const old of asks.values()) {
+    if (old.tabId === tabId) finishPasskey(old, { outcome: "error" });
+  }
+  asks.set(a.id, a);
+  if (!conditional) {
+    const win = await chrome.windows
+      .create({ url: chrome.runtime.getURL(`passkey.html#${a.id}`), type: "popup", width: 400, height: 500, focused: true })
+      .catch(() => null);
+    if (!win?.id) {
+      asks.delete(a.id);
+      return other();
+    }
+    a.windowId = win.id;
+  }
+  return a;
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "passkey") return;
+  // Only this extension's page scripts, in a tab.
+  if (port.sender?.id !== chrome.runtime.id || port.sender.tab?.id === undefined || !webPage(port.sender.url)) {
+    port.disconnect();
+    return;
+  }
+  let ask: PasskeyAsk | null = null;
+  let gone = false;
+  let started = false;
+  port.onMessage.addListener((message) => {
+    if (started) return;
+    started = true;
+    void beginPasskey(port, message).then((a) => {
+      ask = a;
+      // The page gave up while we were looking.
+      if (a && gone) finishPasskey(a, { outcome: "other" });
+    });
+  });
+  port.onDisconnect.addListener(() => {
+    gone = true;
+    if (ask && !ask.done) finishPasskey(ask, { outcome: "other" });
+  });
+});
+
+// Closing the window is saying no.
+chrome.windows.onRemoved.addListener((windowId) => {
+  for (const a of asks.values()) {
+    if (a.windowId === windowId) {
+      a.windowId = null;
+      finishPasskey(a, { outcome: "error" });
+    }
+  }
+});
+
+/** Makes the passkey, or signs in with the one chosen, through the app. */
+async function usePasskey(a: PasskeyAsk, vault?: string, item?: string): Promise<{ done?: true; locked?: true; error?: string }> {
+  if (a.done) return { done: true };
+  if (a.kind === "get") {
+    // Only one the app listed for this page.
+    if (!a.passkeys.some((p) => p.vault === vault && p.item === item)) return { error: "That passkey is no longer offered here." };
+    const signed = await quietly({ op: "passkey_get", origin: a.origin, request: a.request, vault, item });
+    if (!signed) return { error: "Couldn't reach the BlackBoxus app. Make sure it's open, then try again." };
+    if (signed.error === "locked") return { locked: true };
+    if (typeof signed.response !== "string") return { error: "That passkey couldn't sign in here." };
+    finishPasskey(a, { outcome: "ok", credential: signed.response });
+    return { done: true };
+  }
+  const made = await quietly({ op: "passkey_create", origin: a.origin, request: a.request });
+  if (!made) return { error: "Couldn't reach the BlackBoxus app. Make sure it's open, then try again." };
+  if (made.error === "locked") return { locked: true };
+  if (typeof made.response === "string") {
+    finishPasskey(a, { outcome: "ok", credential: made.response });
+    return { done: true };
+  }
+  if (made.error === "exists") {
+    finishPasskey(a, { outcome: "error", name: "InvalidStateError" });
+    return { done: true };
+  }
+  if (made.error === "read_only") return { error: "No vault you can change. Make a vault of your own in the app first." };
+  // A kind of passkey we can't make, or a site name that isn't this
+  // page's: the browser may still handle it.
+  if (made.error === "unsupported" || made.error === "invalid" || made.error === "no_match") {
+    finishPasskey(a, { outcome: "other" });
+    return { done: true };
+  }
+  return { error: "The passkey couldn't be saved. Try again." };
+}
+
+/** What the window shows. */
+export interface PasskeyView {
+  kind: "create" | "get";
+  site: string;
+  user: string;
+  passkeys: PasskeyChoice[];
+  locked: boolean;
+}
+
+function viewOf(a: PasskeyAsk): PasskeyView {
+  return { kind: a.kind, site: a.site, user: a.user, passkeys: a.passkeys, locked: a.locked };
+}
+
+/** Requests from the passkey window (passkey.html), by the request's
+ *  one-time ID, which only that window was given. */
+async function fromPasskeyWindow(message: Message): Promise<unknown> {
+  const a = typeof message.id === "string" ? asks.get(message.id) : undefined;
+  if (!a || a.done) return { done: true };
+  switch (message.cmd) {
+    case "passkey_view":
+      return viewOf(a);
+    case "passkey_retry": {
+      if (!(await refreshPasskeys(a))) return { error: "Couldn't reach the BlackBoxus app. Make sure it's open, then try again." };
+      if (a.kind === "get" && !a.locked && a.passkeys.length === 0) {
+        finishPasskey(a, { outcome: "other" });
+        return { done: true };
+      }
+      return viewOf(a);
+    }
+    case "passkey_use":
+      return usePasskey(a, message.vault, message.item);
+    case "passkey_other":
+      finishPasskey(a, { outcome: "other" });
+      return { done: true };
+    case "passkey_cancel":
+      finishPasskey(a, { outcome: "error" });
+      return { done: true };
+    case "passkey_ping":
+      return { waiting: true };
     default:
       return null;
   }
@@ -462,11 +974,25 @@ function isMenu(url: string | undefined): boolean {
   }
 }
 
+/** Whether a message comes from one of this extension's own pages, opened
+ *  in a tab or window (not in a web page's frame). */
+function isPage(url: string | undefined, path: string): boolean {
+  try {
+    const u = new URL(url ?? "");
+    return u.origin === new URL(chrome.runtime.getURL("/")).origin && u.pathname === path;
+  } catch {
+    return false;
+  }
+}
+
 chrome.runtime.onMessage.addListener((message: Message, sender, reply) => {
   // Only this extension: never a web page or another extension.
   if (sender.id !== chrome.runtime.id) return false;
   let work: Promise<unknown> | null;
-  if (!sender.tab) {
+  if (isPage(sender.url, "/passkey.html")) {
+    work = fromPasskeyWindow(message);
+  } else if (!sender.tab || isPage(sender.url, "/popup.html")) {
+    // The toolbar popup, or the same page opened in a tab.
     work = fromPopup(message);
   } else if (sender.tab.id === undefined) {
     work = null;
@@ -474,6 +1000,8 @@ chrome.runtime.onMessage.addListener((message: Message, sender, reply) => {
     work = fromMenu(message, sender.tab.id);
   } else if (sender.frameId === 0 && webPage(sender.url)) {
     work = fromPage(message, sender.tab.id, sender.url as string);
+  } else if (webPage(sender.url)) {
+    work = fromFrame(message, sender.tab.id, sender.url as string);
   } else {
     work = null;
   }
