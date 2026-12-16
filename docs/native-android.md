@@ -115,7 +115,8 @@ Beyond logins:
   `https`, and one that doesn't say is taken as `https`.
 - **Two-screen sign-ins.** A username typed on its own screen is kept
   until the password screen (`SaveInfo.FLAG_DELAY_SAVE`), so the save
-  offered there includes it.
+  offered there includes it, and the login with that username is listed
+  first there (`SplitSignIn`).
 
 ## Passkeys
 

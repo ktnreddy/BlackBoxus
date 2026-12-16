@@ -189,7 +189,11 @@ class BlackBoxusAutofillService : AutofillService() {
     val response = FillResponse.Builder()
     // The logins saved for the site, or for this app, ready in one tap.
     val page = form.page
+    // On the password screen of a two-screen sign-in, the login whose
+    // username was typed on the screen before comes first.
+    val typed = if (form.username == null && form.password != null) typedBefore(request) else null
     val logins = loginsFor(page, app?.takeUnless(AutofillFields::isBrowser))
+      ?.let { all -> SplitSignIn.typedFirst(all, typed) { it.optString("username") } }
     var index = 0
     logins?.take(MAX_SHOWN)?.forEach { login ->
       val username = login.optString("username")
@@ -243,6 +247,19 @@ class BlackBoxusAutofillService : AutofillService() {
     }
     return response.build()
   }
+
+  /**
+   * The username typed on an earlier screen of this sign-in, which Android
+   * passes on with the request while the save is delayed; null if none.
+   */
+  private fun typedBefore(request: FillRequest): String? =
+    request.fillContexts.dropLast(1).asReversed().firstNotNullOfOrNull { context ->
+      val structure = context.structure
+      AutofillFields.find(structure).username
+        ?.let { AutofillFields.textOf(structure, it) }
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    }
 
   /** Whether the app is open and unlocked, asked quickly. */
   private fun unlockedNow(): Boolean =
