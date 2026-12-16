@@ -257,6 +257,50 @@ struct AutofillIdentity: Codable, Hashable {
     var sites: [String] = []
     var hasPassword = false
     var hasCode = false
+    /// The passkey the login holds, for iOS's list: no key, only IDs.
+    var passkey: PasskeyIdentity?
+}
+
+/// A passkey as iOS's suggestion list holds it (base64url IDs).
+struct PasskeyIdentity: Codable, Hashable {
+    var rpId: String
+    var userName: String
+    var credentialId: String
+    var userHandle: String
+}
+
+/// A passkey that may sign a site's sign-in request.
+struct PasskeyChoice: Codable, Hashable, Identifiable {
+    var vault: String
+    var vaultName: String?
+    var item: String
+    var title: String
+    var userName: String?
+    var displayName: String?
+    var logo: String?
+    var id: String { vault + "/" + item }
+}
+
+/// A saved payment card, without its number or code.
+struct CardChoice: Codable, Hashable, Identifiable {
+    var vault: String
+    var vaultName: String?
+    var item: String
+    var title: String
+    var last4: String?
+    var expiry: String?
+    var id: String { vault + "/" + item }
+}
+
+/// A saved address, with a line to tell it by.
+struct AddressChoice: Codable, Hashable, Identifiable {
+    var vault: String
+    var vaultName: String?
+    var item: String
+    var title: String
+    var name: String?
+    var line: String?
+    var id: String { vault + "/" + item }
 }
 
 /// The autofill answers: each holds its value, or an error word
@@ -265,6 +309,12 @@ struct AutofillLogins: Codable { var logins: [AutofillLogin]?; var error: String
 struct AutofillIdentities: Codable { var identities: [AutofillIdentity]?; var error: String? }
 struct AutofillFill: Codable { var username: String?; var password: String?; var error: String? }
 struct AutofillCode: Codable { var code: String?; var remaining: Int?; var error: String? }
+struct PasskeyList: Codable { var rpId: String?; var passkeys: [PasskeyChoice]?; var error: String? }
+/// A passkey made or used: `response` is the site's answer, as JSON.
+struct PasskeyAnswer: Codable { var response: String?; var vaultName: String?; var error: String? }
+struct SavedLogin: Codable { var saved: Bool?; var updated: Bool?; var vaultName: String?; var error: String? }
+struct CardList: Codable { var cards: [CardChoice]?; var error: String? }
+struct AddressList: Codable { var addresses: [AddressChoice]?; var error: String? }
 
 // Account security (crates/app-core/src/api.rs).
 struct TwoStepStatus: Codable, Hashable { var enabled = false; var backupCodesLeft = 0 }
@@ -274,3 +324,19 @@ struct SignInNotice: Codable, Hashable, Identifiable { var id: String; var label
 struct EmailChanged: Codable { var hadRecoveryKey = false }
 struct DeviceCode: Codable, Hashable { var code: String; var seconds = 300 }
 struct DeviceCodeProgress: Codable, Hashable { var status: String; var email = "" }
+
+extension Data {
+    /// Base64url without padding, as WebAuthn writes IDs.
+    var base64url: String {
+        base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    init?(base64url: String) {
+        var text = base64url.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while text.count % 4 != 0 { text += "=" }
+        self.init(base64Encoded: text)
+    }
+}

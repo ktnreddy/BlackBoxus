@@ -39,6 +39,42 @@ enum Api {
     static func autofillCode(_ vault: String, _ item: String, page: String?) async throws -> AutofillCode {
         try await Core.request("autofill", ["ask": ["kind": "code", "vault": vault, "item": item, "page": (page as Any?) ?? NSNull()] as [String: Any]])
     }
+    static func autofillSave(title: String, username: String, password: String, page: String?) async throws -> SavedLogin {
+        try await Core.request("autofill", ["ask": [
+            "kind": "save", "title": title, "username": username, "password": password,
+            "page": (page as Any?) ?? NSNull(), "app": NSNull(),
+        ] as [String: Any]])
+    }
+    /// A passkey question (crates/app-core/src/passkey.rs). `request` is the
+    /// site's WebAuthn options as JSON; iOS has already checked that the
+    /// app or page may use `rp`, so the caller is that site.
+    static func autofillPasskeys(rp: String, request: String) async throws -> PasskeyList {
+        try await Core.request("autofill", ["ask": [
+            "kind": "passkey_list", "request": request, "caller": ["origin": "https://" + rp],
+        ] as [String: Any]])
+    }
+    static func autofillPasskeyGet(rp: String, request: String, hash: String, vault: String, item: String) async throws -> PasskeyAnswer {
+        try await Core.request("autofill", ["ask": [
+            "kind": "passkey_get", "request": request, "caller": ["origin": "https://" + rp],
+            "client_data_hash": hash, "vault": vault, "item": item,
+        ] as [String: Any]])
+    }
+    static func autofillPasskeyCreate(rp: String, request: String, hash: String) async throws -> PasskeyAnswer {
+        try await Core.request("autofill", ["ask": [
+            "kind": "passkey_create", "request": request, "caller": ["origin": "https://" + rp],
+            "client_data_hash": hash, "vault": NSNull(),
+        ] as [String: Any]])
+    }
+    static func autofillCards() async throws -> CardList {
+        try await Core.request("autofill", ["ask": ["kind": "cards"] as [String: Any]])
+    }
+    static func autofillAddresses() async throws -> AddressList {
+        try await Core.request("autofill", ["ask": ["kind": "addresses"] as [String: Any]])
+    }
+    /// One card's or address's details by part, or `["error": …]`.
+    static func autofillDetails(card: Bool, vault: String, item: String) async throws -> [String: String] {
+        try await Core.request("autofill", ["ask": ["kind": card ? "fill_card" : "fill_address", "vault": vault, "item": item] as [String: Any]])
+    }
     static func lock() async throws -> AppStatus { try await Core.request("lock") }
     static func signOut() async throws -> AppStatus { try await Core.request("sign_out") }
     static func helloEnable() async throws -> AppStatus { try await Core.request("hello_enable") }
@@ -165,6 +201,8 @@ enum Api {
     static func checkForUpdate() async throws -> String? { try await Core.request("check_for_update") }
     static func listDevices() async throws -> [DeviceView] { try await Core.request("list_devices") }
     static func signOutDevice(_ id: String) async throws { try await Core.perform("sign_out_device", ["id": id]) }
+    /// On a signed-in device: approves the new device whose code was scanned.
+    static func approveDevice(_ code: String) async throws { try await Core.perform("approve_device", ["code": code]) }
     static func signOutOtherDevices() async throws -> Int { try await Core.request("sign_out_other_devices") }
     static func listShareLinks() async throws -> [ShareLinkView] { try await Core.request("list_share_links") }
     static func deleteShareLink(_ id: String) async throws { try await Core.perform("delete_share_link", ["id": id]) }

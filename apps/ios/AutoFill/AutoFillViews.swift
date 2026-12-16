@@ -16,6 +16,10 @@ struct AutoFillRoot: View {
                     LoginList(model: model)
                 case .configured:
                     Configured(model: model)
+                case .confirming:
+                    Confirm(model: model)
+                case .details:
+                    DetailsList(model: model)
                 case .failed(let message):
                     ContentUnavailableView {
                         Label { Text("Can't fill here") } icon: { Image("alert").sized(44) }
@@ -49,7 +53,7 @@ private struct UnlockSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 Logo(size: 64)
                 Text("Unlock BlackBoxus").font(.largeTitle.weight(.light))
-                Text(model.siteName.map { "To fill your login for \($0)." } ?? "To fill your login.")
+                Text(model.unlockReason)
                     .foregroundStyle(Color.bbSoft)
                 if let email = model.status?.account?.email {
                     Text(email).font(.callout).foregroundStyle(Color.bbMuted)
@@ -116,6 +120,32 @@ private struct LoginList: View {
             if !model.error.isEmpty {
                 ErrorText(text: model.error).listRowBackground(Color.clear)
             }
+            if !model.passkeys.isEmpty && query.isEmpty {
+                Section {
+                    ForEach(model.passkeys) { passkey in
+                        Button { Task { await model.pick(passkey) } } label: {
+                            HStack(spacing: 14) {
+                                LetterBadge(name: passkey.title, size: 40, logo: passkey.logo)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(passkey.userName?.isEmpty == false ? passkey.userName ?? "" : passkey.title)
+                                        .font(.body.weight(.medium)).foregroundStyle(Color.bbText).lineLimit(1)
+                                    Text("Passkey · \(passkey.vaultName ?? passkey.title)")
+                                        .font(.footnote).foregroundStyle(Color.bbMuted).lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Image("key").sized(16).foregroundStyle(Color.bbMuted)
+                            }
+                            .padding(.vertical, 4)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.busy)
+                    }
+                } header: {
+                    Text("Passkeys")
+                }
+                .listRowBackground(Color.bbPanel)
+            }
             Section {
                 ForEach(shown) { login in
                     Button { Task { await model.pick(login) } } label: {
@@ -159,6 +189,155 @@ private struct LoginList: View {
         .searchable(text: $query, prompt: "Search logins")
         .navigationTitle(model.wantsCodes ? "Choose a code" : "Choose a login")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Asking before saving: a passkey the site asked for, or a login iOS
+/// caught after a sign-up or a password change.
+private struct Confirm: View {
+    @ObservedObject var model: AutoFillModel
+
+    private var heading: String {
+        if case .register = model.mode { return "Save a passkey?" }
+        return "Save this login?"
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Logo(size: 64)
+                Text(heading).font(.largeTitle.weight(.light))
+                switch model.mode {
+                case .register(let new):
+                    Text("\(new.rp) wants to make a passkey, so you can sign in without a password. BlackBoxus keeps it in your vault, with the site's login if you have one.")
+                        .foregroundStyle(Color.bbSoft)
+                    row("Site", new.rp)
+                    row("Account", new.userName.isEmpty ? "No name given" : new.userName)
+                case .save(let login):
+                    Text("BlackBoxus keeps it in your vault. If you already have a login for this with the same username, its password is updated and the old one kept in its history.")
+                        .foregroundStyle(Color.bbSoft)
+                    row("Site", login.title)
+                    row("Username", login.username.isEmpty ? "None" : login.username)
+                    row("Password", String(repeating: "•", count: min(login.password.count, 16)))
+                default:
+                    EmptyView()
+                }
+                ErrorText(text: model.error)
+            }
+            .frame(maxWidth: 560, alignment: .leading)
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .safeAreaBar(edge: .bottom) {
+            VStack(spacing: 12) {
+                SheetButton(title: model.busy ? "Saving…" : "Save", prominent: true) {
+                    Task {
+                        if case .register = model.mode { await model.register() } else { await model.save() }
+                    }
+                }
+                .disabled(model.busy)
+                SheetButton(title: "Not now", prominent: false) { model.cancel() }
+                    .disabled(model.busy)
+            }
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .background(Color.bbBackground.ignoresSafeArea(edges: .bottom))
+        }
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.footnote).foregroundStyle(Color.bbMuted)
+            Text(value).foregroundStyle(Color.bbText).lineLimit(2).truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Color.bbPanel, in: .rect(cornerRadius: 12))
+    }
+}
+
+/// Cards and addresses to fill any field from: choose one, then the part
+/// to put in the field (a card's number, an address's postal code…).
+private struct DetailsList: View {
+    @ObservedObject var model: AutoFillModel
+
+    var body: some View {
+        List {
+            if !model.error.isEmpty {
+                ErrorText(text: model.error).listRowBackground(Color.clear)
+            }
+            if model.partsTitle.isEmpty {
+                if !model.cards.isEmpty {
+                    Section("Cards") {
+                        ForEach(model.cards) { card in
+                            choice(card.title, [card.last4.map { "•••• \($0)" }, card.expiry].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "), "card") {
+                                await model.open(card: card)
+                            }
+                        }
+                    }
+                    .listRowBackground(Color.bbPanel)
+                }
+                if !model.addresses.isEmpty {
+                    Section("Addresses") {
+                        ForEach(model.addresses) { address in
+                            choice(address.title, address.line ?? address.name ?? "", "identity") {
+                                await model.open(address: address)
+                            }
+                        }
+                    }
+                    .listRowBackground(Color.bbPanel)
+                }
+                if model.cards.isEmpty && model.addresses.isEmpty {
+                    Text("No cards or addresses yet. Add them in BlackBoxus, then fill them here.")
+                        .font(.callout).foregroundStyle(Color.bbMuted).listRowBackground(Color.clear)
+                }
+            } else {
+                Section {
+                    ForEach(Array(model.parts.enumerated()), id: \.offset) { _, part in
+                        choice(part.label, part.secret ? String(repeating: "•", count: min(part.value.count, 8)) + String(part.value.suffix(4)) : part.value, nil) {
+                            await model.insert(part.value)
+                        }
+                    }
+                } header: {
+                    Text(model.partsTitle)
+                } footer: {
+                    Text("Choose what to put in the field you were typing in.")
+                }
+                .listRowBackground(Color.bbPanel)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .navigationTitle(model.partsTitle.isEmpty ? "Fill a card or address" : "Choose what to fill")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !model.partsTitle.isEmpty {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Back") { model.closeParts() }
+                }
+            }
+        }
+    }
+
+    private func choice(_ title: String, _ subtitle: String, _ icon: String?, action: @escaping () async -> Void) -> some View {
+        Button { Task { await action() } } label: {
+            HStack(spacing: 14) {
+                if let icon { Image(icon).sized(22).foregroundStyle(Color.bbMuted).frame(width: 32) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.medium)).foregroundStyle(Color.bbText).lineLimit(1)
+                    if !subtitle.isEmpty {
+                        Text(subtitle).font(.footnote).foregroundStyle(Color.bbMuted).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(.vertical, 4)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.busy)
     }
 }
 

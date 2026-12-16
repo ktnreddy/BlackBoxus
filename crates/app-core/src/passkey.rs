@@ -437,6 +437,18 @@ fn held(item: &Item) -> Option<Held<'_>> {
     })
 }
 
+/// The passkey a login holds, as the system's list of suggestions wants it
+/// (iOS keeps one): the site, account name and IDs, never the key.
+pub(crate) fn identity(item: &Item) -> Option<Value> {
+    let p = held(item)?;
+    Some(json!({
+        "rp_id": p.rp_id,
+        "user_name": p.user_name,
+        "credential_id": p.credential_id.trim_end_matches('='),
+        "user_handle": p.user_handle.trim_end_matches('='),
+    }))
+}
+
 /// Credential IDs compared as bytes, whatever base64 padding they carry.
 fn same_id(a: &str, b: &str) -> bool {
     a.trim_end_matches('=') == b.trim_end_matches('=')
@@ -1091,5 +1103,29 @@ mod tests {
         full.fields
             .push(Field::new(FieldKind::PasskeyCredentialId, "abc"));
         assert!(!can_take(&full, "github.com", "maya"));
+    }
+
+    #[test]
+    fn the_suggestion_list_gets_ids_but_never_the_key() {
+        let mut item = Item {
+            item_type: ItemType::Login,
+            created_ms: 0,
+            modified_ms: 0,
+            fields: vec![Field::new(FieldKind::Title, "GitHub")],
+        };
+        assert!(identity(&item).is_none());
+        item.fields.extend([
+            Field::new(FieldKind::PasskeyRpId, "github.com"),
+            Field::new(FieldKind::PasskeyCredentialId, "Y3JlZA=="),
+            Field::new(FieldKind::PasskeyUserHandle, "dXNlcg"),
+            Field::new(FieldKind::PasskeyUserName, "maya"),
+            Field::new(FieldKind::PasskeyPrivateKey, "c2VjcmV0"),
+        ]);
+        let shown = identity(&item).unwrap_or_default();
+        assert_eq!(shown["rp_id"], "github.com");
+        assert_eq!(shown["credential_id"], "Y3JlZA");
+        assert_eq!(shown["user_handle"], "dXNlcg");
+        assert_eq!(shown["user_name"], "maya");
+        assert!(!shown.to_string().contains("c2VjcmV0"));
     }
 }
