@@ -2,9 +2,8 @@
 
 A zero-knowledge, end-to-end encrypted password manager, designed to stay secure even if its own server is compromised.
 
-> [!WARNING]
-> **BlackBoxus is in early development and has not been independently audited.**
-> Do not store real passwords in it yet. This notice will be removed only after an external security audit.
+> [!IMPORTANT]
+> **BlackBoxus has not been independently audited yet.** It is built and tested carefully, with every parser of untrusted data fuzz-tested, but no outside firm has checked it. Until one has, keep an encrypted export of your vaults as a backup. This notice stays until an external security audit.
 
 ## Why BlackBoxus
 
@@ -14,7 +13,7 @@ Most password managers advertise "zero-knowledge encryption," yet research publi
 - **Two-secret key derivation.** Your vault key comes from your master password *and* a random 128-bit Secret Key that never leaves your devices. A stolen server database cannot be cracked offline, however weak a password is.
 - **Everything is encrypted.** Item names, URLs, folders and notes are encrypted, not just passwords.
 - **Post-quantum ready.** Sharing uses a hybrid of classical and post-quantum cryptography (X25519 + ML-KEM-768), so data recorded today stays safe from future quantum computers.
-- **Passkey-native.** Store passkeys, and unlock your vault with a passkey (WebAuthn PRF).
+- **Passkeys everywhere.** Save passkeys and sign in with them on Android, iPhone and in the browser extension, synced like any other item; unlock your vault with a passkey (WebAuthn PRF).
 - **Clickjacking-resistant autofill.** The autofill picker never lives inside the web page.
 
 ## Cryptography at a glance
@@ -40,7 +39,7 @@ All cryptography lives in one Rust library, `vault-core`, shared by every app. T
 | Desktop app | Tauri 2 + Svelte 5 + TypeScript | Windows, Linux and macOS |
 | Browser extension | TypeScript + WebAssembly | Firefox, Chrome |
 | Android app | Kotlin + Jetpack Compose on the shared Rust core | Android 9 and later |
-| iPhone and iPad app | Swift and SwiftUI on the shared Rust core | iOS 26 and later (in testing, not signed yet) |
+| iPhone and iPad app | Swift and SwiftUI on the shared Rust core | iOS 26 and later (built and tested, not signed yet) |
 
 ## Repository layout
 
@@ -101,7 +100,8 @@ cargo fuzz run -s none tampering -- -max_total_time=60
 3. Server on Cloudflare (running at `https://api.blackboxus.workers.dev`; see [docs/deployment.md](docs/deployment.md))
 4. Desktop app and browser extension
 5. Android app
-6. Mac and iPhone apps (written; signing and iPhone autofill to come)
+6. Mac and iPhone apps (built, with iPhone AutoFill and passkeys; signing to come)
+7. 1.0: native Android and iPhone apps, passkeys and autofill everywhere (released). What's next is in [docs/roadmap.md](docs/roadmap.md)
 
 ## Security
 

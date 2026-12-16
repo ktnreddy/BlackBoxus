@@ -104,7 +104,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "app-bridge"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "app-core",
  "serde",
@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "app-core"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "aes",
  "android-native-keyring-store",
@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "blackboxus-android"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "app-bridge",
  "app-core",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "blackboxus-desktop"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "aes-gcm",
  "app-core",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "blackboxus-ios"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "app-bridge",
  "app-core",
@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "client-core"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4930,7 +4930,7 @@ dependencies = [
 
 [[package]]
 name = "server-core"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "hmac 0.13.0",
  "opaque-ke",
@@ -4945,7 +4945,7 @@ dependencies = [
 
 [[package]]
 name = "server-worker"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "base64ct",
  "getrandom 0.2.17",
@@ -6268,7 +6268,7 @@ dependencies = [
 
 [[package]]
 name = "vault-core"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -7053,7 +7053,7 @@ dependencies = [
 
 [[package]]
 name = "wire"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "base64ct",
  "serde",

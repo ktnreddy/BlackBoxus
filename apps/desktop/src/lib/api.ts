@@ -773,7 +773,7 @@ export function openWebsite(vault: string, item: string): Promise<void> {
 /** One device signed in to the account. */
 export interface Device {
   id: string;
-  /** Platform and app version, such as "Android · BlackBoxus 0.3.0"; empty if unknown. */
+  /** Platform and app version, such as "Android · BlackBoxus 1.0.0"; empty if unknown. */
   label: string;
   signed_in_ms: number;
   last_used_ms: number;
@@ -806,7 +806,7 @@ export function deviceName(d: Device): string {
   return first || "An older BlackBoxus app";
 }
 
-/** The app and version a device signed in with, such as "BlackBoxus 0.3.0". */
+/** The app and version a device signed in with, such as "BlackBoxus 1.0.0". */
 export function deviceApp(d: Device): string {
   const parts = d.label.split(" · ");
   return parts[parts.length - 1] ?? "";

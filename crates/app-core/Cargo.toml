@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-client-core = { version = "0.3.0", path = "../client-core" }
+client-core = { version = "1.0.0", path = "../client-core" }
 csv = "1.4.0"
 # Checking the signature on updates.
 ed25519-dalek = { version = "3.0.0", features = ["pkcs8", "alloc"] }
@@ -31,8 +31,8 @@ thiserror = "2"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 # The server's "something changed" hints, over the same rustls stack.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
-vault-core = { version = "0.3.0", path = "../vault-core" }
-wire = { version = "0.3.0", path = "../wire" }
+vault-core = { version = "1.0.0", path = "../vault-core" }
+wire = { version = "1.0.0", path = "../wire" }
 zeroize = { version = "1.9", features = ["serde"] }
 zxcvbn = "3.1.1"
 # Reading the sites the browser extension and autofill ask about.

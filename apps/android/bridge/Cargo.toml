@@ -13,8 +13,8 @@ name = "blackboxus"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-app-bridge = { version = "0.3.0", path = "../../../crates/app-bridge" }
-app-core = { version = "0.3.0", path = "../../../crates/app-core" }
+app-bridge = { version = "1.0.0", path = "../../../crates/app-bridge" }
+app-core = { version = "1.0.0", path = "../../../crates/app-core" }
 # The same version the Keystore store uses, so the app carries one copy.
 jni = "0.21.1"
 serde_json = "1"

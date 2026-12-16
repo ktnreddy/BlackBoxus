@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-app-core = { version = "0.3.0", path = "../app-core" }
+app-core = { version = "1.0.0", path = "../app-core" }
 serde = "1"
 serde_json = "1"
 zeroize = "1.9"

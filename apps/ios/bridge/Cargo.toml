@@ -13,8 +13,8 @@ name = "blackboxus"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-app-bridge = { version = "0.3.0", path = "../../../crates/app-bridge" }
-app-core = { version = "0.3.0", path = "../../../crates/app-core" }
+app-bridge = { version = "1.0.0", path = "../../../crates/app-bridge" }
+app-core = { version = "1.0.0", path = "../../../crates/app-core" }
 serde_json = "1"
 zeroize = "1.9"
 

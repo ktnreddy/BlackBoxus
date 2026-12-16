@@ -21,7 +21,7 @@ path = "src/main.rs"
 tauri-build = { version = "2.8.0", features = ["isolation"] }
 
 [dependencies]
-app-core = { version = "0.3.0", path = "../../../crates/app-core" }
+app-core = { version = "1.0.0", path = "../../../crates/app-core" }
 getrandom = "0.4.3"
 hkdf = "0.13.0"
 # QR codes for two-step login and adding a device, drawn as SVG here.
@@ -35,8 +35,8 @@ tauri-plugin-dialog = "2.8.4"
 tauri-plugin-opener = "2.7.2"
 # Reading the sites the browser extension asks about.
 url = "2.5.8"
-vault-core = { version = "0.3.0", path = "../../../crates/vault-core" }
-wire = { version = "0.3.0", path = "../../../crates/wire" }
+vault-core = { version = "1.0.0", path = "../../../crates/vault-core" }
+wire = { version = "1.0.0", path = "../../../crates/wire" }
 zeroize = { version = "1.9", features = ["serde"] }
 
 # The browser extension, the system clipboard and single-instance launches

@@ -1,7 +1,7 @@
 # Roadmap
 
 What BlackBoxus has, what similar apps have that it doesn't, and when each
-gap is planned. Updated 6 December 2026.
+gap is planned. Updated 16 December 2026.
 
 ## What BlackBoxus already has
 
@@ -16,8 +16,14 @@ gap is planned. Updated 6 December 2026.
 - Import from Bitwarden, 1Password, KeePass, CSV and BlackBoxus exports;
   encrypted and CSV export
 - Signed-in devices, with signing out of others
-- Android autofill (including saving new logins); browser extensions with
-  a fill menu and offers to save logins
+- Native Android and iPhone apps on the same Rust core as the desktop
+- Passkeys on Android, iPhone and in the browser extension, moved between
+  apps with Credential Exchange
+- Autofill on Android, iPhone and in the browser: logins, one-time codes,
+  cards and addresses, saving new logins, two-screen sign-ins and forms
+  inside embedded frames, with a warning on look-alike sites
+- Two-step login, adding a device by QR code, sign-in history, and
+  notices of new versions
 - Post-quantum encryption (ML-KEM, ML-DSA) and key transparency, which few
   password managers have
 
@@ -86,7 +92,10 @@ new format instead of failing the vault).
   Brave), protected against pages hiding or covering it, and offers to
   save new or changed logins after signing in; both off until turned on
 
-### 1.0: native apps
+### 1.0: native apps, passkeys and autofill everywhere
+
+All done, except what's marked as moved below.
+
 
 - Android in Kotlin with Jetpack Compose, iPhone and iPad in SwiftUI,
   using the same Rust core for all encryption and sync
@@ -110,10 +119,9 @@ new format instead of failing the vault).
     one login on Android and in the browser
   - The one-time code copied by itself after a login is filled, ready to
     paste on the next page
-  - An email and an in-app notice when the account signs in on a new
-    device (the in-app notice is built; the email needs a domain of our
-    own set up for Cloudflare's email sending, since the server runs on
-    workers.dev)
+  - An in-app notice when the account signs in on a new device. The
+    email too moved to 1.1: it needs a domain of our own set up for
+    Cloudflare's email sending, since the server runs on workers.dev
   - A new device added by approving it from a signed-in phone (a QR
     code), instead of typing the Secret Key
   - Account settings: change the email address, a new Secret Key,
@@ -124,14 +132,18 @@ new format instead of failing the vault).
   - Passkey upgrades: a site may add a passkey by itself to the login
     whose password BlackBoxus just filled
 - In-app updates: signed updates installed from the app on Windows,
-  AppImage and Android (a notice and download link elsewhere); the native
+  AppImage and Android (a notice and download link elsewhere). Built,
+  and switched on once the update key is set; until then every app shows
+  the notice and link. The native
   Android app keeps today's package name and signing key, so it installs
   over the current one and keeps everyone's data
 - Toolchain: builds on Node 26 (the current long-term support version)
   with matching `@types/node`; the browser
   extension on TypeScript 7; the desktop app on TypeScript 6, then 7 once
-  Svelte's type checker supports it (issue #11); every open Dependabot
-  update applied or closed
+  Svelte's type checker supports it (issue #11: it needs TypeScript 7.1,
+  still a release candidate); every open Dependabot update applied or
+  closed (jni 0.22 waits until the Android keyring store, which uses
+  0.21, moves to it)
 - Our own site instead of GitHub for people using the app: downloads
   through links on blackboxus.pages.dev (`/get/android` and so on) that
   forward to the release files, so they can move later without changing
@@ -141,6 +153,11 @@ new format instead of failing the vault).
   site's footer and the app's About screen
 
 ### 1.1: more for autofill and the vault
+
+- An email when the account signs in on a new device, once there's a
+  domain for sending it
+- Passkeys on Windows, which needs the app packaged as MSIX; passkey
+  upgrades on iPhone and in the browser extension
 
 - Right-click menu in the browser extension, and the browser's own
   sign-in popups (HTTP basic authentication)
