@@ -89,6 +89,23 @@ pub fn matches(saved: &str, page: &str) -> bool {
     }
 }
 
+/// Whether a frame inside a page belongs to the same site as the page:
+/// the same registrable domain, and https if the page is. A login is
+/// filled into a frame only then, so another site can't embed a bank's
+/// sign-in frame and have its login filled there.
+#[must_use]
+pub fn same_site(frame: &str, page: &str) -> bool {
+    let (Some(frame), Some(page)) = (page_site(frame), page_site(page)) else {
+        return false;
+    };
+    let same = match (&frame.domain, &page.domain) {
+        (Some(f), Some(p)) => f == p,
+        // IP addresses and local names: the very same host.
+        _ => frame.host == page.host,
+    };
+    same && (frame.https || !page.https)
+}
+
 /// The address an Android app's login is saved under:
 /// `androidapp://<package>?cert=<signing key's SHA-256, hex>`. Matched by
 /// [`matches_app`], never by [`matches`]: an app is not a website.
@@ -435,5 +452,35 @@ mod tests {
             app_address("com.example.app", Some("short")).as_deref(),
             Some("androidapp://com.example.app")
         );
+    }
+
+    #[test]
+    fn frames_of_the_same_site() {
+        assert!(same_site(
+            "https://login.bank.example/frame",
+            "https://www.bank.example/"
+        ));
+        assert!(same_site(
+            "https://bank.example/a",
+            "https://bank.example/b"
+        ));
+        // Another site embedding the bank's frame gets nothing.
+        assert!(!same_site(
+            "https://login.bank.example/",
+            "https://evil.example/"
+        ));
+        // An insecure frame in a secure page doesn't count.
+        assert!(!same_site(
+            "http://login.bank.example/",
+            "https://bank.example/"
+        ));
+        assert!(same_site(
+            "https://login.bank.example/",
+            "http://bank.example/"
+        ));
+        // IP addresses: the very same host.
+        assert!(same_site("https://10.0.0.1/a", "https://10.0.0.1/b"));
+        assert!(!same_site("https://10.0.0.2/", "https://10.0.0.1/"));
+        assert!(!same_site("file:///x", "https://bank.example/"));
     }
 }

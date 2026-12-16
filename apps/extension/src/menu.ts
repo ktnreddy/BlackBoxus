@@ -113,7 +113,11 @@ async function fillMenu() {
     guarded(button, async () => {
       button.disabled = true;
       const result = await send<string>({ cmd: "menu_fill", vault: login.vault, item: login.item });
-      if (result !== "filled") {
+      if (result === "copied") {
+        // The page will ask for the code next: it's ready to paste.
+        main.replaceChildren(header(answer.site), el("p", "Filled. The one-time code is copied, ready to paste.", "note"));
+        setTimeout(() => void send({ cmd: "menu_close" }), 2500);
+      } else if (result !== "filled") {
         button.disabled = false;
         hint.textContent = "Couldn't fill this page.";
       }
@@ -165,6 +169,28 @@ async function saveOffer() {
   );
 }
 
+/** A page that looks like a saved site but isn't it: no logins offered,
+ *  only the warning, as fake sign-in pages work this way (spec 14.5). */
+async function warning() {
+  const answer = await send<{ site: string; like: string } | { none: true }>({ cmd: "menu_warning" });
+  if (!answer || "none" in answer) return void send({ cmd: "menu_close" });
+  const ok = el("button", "OK", "primary");
+  ok.type = "button";
+  // Closing can't do harm, so it needs no confirmation.
+  ok.addEventListener("click", () => void send({ cmd: "menu_close" }));
+  const row = el("div", undefined, "row");
+  row.append(ok);
+  main.replaceChildren(
+    header(answer.site),
+    el(
+      "p",
+      `Careful: ${answer.site} looks like ${answer.like}, where you have logins saved, but it isn't the same site. Fake sign-in pages work this way. Check the address before typing anything.`,
+      "warn",
+    ),
+    row,
+  );
+}
+
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") void send({ cmd: "menu_close" });
 });
@@ -172,3 +198,4 @@ addEventListener("keydown", (e) => {
 watchVisibility();
 if (kind === "fill") void fillMenu();
 else if (kind === "save") void saveOffer();
+else if (kind === "warn") void warning();

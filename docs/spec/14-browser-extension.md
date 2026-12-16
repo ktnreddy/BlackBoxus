@@ -57,13 +57,18 @@ A request the app cannot open is answered `{"t":"error","code":"unpaired"}`, and
 | Request | Answer |
 | --- | --- |
 | `{"op":"status"}` | `{"unlocked","account"}` |
-| `{"op":"logins","url"}` | `{"logins":[{"vault","vault_name","item","title","username"}]}`: logins whose website matches `url` (14.5), at most 50, no secrets. |
-| `{"op":"fill","url","vault","item"}` | `{"origin","username","password","totp"}`: the login's username, password and current one-time code, if it still matches `url`. `origin` is the page origin the extension must check before filling. |
+| `{"op":"logins","url"}` | `{"logins":[{"vault","vault_name","item","title","username"}],"lookalike"}`: logins whose website matches `url` (14.5), at most 50, no secrets. When there are none and the page looks like a saved site, `lookalike` is that site's domain, otherwise `null`. |
+| `{"op":"fill","url","vault","item","top"?}` | `{"origin","username","password","totp"}`: the login's username, password and current one-time code, if it still matches `url`. `origin` is the page origin the extension must check before filling. For a sign-in frame inside a page, `url` is the frame's address and `top` the page's; the frame must be the same site as the page. |
+| `{"op":"copy_code","url","vault","item"}` | `{"copied"}`: copies the login's current one-time code to the clipboard, cleared again like any copy, if the login matches `url`; `{"error":"no_code"}` if it has none. |
+| `{"op":"cards"}` | `{"cards":[{"vault","vault_name","item","title","last4","expiry"}]}`: saved cards, with no full number or security code. |
+| `{"op":"fill_card","url","vault","item"}` | `{"name","number","expiry","month","year","code"}`: the card's details to fill into `url`, which must be `https` (`{"error":"insecure"}` otherwise). |
+| `{"op":"addresses"}` | `{"addresses":[{"vault","vault_name","item","title","name","line"}]}`: saved addresses, `line` being the street and city. |
+| `{"op":"fill_address","vault","item"}` | The address's parts by name: `name`, `given_name`, `family_name`, `email`, `phone`, `street`, `line2`, `city`, `region`, `postal_code`, `country`, `company`. |
 | `{"op":"offer_save","url","username","password"}` | `{"offer","update","site","username"}`: a login just submitted on `url` (14.7), kept by the app as an offer. `offer` is `null` when the same login is already saved, and `update` is true when a login for the site and username exists with another password. |
 | `{"op":"save","offer"}` | `{"saved","updated","vault_name"}`: saves an offer this pairing made. |
 | `{"op":"discard","offer"}` | `{"discarded"}`: forgets an offer this pairing made. |
 
-While the app is locked, `logins`, `fill` and `offer_save` answer `{"error":"locked"}`. A `fill` for a login that does not match the page answers `{"error":"no_match"}`: the app checks again rather than trusting the extension's choice. A `save` or `discard` for an offer that is unknown, expired, already answered or made by another pairing answers `{"error":"expired"}`.
+While the app is locked, `logins`, `fill`, `copy_code`, the card and address requests and `offer_save` answer `{"error":"locked"}`. A `fill` for a login that does not match the page answers `{"error":"no_match"}`: the app checks again rather than trusting the extension's choice. A `save` or `discard` for an offer that is unknown, expired, already answered or made by another pairing answers `{"error":"expired"}`.
 
 Replaying a recorded request gains little: every answer is sealed to the pairing key, `save` and `discard` act once per offer, and a replayed `offer_save` only creates an offer the user still has to accept.
 
@@ -87,7 +92,7 @@ Filling starts from one of three places:
 - **The keyboard shortcut**, which fills the page's only login or opens the popup.
 - **The fill menu** next to a login field, if the user turned it on. It is off until then (14.6.1).
 
-In each case, the extension runs one function in the page's top frame, in the extension's isolated world, which:
+In each case, the extension first finds where the sign-in is: the page's top frame if it has visible sign-in fields, otherwise the first frame inside the page that does (many banks and shops put their sign-in in one). For a frame, the app checks that the login matches the frame's address and that the frame is the same site as the page, with the same registrable domain, and https if the page is; so another site can't embed a bank's sign-in frame and have the login filled there. The extension then runs one function in that frame, in the extension's isolated world, which:
 
 - does nothing unless the page's origin is still the `origin` the app approved;
 - fills only fields that are visible: not hidden, transparent, off-screen, disabled or read-only;
@@ -95,9 +100,15 @@ In each case, the extension runs one function in the page's top frame, in the ex
 
 The password is requested at the moment of filling and is not kept by the extension.
 
+When the login has a one-time code and the page didn't ask for it yet, the code usually comes on the next screen. The extension then asks the app to copy it (`copy_code`); the app puts it on the clipboard, cleared again after the time set for copies, and the popup or menu says it is ready to paste.
+
+When a page or a frame in it has a payment card form or an address form, the popup also lists saved cards or addresses, and a click fills that form in every frame that has it, each frame checked against its own origin as above. Card forms are only filled on `https` pages and in `https` frames, so a card number never goes to a page anyone on the network can read. Fields are found by their `autocomplete` token first, then by words in their name, ID or label; drop-down lists for month, year, region or country are matched by value or by the text shown. Cards and addresses are only filled from the popup, never from the in-page menu, so a page can't trigger a card fill by faking clicks.
+
+When the page has no saved logins but looks like a site that has (14.5), the popup shows a warning, and a click on a login field opens a warning in the fill menu's place instead of logins: fake sign-in pages work this way.
+
 ### 14.6.1 Access to websites
 
-Without the fill menu and save offers, the extension has no access to websites: it uses `activeTab`, which lets it act on the current tab only after the user's click or shortcut. Turning them on in the popup asks the browser for the optional host permissions `https://*/*` and `http://*/*`, in the browser's own prompt. The extension then registers its page script for those pages, in top frames only. Turning them off removes the permissions and the script.
+Without the fill menu and save offers, the extension has no access to websites: it uses `activeTab`, which lets it act on the current tab only after the user's click or shortcut. Turning them on in the popup asks the browser for the optional host permissions `https://*/*` and `http://*/*`, in the browser's own prompt. The extension then registers its page script for those pages, in frames inside them too. The fill menu and save offers show only in the top frame; in other frames the script only passes on a login submitted there (14.7). Turning them off removes the permissions and the script.
 
 ### 14.6.2 The fill menu
 
@@ -113,7 +124,9 @@ Even when the menu does fill, the filling function above still refuses invisible
 
 ## 14.7 Saving logins
 
-When the website features are on, the page script notices a login being submitted in the top frame: a form submission, a click on a button in the same form as a filled password field (or anywhere on the page, for pages without forms), or Enter in a login field. It reads the password (on a sign-up or change form, the new one: the field marked `new-password`, or the second of three) and the username typed before it, and sends them to the extension, which passes them straight to the app as `offer_save`. The extension doesn't keep the password.
+When the website features are on, the page script notices a login being submitted in the page or in a frame inside it: a form submission, a click on a button in the same form as a filled password field (or anywhere on the page, for pages without forms), or Enter in a login field. It reads the password (on a sign-up or change form, the new one: the field marked `new-password`, or the second of three) and the username typed before it, and sends them to the extension, which passes them straight to the app as `offer_save`. The extension doesn't keep the password.
+
+Some sign-ins ask for the username on one screen and the password on the next. When a form with one plain username field and no password is submitted, the page script sends the username, and the extension keeps it, in session storage, for that tab and origin for 5 minutes. If a password is then submitted on the same origin without a username, the offer uses that one, once.
 
 The app checks the page is a web page and what is already saved for the site and username:
 

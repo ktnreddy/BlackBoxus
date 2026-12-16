@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 
 use crate::error::AppError;
 use crate::state::AppState;
+use app_core::autofill::Ask;
 use protocol::{Direction, Incoming, Outgoing, Request};
 
 pub use register::{register, unregister};
@@ -521,10 +522,29 @@ fn answer(
                 }
                 logins.sort_by_cached_key(|l| l["title"].as_str().unwrap_or("").to_lowercase());
                 logins.truncate(MAX_LOGINS);
-                Ok(json!({ "logins": logins }))
+                // Nothing saved for this page: say if it looks like a site
+                // that has logins, which is how fake sign-in pages work.
+                let lookalike = if logins.is_empty() {
+                    look_alike(s, url)
+                } else {
+                    None
+                };
+                Ok(json!({ "logins": logins, "lookalike": lookalike }))
             })
             .unwrap_or_else(|_| json!({ "error": "locked" })),
-        Request::Fill { url, vault, item } => {
+        Request::Fill {
+            url,
+            vault,
+            item,
+            top,
+        } => {
+            // A frame is filled only inside a page of its own site.
+            if top
+                .as_deref()
+                .is_some_and(|top| !matching::same_site(url, top))
+            {
+                return json!({ "error": "no_match" });
+            }
             let (Some(vault), Some(item_id)) = (
                 wire::unb64_array(vault).map(vault_core::VaultId::from_bytes),
                 wire::unb64_array(item).map(vault_core::ItemId::from_bytes),
@@ -556,6 +576,29 @@ fn answer(
                 })
                 .unwrap_or_else(|_| json!({ "error": "locked" }))
         }
+        Request::CopyCode { url, vault, item } => copy_code(state, url, vault, item),
+        Request::Cards => app_core::autofill::answer(state, &Ask::Cards),
+        Request::Addresses => app_core::autofill::answer(state, &Ask::Addresses),
+        Request::FillCard { url, vault, item } => {
+            // A card number goes only to a secure page.
+            if !url.starts_with("https://") || matching::fillable_origin(url).is_none() {
+                return json!({ "error": "insecure" });
+            }
+            app_core::autofill::answer(
+                state,
+                &Ask::FillCard {
+                    vault: vault.clone(),
+                    item: item.clone(),
+                },
+            )
+        }
+        Request::FillAddress { vault, item } => app_core::autofill::answer(
+            state,
+            &Ask::FillAddress {
+                vault: vault.clone(),
+                item: item.clone(),
+            },
+        ),
         Request::OfferSave {
             url,
             username,
@@ -563,6 +606,59 @@ fn answer(
         } => offer_save(state, bridge, pairing, url, username, &password.0),
         Request::Save { offer } => answer_offer(state, bridge, pairing, offer, true),
         Request::Discard { offer } => answer_offer(state, bridge, pairing, offer, false),
+    }
+}
+
+/// The saved site `page` pretends to be, if any (spec 14.5).
+fn look_alike(s: &app_core::state::Session, page: &str) -> Option<String> {
+    let mut sites = Vec::new();
+    for vault in s.vaults.summaries(&s.unlocked) {
+        let Some(id) = wire::unb64_array(&vault.id).map(vault_core::VaultId::from_bytes) else {
+            continue;
+        };
+        for (_, item) in s.vaults.items(&id).unwrap_or_default() {
+            if item.item_type == ItemType::Login && item.is_active() {
+                sites.extend(
+                    item.fields
+                        .iter()
+                        .filter(|f| f.kind == FieldKind::Url)
+                        .map(|f| f.value.to_string()),
+                );
+            }
+        }
+    }
+    matching::looks_like(page, sites.iter().map(String::as_str))
+}
+
+/// Copies a login's current one-time code, if it is saved for `url`.
+fn copy_code(state: &AppState, url: &str, vault: &str, item: &str) -> serde_json::Value {
+    let (Some(vault), Some(item_id)) = (
+        wire::unb64_array(vault).map(vault_core::VaultId::from_bytes),
+        wire::unb64_array(item).map(vault_core::ItemId::from_bytes),
+    ) else {
+        return json!({ "error": "not_found" });
+    };
+    let code = state.read_session(|s| {
+        let Ok(found) = s.vaults.item(&vault, &item_id) else {
+            return Ok(Err("no_match"));
+        };
+        // Checked here too: the extension's word is not enough.
+        if !login_matches(&found, url) {
+            return Ok(Err("no_match"));
+        }
+        Ok(first(&found, FieldKind::TotpSecret)
+            .and_then(|secret| crate::totp::Totp::parse(secret).ok())
+            .and_then(|t| t.code_at(crate::state::now_ms() / 1000).ok())
+            .map(|c| Zeroizing::new(c.code.to_string()))
+            .ok_or("no_code"))
+    });
+    match code {
+        Ok(Ok(code)) => match app_core::api::copy_text(state, code) {
+            Ok(()) => json!({ "copied": true }),
+            Err(_) => json!({ "error": "failed" }),
+        },
+        Ok(Err(why)) => json!({ "error": why }),
+        Err(_) => json!({ "error": "locked" }),
     }
 }
 
@@ -789,6 +885,80 @@ mod tests {
             ),
         );
         assert_eq!(filled["password"], "first-pw");
+        let fill_in = |url: &str, top: &str| {
+            ask(
+                &state,
+                &bridge,
+                "p1",
+                &format!(
+                    r#"{{"op":"fill","url":"{url}","top":"{top}","vault":"{}","item":"{}"}}"#,
+                    login["vault"].as_str().unwrap_or_default(),
+                    login["item"].as_str().unwrap_or_default()
+                ),
+            )
+        };
+        // A sign-in frame of the same site is filled; the same frame put
+        // in another site's page is not.
+        assert_eq!(
+            fill_in(
+                "https://login.example.com/frame",
+                "https://www.example.com/"
+            )["password"],
+            "first-pw"
+        );
+        assert_eq!(
+            fill_in(
+                "https://login.example.com/frame",
+                "https://evil.example.net/"
+            )["error"],
+            "no_match"
+        );
+        // No code saved, so none is copied; and not for another site.
+        let copy = |url: &str| {
+            ask(
+                &state,
+                &bridge,
+                "p1",
+                &format!(
+                    r#"{{"op":"copy_code","url":"{url}","vault":"{}","item":"{}"}}"#,
+                    login["vault"].as_str().unwrap_or_default(),
+                    login["item"].as_str().unwrap_or_default()
+                ),
+            )
+        };
+        assert_eq!(copy("https://example.com/")["error"], "no_code");
+        assert_eq!(copy("https://example.org/")["error"], "no_match");
+        // A page that looks like the saved site is named as such.
+        assert_eq!(logins("https://examp1e.com/")["lookalike"], "example.com");
+        assert_eq!(
+            logins("https://example.com/")["lookalike"],
+            serde_json::Value::Null
+        );
+        // No cards or addresses saved yet; a card is never filled into an
+        // http page, whatever the item.
+        let none = ask(&state, &bridge, "p1", r#"{"op":"cards"}"#);
+        assert_eq!(none["cards"].as_array().map(Vec::len), Some(0), "{none}");
+        let none = ask(&state, &bridge, "p1", r#"{"op":"addresses"}"#);
+        assert_eq!(
+            none["addresses"].as_array().map(Vec::len),
+            Some(0),
+            "{none}"
+        );
+        let card_on = |url: &str| {
+            ask(
+                &state,
+                &bridge,
+                "p1",
+                &format!(
+                    r#"{{"op":"fill_card","url":"{url}","vault":"{}","item":"{}"}}"#,
+                    login["vault"].as_str().unwrap_or_default(),
+                    login["item"].as_str().unwrap_or_default()
+                ),
+            )
+        };
+        assert_eq!(card_on("http://shop.example.com/")["error"], "insecure");
+        // A login is not a card.
+        assert_eq!(card_on("https://shop.example.com/")["error"], "not_found");
         // An offer is used once.
         let again = ask(
             &state,

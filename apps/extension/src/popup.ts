@@ -2,7 +2,7 @@
 // or restyle. It fills logins, answers save offers, and turns the fill
 // menu and save offers on websites on or off.
 
-import type { LoginChoice, Offer, PairingState, View } from "./background.js";
+import type { AddressChoice, CardChoice, LoginChoice, Offer, PairingState, View } from "./background.js";
 
 /** The access the website features need; see background.ts. */
 const SITES: chrome.permissions.Permissions = { origins: ["https://*/*", "http://*/*"] };
@@ -81,16 +81,96 @@ function render(view: View) {
     case "error":
       return message("Something went wrong", view.message, ["Try again", refresh]);
     case "logins":
-      return renderLogins(view.logins, view.insecure);
+      return renderLogins(view.logins, view.insecure, view.site, view.lookalike, view.cards, view.addresses);
   }
 }
 
-function renderLogins(logins: LoginChoice[], insecure: boolean) {
+/** A row with a mark, two lines and a Fill button. */
+function row(mark: string, title: string, sub: string, label: string, act: (button: HTMLButtonElement) => void) {
+  const item = el("li");
+  const avatar = el("span", (mark.trim()[0] ?? "?").toUpperCase(), "avatar");
+  const who = el("span", undefined, "who");
+  who.append(el("span", title), el("span", sub, "sub"));
+  const button = el("button", "Fill", "primary");
+  button.setAttribute("aria-label", label);
+  button.addEventListener("click", () => act(button));
+  item.append(avatar, who, button);
+  return item;
+}
+
+/** Fills a card or an address; the popup closes once it's done. */
+async function fillDetails(kind: "card" | "address", choice: { vault: string; item: string }, button: HTMLButtonElement) {
+  button.disabled = true;
+  const result = await send<"filled" | "failed" | View>({ cmd: "fill_details", kind, vault: choice.vault, item: choice.item });
+  if (result === "filled") {
+    window.close();
+  } else if (result === "failed") {
+    button.disabled = false;
+    button.textContent = "No form found";
+  } else {
+    render(result);
+  }
+}
+
+/** The cards and addresses for the page's forms, when it has them. */
+function detailsSections(cards: CardChoice[] | null, addresses: AddressChoice[] | null): Node[] {
   const nodes: Node[] = [];
+  if (cards) {
+    nodes.push(el("h2", "Cards"));
+    if (cards.length === 0) {
+      nodes.push(el("p", "No cards saved. Add one in the BlackBoxus app.", "small"));
+    } else {
+      const list = el("ul");
+      for (const c of cards) {
+        const sub = [c.last4 ? `•••• ${c.last4}` : "", c.expiry, c.vault_name].filter(Boolean).join(" · ");
+        list.append(row(c.title, c.title, sub, `Fill card ${c.title}`, (b) => void fillDetails("card", c, b)));
+      }
+      nodes.push(list);
+    }
+  }
+  if (addresses) {
+    nodes.push(el("h2", "Addresses"));
+    if (addresses.length === 0) {
+      nodes.push(el("p", "No addresses saved. Add one in the BlackBoxus app.", "small"));
+    } else {
+      const list = el("ul");
+      for (const a of addresses) {
+        const sub = [a.line, a.vault_name].filter(Boolean).join(" · ");
+        list.append(
+          row(a.name || a.title, a.name || a.title, sub, `Fill address ${a.title}`, (b) => void fillDetails("address", a, b)),
+        );
+      }
+      nodes.push(list);
+    }
+  }
+  return nodes;
+}
+
+function renderLogins(
+  logins: LoginChoice[],
+  insecure: boolean,
+  site: string,
+  lookalike: string | null,
+  cards: CardChoice[] | null,
+  addresses: AddressChoice[] | null,
+) {
+  const nodes: Node[] = [];
+  if (lookalike) {
+    nodes.push(
+      el(
+        "p",
+        `Careful: ${site} looks like ${lookalike}, where you have logins saved, but it isn't the same site. Fake sign-in pages work this way. Check the address before typing anything.`,
+        "warn",
+      ),
+    );
+  }
   if (insecure) {
     nodes.push(el("p", "This page isn't secure. Anyone on your network could see what you send.", "warn"));
   }
+  const details = detailsSections(cards, addresses);
   if (logins.length === 0) {
+    // A checkout or delivery form: its cards and addresses are what matter.
+    if (details.length > 0) return show(...nodes, ...details);
     nodes.push(el("h1", "No logins for this site"), el("p", "Add one in the BlackBoxus app, with this site's address."));
     return show(...nodes);
   }
@@ -104,9 +184,13 @@ function renderLogins(logins: LoginChoice[], insecure: boolean) {
     button.setAttribute("aria-label", `Fill ${login.title}`);
     button.addEventListener("click", async () => {
       button.disabled = true;
-      const result = await send<"filled" | "failed" | View>({ cmd: "fill", vault: login.vault, item: login.item });
+      const result = await send<"filled" | "copied" | "failed" | View>({ cmd: "fill", vault: login.vault, item: login.item });
       if (result === "filled") {
         window.close();
+      } else if (result === "copied") {
+        // The page will ask for the code next: it's ready to paste.
+        show(el("h1", "Filled"), el("p", "The one-time code is copied, ready to paste on the next screen."));
+        setTimeout(() => window.close(), 2500);
       } else if (result === "failed") {
         button.disabled = false;
         button.textContent = "No form found";
@@ -117,7 +201,7 @@ function renderLogins(logins: LoginChoice[], insecure: boolean) {
     item.append(avatar, who, button);
     list.append(item);
   }
-  nodes.push(list);
+  nodes.push(list, ...details);
   show(...nodes);
 }
 
