@@ -6,6 +6,8 @@
     <!-- Scanning a one-time code's QR code, only when asked. The pictures
          stay on the phone and aren't kept. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Other apps can't draw over our screens, to trick a tap or a password. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- Installing updates the app downloaded and checked itself. Android
          asks the person each time, and only installs an APK signed with

@@ -1,6 +1,7 @@
 package io.github.ktnreddy.blackboxus.autofill
 
 import io.github.ktnreddy.blackboxus.R
+import io.github.ktnreddy.blackboxus.hideOverlays
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
@@ -38,6 +39,7 @@ class AutofillSaveActivity : Activity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    hideOverlays()
     window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
     val pending = PendingSave.get()
     if (pending == null) {

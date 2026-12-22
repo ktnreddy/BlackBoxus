@@ -54,6 +54,18 @@ export type View =
       cards: CardChoice[] | null;
       addresses: AddressChoice[] | null;
     }
+  | {
+      /** The form is in frames of other sites: fill those too? */
+      view: "other_sites";
+      site: string;
+      kind: "card" | "address";
+      vault: string;
+      item: string;
+      /** Their origins. */
+      sites: string[];
+      /** Whether the page has the form itself, too. */
+      own: boolean;
+    }
   | { view: "error"; message: string };
 
 export interface PairingState {
@@ -229,10 +241,20 @@ async function frameToFill(tabId: number, page: URL): Promise<{ frameId: number;
   return frame ? { frameId: frame.frameId, url: frame.url.href } : { frameId: 0, url: page.href };
 }
 
+/** What the user said about frames of other sites that have the form. */
+interface OtherSites {
+  /** Fill these too. */
+  agreed: string[];
+  /** Leave these out. */
+  skipped: string[];
+}
+
 /** Fills a card or an address into every frame of the active tab that has
  *  that form: card forms are often split over several frames of a payment
- *  provider. Cards only on secure pages, in secure frames. */
-async function fillDetails(kind: "card" | "address", vault: string, item: string): Promise<Filled | View> {
+ *  provider. Cards only on secure pages, in secure frames. When a frame is
+ *  another site's, the app names it and hands nothing over until the user
+ *  agreed to that site, since any frame could show such a form. */
+async function fillDetails(kind: "card" | "address", vault: string, item: string, others: OtherSites): Promise<Filled | View> {
   const tab = await activeTab();
   const page = webPage(tab?.url);
   if (!tab?.id || !page) return "failed";
@@ -241,16 +263,32 @@ async function fillDetails(kind: "card" | "address", vault: string, item: string
     return { view: "error", message: "Cards are filled only on secure pages (https)." };
   }
   const frames = (await probe(tabId)).filter(
-    (f) => f.probe[kind] && (kind === "address" || f.url.protocol === "https:"),
+    (f) => f.probe[kind] && (kind === "address" || f.url.protocol === "https:") && !others.skipped.includes(f.url.origin),
   );
   if (frames.length === 0) return "failed";
   let filled = false;
   const view = await withApp(async (conn, p) => {
-    const details =
-      kind === "card"
-        ? await ask(conn, p, { op: "fill_card", url: page.href, vault, item })
-        : await ask(conn, p, { op: "fill_address", vault, item });
+    const details = await ask(conn, p, {
+      op: kind === "card" ? "fill_card" : "fill_address",
+      url: page.origin,
+      frames: [...new Set(frames.map((f) => f.url.origin))],
+      agreed: others.agreed,
+      vault,
+      item,
+    });
     if (details.error === "locked") return { view: "locked" };
+    if (details.error === "other_sites") {
+      const sites = strings(details.sites) ?? [];
+      return {
+        view: "other_sites",
+        site: page.hostname,
+        kind,
+        vault,
+        item,
+        sites,
+        own: frames.some((f) => !sites.includes(f.url.origin)),
+      };
+    }
     if (details.error) return { view: "error", message: "That item couldn't be filled. Try again." };
     const values: Record<string, string> = {};
     for (const [k, v] of Object.entries(details)) if (typeof v === "string" && v) values[k] = v;
@@ -264,6 +302,11 @@ async function fillDetails(kind: "card" | "address", vault: string, item: string
   });
   if (filled) return "filled";
   return view.view === "no_page" ? "failed" : view;
+}
+
+/** `value` if it is a list of strings. */
+function strings(value: unknown): string[] | null {
+  return Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : null;
 }
 
 /** Fills one login into a tab, if it is still on `url`'s site: into the
@@ -534,6 +577,8 @@ type Message = {
   password?: string;
   kind?: string;
   id?: string;
+  agreed?: string[];
+  skipped?: string[];
 };
 
 /** Requests from the toolbar popup: no tab, our own page. */
@@ -549,7 +594,10 @@ function fromPopup(message: Message): Promise<unknown> | null {
       return message.vault && message.item ? fill(message.vault, message.item) : null;
     case "fill_details":
       return (message.kind === "card" || message.kind === "address") && message.vault && message.item
-        ? fillDetails(message.kind, message.vault, message.item)
+        ? fillDetails(message.kind, message.vault, message.item, {
+            agreed: strings(message.agreed) ?? [],
+            skipped: strings(message.skipped) ?? [],
+          })
         : null;
     case "sites":
       return syncPageScript().then((on) => ({ on, menu: !("browser_specific_settings" in chrome.runtime.getManifest()) }));

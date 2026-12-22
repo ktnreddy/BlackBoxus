@@ -18,6 +18,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hideOverlays()
         // Keeps vault contents out of screenshots and the recent-apps view
         // until the setting says otherwise (read once the app is ready).
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)

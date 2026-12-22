@@ -2013,3 +2013,80 @@ fn changes_kept_here_first_reach_other_devices() -> Result<(), AppError> {
     let _ = std::fs::remove_dir_all(&laptop_dir);
     Ok(())
 }
+
+#[test]
+#[ignore = "needs a running server and BLACKBOXUS_LOG_KEY"]
+fn used_up_sign_ins_do_not_keep_the_owner_out() -> Result<(), AppError> {
+    use std::sync::Arc;
+
+    use app_core::Host;
+    use app_core::device_unlock::DeviceUnlock;
+    use app_core::hello::Unavailable;
+    use app_core::state::AppState;
+    use app_core::storage::Storage;
+
+    #[derive(Clone)]
+    struct TestHost(Arc<AppState>);
+    impl Host for TestHost {
+        fn state(&self) -> &AppState {
+            &self.0
+        }
+        fn emit(&self, _: &str, _: serde_json::Value) {}
+    }
+
+    if keyring_core::get_default_store().is_none() {
+        keyring_core::set_default_store(
+            keyring_core::mock::Store::new().map_err(|_| AppError::Storage)?,
+        );
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("blackboxus-limited-{nonce}"));
+    std::fs::create_dir_all(&dir).map_err(|_| AppError::Storage)?;
+    let host = TestHost(Arc::new(AppState::new(
+        Storage::new(dir.clone()),
+        Https::new(),
+        DeviceUnlock::new(dir.join("unlock"), Box::new(Unavailable)),
+    )));
+    let state: &AppState = &host.0;
+    let email = format!("limited-{nonce}@example.com");
+    app_core::api::create_account(
+        state,
+        email.clone(),
+        PASSWORD.to_owned().into(),
+        PASSWORD.to_owned().into(),
+    )?;
+    let vaults = app_core::api::sync_vaults(&host)?.vaults.len();
+    app_core::api::lock(state);
+
+    // Someone else, knowing only the address, uses up its sign-ins.
+    let stranger = Https::new();
+    let server = ServerIdentity::new(ORIGIN)?;
+    let guess = SecretKey::generate()?;
+    let mut refused = false;
+    for _ in 0..12 {
+        if let Err(AppError::RateLimited(_)) =
+            sign_in(&stranger, &server, &email, &guess, "not-the-password")
+        {
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused);
+
+    // The owner still opens their own copy, and only with the password.
+    assert_eq!(
+        app_core::api::unlock(state, "not-the-password".to_owned().into()).err(),
+        Some(AppError::WrongPassword)
+    );
+    let status = app_core::api::unlock(state, PASSWORD.to_owned().into())?;
+    assert!(!status.locked && status.offline);
+    // Syncing waits instead of ending the session it doesn't have.
+    let synced = app_core::api::sync_vaults(&host)?;
+    assert!(synced.offline);
+    assert_eq!(synced.vaults.len(), vaults);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

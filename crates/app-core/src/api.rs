@@ -232,8 +232,9 @@ pub fn unlock_with_code(
     }
     let record = state.account().ok_or(AppError::NoAccount)?;
     let secret_key = state.storage.secret_key(&record)?;
+    let had_code = code.is_some();
     let online = signed_in(state, &record.email, &secret_key, &password, code);
-    let unlocked = match online {
+    match online {
         Ok((unlocked, offline)) => {
             if wire::b64(unlocked.session.account_id().as_bytes()) != record.account_id {
                 return Err(AppError::Tampered);
@@ -242,12 +243,19 @@ pub fn unlock_with_code(
             state
                 .device
                 .password_used(&unlocked, crate::state::now_ms())?;
-            unlocked
+            state.set_unlocked(unlocked)?;
         }
-        // No connection: unlock from the copy kept on this computer,
-        // read-only until the next sync reaches the server.
-        Err(AppError::Offline) => {
-            let saved = state.storage.load_offline()?.ok_or(AppError::Offline)?;
+        // No connection, or anyone who knows the email address used up its
+        // sign-ins: unlock from the copy kept on this computer until a
+        // sync reaches the server. Someone holding this computer could
+        // always do the same by cutting its connection. Too many two-step
+        // codes is not such a case: the account's owner is asked to wait.
+        Err(refused)
+            if refused == AppError::Offline
+                || (matches!(refused, AppError::RateLimited(_)) && !had_code) =>
+        {
+            let limited = refused != AppError::Offline;
+            let saved = state.storage.load_offline()?.ok_or(refused)?;
             let opened = saved.unlock(&password, &secret_key).map_err(|e| match e {
                 client_core::ClientError::WrongCredentials => AppError::WrongPassword,
                 other => other.into(),
@@ -255,7 +263,7 @@ pub fn unlock_with_code(
             if wire::b64(opened.account_id.as_bytes()) != record.account_id {
                 return Err(AppError::Tampered);
             }
-            client_core::login::Unlocked {
+            let unlocked = client_core::login::Unlocked {
                 // No session: every request would fail, and none is
                 // made while offline.
                 session: client_core::Session::restore(
@@ -265,14 +273,14 @@ pub fn unlock_with_code(
                 key_set: opened.key_set,
                 key_set_version: opened.key_set_version,
                 deletion_cancelled: false,
-            }
+            };
+            state.set_unlocked_offline(unlocked, limited)?;
         }
         // Only the password can be wrong: the email and Secret Key
         // were stored when this computer was set up.
         Err(AppError::WrongCredentials) => return Err(AppError::WrongPassword),
         Err(other) => return Err(other),
-    };
-    state.set_unlocked(unlocked)?;
+    }
     Ok(state.status())
 }
 
@@ -2262,7 +2270,13 @@ pub fn sync_vaults(host: &impl Host) -> Result<Synced, AppError> {
         state.read_session(|s| Ok((s.id, s.unlocked.clone(), s.vaults.for_sync())))?;
     // The trusted contact's status is read in the same round trip.
     let extra = [crate::trusted::emergency_status_request(&unlocked)];
-    let (offline, status) = match synced.sync_with(&state.transport, &unlocked, &extra) {
+    let sent = if state.is_limited() {
+        // Unlocked from this computer's copy, with no session to sync with.
+        Err(AppError::Offline)
+    } else {
+        synced.sync_with(&state.transport, &unlocked, &extra)
+    };
+    let (offline, status) = match sent {
         Ok(answers) => (false, answers.into_iter().next()),
         Err(AppError::Offline) => {
             synced.load_local(&unlocked);

@@ -266,12 +266,7 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
     }
     let api = api(env)?;
     let db = env.d1("DB").map_err(storage)?;
-    let ip = req
-        .headers()
-        .get("CF-Connecting-IP")
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let ip = client_ip(req);
     match route {
         Route::Prelogin => prelogin(req, &db, api, &ip, now).await,
         Route::EmailCheck => email_check(req, &db, &ip, now).await,
@@ -2460,12 +2455,7 @@ struct OpenedRow {
 /// deletes the link once its views are used up. Expired and used-up links
 /// answer `not_found`, like ones that never existed.
 async fn link_open(req: &Request, db: &D1Database, id: &[u8; 16], now: u64) -> Answer {
-    let ip = req
-        .headers()
-        .get("CF-Connecting-IP")
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let ip = client_ip(req);
     limit(db, &http::LINK_OPEN_PER_IP, ip.as_bytes(), now).await?;
     let opened: Option<OpenedRow> = first(
         db,
@@ -3198,6 +3188,12 @@ async fn authenticate(
 struct LimitRow {
     count: u32,
     window_start_ms: u64,
+}
+
+/// Who the per-IP limits count this request against.
+fn client_ip(req: &Request) -> String {
+    let ip = req.headers().get("CF-Connecting-IP").ok().flatten();
+    http::client_network(&ip.unwrap_or_default())
 }
 
 /// Counts one request against `limit`, failing once it is exceeded.

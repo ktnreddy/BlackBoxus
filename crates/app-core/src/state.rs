@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use client_core::login::Unlocked;
@@ -73,6 +73,9 @@ struct Inner {
     /// The vaults are shown from this computer's copy because the server
     /// could not be reached; they are read-only until a sync succeeds.
     offline: bool,
+    /// Unlocked from this computer's copy because the server refused more
+    /// sign-ins for now: no sync asks it before this.
+    limited_until: Option<Instant>,
 }
 
 /// Shared app state. Keys live here, never in the window.
@@ -134,6 +137,9 @@ impl Drop for BusyGuard<'_> {
 /// ([`AppState::begin`]): longer than any request's timeout.
 const BUSY_WAIT: Duration = Duration::from_secs(90);
 
+/// The server's window for limits on sign-ins (spec section 12.5).
+const LIMIT_WINDOW: Duration = Duration::from_secs(15 * 60);
+
 impl AppState {
     /// State for an app keeping its files in `storage`. A damaged account
     /// record is treated as no account, so the user can sign in again.
@@ -147,6 +153,7 @@ impl AppState {
                 account,
                 session: None,
                 offline: false,
+                limited_until: None,
             }),
             busy: Mutex::new(false),
             turn: Condvar::new(),
@@ -284,7 +291,35 @@ impl AppState {
         let mut inner = self.inner();
         inner.session = Some(session);
         inner.offline = false;
+        inner.limited_until = None;
         Ok(())
+    }
+
+    /// Unlocks from this computer's copy, with no session on the server.
+    /// `limited`: the server was reached, but refused more sign-ins for
+    /// this address, so syncing waits for [`LIMIT_WINDOW`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotConfigured`] if this build has no log key.
+    pub fn set_unlocked_offline(&self, unlocked: Unlocked, limited: bool) -> Result<(), AppError> {
+        let session = self.session_for(unlocked)?;
+        let mut inner = self.inner();
+        inner.session = Some(session);
+        inner.offline = true;
+        inner.limited_until = if limited {
+            Instant::now().checked_add(LIMIT_WINDOW)
+        } else {
+            None
+        };
+        Ok(())
+    }
+
+    /// Whether syncing waits because the server refused more sign-ins.
+    pub fn is_limited(&self) -> bool {
+        self.inner()
+            .limited_until
+            .is_some_and(|until| Instant::now() < until)
     }
 
     /// Records whether the last sync reached the server.

@@ -80,6 +80,8 @@ function render(view: View) {
       return message("Nothing to fill here", "BlackBoxus fills logins on web pages.");
     case "error":
       return message("Something went wrong", view.message, ["Try again", refresh]);
+    case "other_sites":
+      return renderOtherSites(view);
     case "logins":
       return renderLogins(view.logins, view.insecure, view.site, view.lookalike, view.cards, view.addresses);
   }
@@ -99,9 +101,20 @@ function row(mark: string, title: string, sub: string, label: string, act: (butt
 }
 
 /** Fills a card or an address; the popup closes once it's done. */
-async function fillDetails(kind: "card" | "address", choice: { vault: string; item: string }, button: HTMLButtonElement) {
+async function fillDetails(
+  kind: "card" | "address",
+  choice: { vault: string; item: string },
+  button: HTMLButtonElement,
+  others: { agreed?: string[]; skipped?: string[] } = {},
+) {
   button.disabled = true;
-  const result = await send<"filled" | "failed" | View>({ cmd: "fill_details", kind, vault: choice.vault, item: choice.item });
+  const result = await send<"filled" | "failed" | View>({
+    cmd: "fill_details",
+    kind,
+    vault: choice.vault,
+    item: choice.item,
+    ...others,
+  });
   if (result === "filled") {
     window.close();
   } else if (result === "failed") {
@@ -110,6 +123,32 @@ async function fillDetails(kind: "card" | "address", choice: { vault: string; it
   } else {
     render(result);
   }
+}
+
+/** The form is in frames of other sites: says whose, and asks. */
+function renderOtherSites(view: Extract<View, { view: "other_sites" }>) {
+  const what = view.kind === "card" ? "card" : "address";
+  const names = view.sites.map((s) => s.replace(/^https:\/\//, ""));
+  const nodes: Node[] = [
+    el("h1", `Fill your ${what} for ${names.length === 1 ? "another site" : "other sites"}?`),
+    el(
+      "p",
+      `The ${what} form on ${view.site} ${view.own ? "is partly" : "is"} from ${names.join(", ")}. Shops often use a payment company this way. Go on only if you recognize the name.`,
+      "warn",
+    ),
+  ];
+  const go = el("button", `Fill ${what}`, "primary");
+  go.addEventListener("click", () => void fillDetails(view.kind, view, go, { agreed: view.sites }));
+  nodes.push(go);
+  if (view.own) {
+    const only = el("button", `Only on ${view.site}`);
+    only.addEventListener("click", () => void fillDetails(view.kind, view, only, { skipped: view.sites }));
+    nodes.push(only);
+  }
+  const back = el("button", "Cancel");
+  back.addEventListener("click", () => void refresh());
+  nodes.push(back);
+  show(...nodes);
 }
 
 /** The cards and addresses for the page's forms, when it has them. */

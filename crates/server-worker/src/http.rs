@@ -2,6 +2,8 @@
 //! Cloudflare: routing, JSON bodies, base64url and hex encoding, errors,
 //! headers and rate limit keys. Everything here is tested natively.
 
+use std::net::{IpAddr, Ipv6Addr};
+
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use vault_core::{AccountId, VaultId};
@@ -531,6 +533,22 @@ pub struct Limit {
 
 const MINUTES_15: u64 = 15 * 60_000;
 
+/// What the per-IP limits count `CF-Connecting-IP` as: an IPv4 address
+/// itself, and an IPv6 address by its first 64 bits. One connection gets a
+/// whole /64, so counting full addresses would let it start afresh with
+/// each of 2^64 of them.
+#[must_use]
+pub fn client_network(ip: &str) -> String {
+    match ip.trim().parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V4(v4)) => v4.to_string(),
+        Ok(IpAddr::V6(v6)) => {
+            let network = Ipv6Addr::from_bits(v6.to_bits() & (u128::MAX << 64));
+            format!("{network}/64")
+        }
+        Err(_) => ip.to_owned(),
+    }
+}
+
 /// `login/start`, per email address: ten sign-ins in 15 minutes. (Every
 /// unlock with the master password is a sign-in.)
 pub const LOGIN_PER_ADDRESS: Limit = Limit {
@@ -683,6 +701,22 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "test code")]
 
     use super::*;
+
+    #[test]
+    fn ip_limits_count_an_ipv6_network_once() {
+        assert_eq!(client_network("203.0.113.7"), "203.0.113.7");
+        assert_eq!(client_network("::ffff:203.0.113.7"), "203.0.113.7");
+        assert_eq!(client_network("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+        assert_eq!(
+            client_network("2001:db8:1:2:aaaa:bbbb:cccc:dddd"),
+            client_network("2001:db8:1:2::1")
+        );
+        assert_ne!(
+            client_network("2001:db8:1:3::1"),
+            client_network("2001:db8:1:2::1")
+        );
+        assert_eq!(client_network(""), "");
+    }
 
     #[test]
     fn feedback_messages_are_checked() {

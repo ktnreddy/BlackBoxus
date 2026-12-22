@@ -579,10 +579,23 @@ fn answer(
         Request::CopyCode { url, vault, item } => copy_code(state, url, vault, item),
         Request::Cards => app_core::autofill::answer(state, &Ask::Cards),
         Request::Addresses => app_core::autofill::answer(state, &Ask::Addresses),
-        Request::FillCard { url, vault, item } => {
-            // A card number goes only to a secure page.
-            if !url.starts_with("https://") || matching::fillable_origin(url).is_none() {
+        Request::FillCard {
+            url,
+            frames,
+            agreed,
+            vault,
+            item,
+        } => {
+            // A card number goes only to a secure page and secure frames.
+            if core::iter::once(url)
+                .chain(frames)
+                .any(|u| !u.starts_with("https://") || matching::fillable_origin(u).is_none())
+            {
                 return json!({ "error": "insecure" });
+            }
+            let others = other_sites(url, frames, agreed);
+            if !others.is_empty() {
+                return json!({ "error": "other_sites", "sites": others });
             }
             app_core::autofill::answer(
                 state,
@@ -592,13 +605,25 @@ fn answer(
                 },
             )
         }
-        Request::FillAddress { vault, item } => app_core::autofill::answer(
-            state,
-            &Ask::FillAddress {
-                vault: vault.clone(),
-                item: item.clone(),
-            },
-        ),
+        Request::FillAddress {
+            url,
+            frames,
+            agreed,
+            vault,
+            item,
+        } => {
+            let others = other_sites(url, frames, agreed);
+            if !others.is_empty() {
+                return json!({ "error": "other_sites", "sites": others });
+            }
+            app_core::autofill::answer(
+                state,
+                &Ask::FillAddress {
+                    vault: vault.clone(),
+                    item: item.clone(),
+                },
+            )
+        }
         Request::PasskeyList { origin, request } => match caller(origin) {
             Some(caller) => app_core::autofill::answer(
                 state,
@@ -647,6 +672,22 @@ fn answer(
         Request::Save { offer } => answer_offer(state, bridge, pairing, offer, true),
         Request::Discard { offer } => answer_offer(state, bridge, pairing, offer, false),
     }
+}
+
+/// The origins among `frames` that are not the site of the page `url` and
+/// that the user has not agreed to. A shop's card form is often a payment
+/// company's frame, but so could an advert's be: nothing is handed over
+/// until the user has seen whose they are.
+fn other_sites(url: &str, frames: &[String], agreed: &[String]) -> Vec<String> {
+    let mut others: Vec<String> = frames
+        .iter()
+        .filter(|frame| !matching::same_site(frame, url))
+        .map(|frame| matching::fillable_origin(frame).unwrap_or_else(|| "null".into()))
+        .filter(|origin| origin == "null" || !agreed.contains(origin))
+        .collect();
+    others.sort();
+    others.dedup();
+    others
 }
 
 /// The saved site `page` pretends to be, if any (spec 14.5).
@@ -1007,7 +1048,7 @@ mod tests {
                 &bridge,
                 "p1",
                 &format!(
-                    r#"{{"op":"fill_card","url":"{url}","vault":"{}","item":"{}"}}"#,
+                    r#"{{"op":"fill_card","url":"{url}","frames":["{url}"],"vault":"{}","item":"{}"}}"#,
                     login["vault"].as_str().unwrap_or_default(),
                     login["item"].as_str().unwrap_or_default()
                 ),
@@ -1016,6 +1057,44 @@ mod tests {
         assert_eq!(card_on("http://shop.example.com/")["error"], "insecure");
         // A login is not a card.
         assert_eq!(card_on("https://shop.example.com/")["error"], "not_found");
+        // A payment company's frame is named first, and filled only once
+        // agreed to; an insecure one never is.
+        let card_in = |frame: &str, agreed: &str| {
+            ask(
+                &state,
+                &bridge,
+                "p1",
+                &format!(
+                    r#"{{"op":"fill_card","url":"https://shop.example.com/","frames":["https://pay.example.com/x","{frame}"],"agreed":[{agreed}],"vault":"{}","item":"{}"}}"#,
+                    login["vault"].as_str().unwrap_or_default(),
+                    login["item"].as_str().unwrap_or_default()
+                ),
+            )
+        };
+        let asked = card_in("https://pay.example.net/form?x=1", "");
+        assert_eq!(asked["error"], "other_sites");
+        assert_eq!(
+            asked["sites"],
+            serde_json::json!(["https://pay.example.net"])
+        );
+        assert_eq!(
+            card_in(
+                "https://pay.example.net/form",
+                r#""https://ads.example.org""#
+            )["error"],
+            "other_sites"
+        );
+        assert_eq!(
+            card_in(
+                "https://pay.example.net/form",
+                r#""https://pay.example.net""#
+            )["error"],
+            "not_found"
+        );
+        assert_eq!(
+            card_in("http://pay.example.net/form", r#""http://pay.example.net""#)["error"],
+            "insecure"
+        );
         // An offer is used once.
         let again = ask(
             &state,

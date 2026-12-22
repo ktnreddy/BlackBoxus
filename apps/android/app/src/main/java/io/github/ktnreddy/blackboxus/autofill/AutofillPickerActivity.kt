@@ -36,6 +36,7 @@ import io.github.ktnreddy.blackboxus.core.AppStatus
 import io.github.ktnreddy.blackboxus.core.Core
 import io.github.ktnreddy.blackboxus.core.CoreException
 import io.github.ktnreddy.blackboxus.core.errorMessage
+import io.github.ktnreddy.blackboxus.hideOverlays
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -82,6 +83,7 @@ class AutofillPickerActivity : FragmentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    hideOverlays()
     // Keeps the list out of screenshots and the recent-apps preview.
     window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
     setResult(RESULT_CANCELED)

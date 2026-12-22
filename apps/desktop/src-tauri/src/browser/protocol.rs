@@ -128,6 +128,11 @@ pub enum Request {
     FillCard {
         /// The page's address.
         url: String,
+        /// The addresses of the frames to fill, the page's own included.
+        frames: Vec<String>,
+        /// The other sites among them the user agreed to fill.
+        #[serde(default)]
+        agreed: Vec<String>,
         /// Vault ID, base64url.
         vault: String,
         /// Item ID, base64url.
@@ -137,6 +142,13 @@ pub enum Request {
     Addresses,
     /// One address's details, by part (name, street, city…).
     FillAddress {
+        /// The page's address.
+        url: String,
+        /// As in `FillCard`.
+        frames: Vec<String>,
+        /// As in `FillCard`.
+        #[serde(default)]
+        agreed: Vec<String>,
         /// Vault ID, base64url.
         vault: String,
         /// Item ID, base64url.

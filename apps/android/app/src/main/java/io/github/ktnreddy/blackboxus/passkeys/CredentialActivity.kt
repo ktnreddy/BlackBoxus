@@ -70,6 +70,7 @@ import io.github.ktnreddy.blackboxus.core.Core
 import io.github.ktnreddy.blackboxus.core.CoreException
 import io.github.ktnreddy.blackboxus.core.VaultSummary
 import io.github.ktnreddy.blackboxus.core.errorMessage
+import io.github.ktnreddy.blackboxus.hideOverlays
 import io.github.ktnreddy.blackboxus.ui.BigButton
 import io.github.ktnreddy.blackboxus.ui.BlackBoxusTheme
 import io.github.ktnreddy.blackboxus.ui.ButtonKind
@@ -125,6 +126,7 @@ open class CredentialActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hideOverlays()
         // Nothing here may appear in screenshots or the recent-apps list.
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         // A passkey upgrade shows nothing: it's made, or quietly not.

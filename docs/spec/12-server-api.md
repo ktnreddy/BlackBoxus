@@ -65,6 +65,10 @@ The server MUST apply at least these limits, per window of 15 minutes:
 | `feedback` | 5 per client IP address per hour, and 500 a day from everyone together |
 | Everything else | 600 per session |
 
+A client IP address is an IPv4 address, or the /64 network of an IPv6 address, since one connection is given a whole /64.
+
+Anyone who knows an email address can use up its limits. So an app that is refused with `rate_limited` while unlocking opens the copy kept on the device instead, as without a connection, and signs in again later.
+
 Limits per email address apply equally to addresses without an account, so they do not reveal which addresses exist.
 
 ## 12.6 Endpoints without a session
