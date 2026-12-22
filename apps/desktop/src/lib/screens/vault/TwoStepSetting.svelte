@@ -180,7 +180,7 @@
       <PasswordField id="two-step-confirm" label="Master password" bind:value={password} disabled={busy} />
       {#if error}<p class="note" role="alert"><Icon name="alert" />{error}</p>{/if}
       <div class="row">
-        <button type="submit" class="btn" class:ghost={step === "renew"} class:danger={step === "off"} disabled={busy || !password}>
+        <button type="submit" class={["btn", { ghost: step === "renew", danger: step === "off" }]} disabled={busy || !password}>
           {#if busy}Checking…{:else if step === "off"}Turn off two-step login{:else}Make new backup codes{/if}
         </button>
         <button type="button" class="btn ghost" disabled={busy} onclick={close}>Cancel</button>

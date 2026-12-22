@@ -28,7 +28,7 @@
   } = $props();
 </script>
 
-<div class="m-page" class:pg-form={form}>
+<div class={["m-page", { "pg-form": form }]}>
   <header class="pg-head">
     <button type="button" class="pg-back" aria-label={backLabel} onclick={back}>
       <Icon name="back" size={22} />
@@ -38,7 +38,7 @@
     {#if action}{@render action()}{/if}
   </header>
   <main class="pg-main m-scroll">
-    <h1 class="pg-title" class:pg-tight={tight} class:pg-small={small}>{title}</h1>
+    <h1 class={["pg-title", { "pg-tight": tight, "pg-small": small }]}>{title}</h1>
     {@render children()}
   </main>
   {#if footer}

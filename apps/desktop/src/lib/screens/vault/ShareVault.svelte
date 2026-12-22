@@ -240,9 +240,7 @@
                 </select>
                 <button
                   type="button"
-                  class="btn sm"
-                  class:ghost={confirming !== m.sharing_id}
-                  class:danger={confirming === m.sharing_id}
+                  class={["btn sm", { ghost: confirming !== m.sharing_id, danger: confirming === m.sharing_id }]}
                   disabled={busy}
                   onclick={() => remove(m)}
                   onblur={() => (confirming = null)}
@@ -254,9 +252,7 @@
               {#if m.you && members.some((o) => !o.you && o.role === "owner")}
                 <button
                   type="button"
-                  class="btn sm"
-                  class:ghost={confirming !== m.sharing_id}
-                  class:danger={confirming === m.sharing_id}
+                  class={["btn sm", { ghost: confirming !== m.sharing_id, danger: confirming === m.sharing_id }]}
                   disabled={busy}
                   onclick={() => leave(m)}
                   onblur={() => (confirming = null)}

@@ -509,8 +509,7 @@
     {#each TABS as t (t.id)}
       <button
         type="button"
-        class="tab"
-        class:on={tab === t.id}
+        class={["tab", { on: tab === t.id }]}
         aria-current={tab === t.id ? "page" : undefined}
         onclick={() => (tab = t.id)}
       >
@@ -521,7 +520,7 @@
 </div>
 
 {#if page?.kind === "item" && vault}
-  {@const summary = items.find((i) => i.id === (page?.kind === "item" ? page.id : ""))}
+  {const summary = $derived(items.find((i) => i.id === (page?.kind === "item" ? page.id : "")))}
   <ItemPage
     vault={vault.id}
     vaultName={vault.name}
@@ -582,7 +581,7 @@
   <Sheet label="Switch vault">
     <h2 class="sh-title">Your vaults</h2>
     {#each vaults as v (v.id)}
-      <button type="button" class="vrow" class:current={v.id === vaultId} onclick={() => chooseVault(v.id)}>
+      <button type="button" class={["vrow", { current: v.id === vaultId }]} onclick={() => chooseVault(v.id)}>
         <span class="vbadge {tint(v.name)}">{v.name[0]?.toUpperCase() ?? "?"}</span>
         <span class="vtext">
           <span class="vname">{v.name}</span>
@@ -620,7 +619,7 @@
     </div>
   </Sheet>
 {:else if sheet?.kind === "item"}
-  {@const it = sheet.item}
+  {const it = $derived(sheet.item)}
   <Sheet label={`${it.title} actions`} gap={4} actions>
     <div class="ihead">
       <span class="ibadge {tint(it.title)}">
@@ -654,7 +653,7 @@
       </button>
     {:else if writable}
       <button type="button" class="act" onclick={() => mark(it, it.favorite ? "unfavorite" : "favorite")} disabled={marking}>
-        <span class="aic" class:accent={it.favorite}><Icon name="star" size={22} weight={1.8} /></span>{it.favorite ? "Remove from favourites" : "Add to favourites"}
+        <span class={["aic", { accent: it.favorite }]}><Icon name="star" size={22} weight={1.8} /></span>{it.favorite ? "Remove from favourites" : "Add to favourites"}
       </button>
       <button type="button" class="act" onclick={() => editFromSheet(it)}>
         <span class="aic"><Icon name="edit" size={22} weight={1.8} /></span>Edit
@@ -676,7 +675,7 @@
 {/if}
 
 {#if toast}
-  <div class="toast" class:low={page !== null} role="status"><Icon name="check" size={18} />{toast}</div>
+  <div class={["toast", { low: page !== null }]} role="status"><Icon name="check" size={18} />{toast}</div>
 {/if}
 
 <style>

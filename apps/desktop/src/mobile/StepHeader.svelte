@@ -14,7 +14,7 @@
     {/if}
   </div>
   <div class="sh-segs" role="progressbar" aria-label="Sign-up progress" aria-valuemin={1} aria-valuemax={4} aria-valuenow={step}>
-    {#each [1, 2, 3, 4] as n (n)}<span class:on={n <= step}></span>{/each}
+    {#each [1, 2, 3, 4] as n (n)}<span class={{ on: n <= step }}></span>{/each}
   </div>
 </header>
 

@@ -79,14 +79,13 @@
     <p class="note" role="alert"><Icon name="alert" />{error}</p>
   {/if}
 
-  <div class="layout" class:picked={selected !== null}>
+  <div class={["layout", { picked: selected !== null }]}>
     <nav class="side" aria-label="Their vaults">
       <div class="small group">Their vaults</div>
       {#each vaults as v (v.id)}
         <button
           type="button"
-          class="side-item"
-          class:on={v.id === vaultId}
+          class={["side-item", { on: v.id === vaultId }]}
           aria-current={v.id === vaultId ? "page" : undefined}
           onclick={() => (vaultId = v.id)}
         >
@@ -102,8 +101,7 @@
       {#each items as it (it.id)}
         <button
           type="button"
-          class="row"
-          class:on={it.id === selected}
+          class={["row", { on: it.id === selected }]}
           onclick={() => (selected = it.id)}
         >
           <span class="avatar" aria-hidden="true">{it.title.slice(0, 1).toUpperCase()}</span>

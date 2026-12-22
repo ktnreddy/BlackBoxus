@@ -4,6 +4,6 @@
   "license": "AGPL-3.0-or-later",
   "description": "Deployment tooling for the BlackBoxus server",
   "devDependencies": {
-    "wrangler": "4.173.1"
+    "wrangler": "4.176.2"
   }
 }

@@ -159,8 +159,7 @@
     </button>
     <button
       type="button"
-      class="lock sync"
-      class:spinning={syncing}
+      class={["lock sync", { spinning: syncing }]}
       aria-label={syncing ? "Syncing" : "Sync now"}
       disabled={syncing}
       onclick={onsync}
@@ -182,7 +181,7 @@
     />
   </label>
   <div class="picks">
-    <label class="pick show" class:on={filter !== "all"}>
+    <label class={["pick show", { on: filter !== "all" }]}>
       <span class="sr">Show</span>
       <span class="pv">{filters.find((f) => f.id === filter)?.label ?? "All items"}</span>
       <Icon name="down" size={16} />
@@ -302,7 +301,7 @@
           <span class="sub">{item.subtitle}{item.has_code ? " · one-time code on" : ""}</span>
         </span>
         {#if item.pending}
-          <span class="pend" class:bad={item.pending === "conflict"}>
+          <span class={["pend", { bad: item.pending === "conflict" }]}>
             <Icon name={item.pending === "conflict" ? "alert" : "clock"} size={13} weight={2.2} />
             {item.pending === "new" ? "New" : item.pending === "edited" ? "Edited" : "Conflict"}
           </span>

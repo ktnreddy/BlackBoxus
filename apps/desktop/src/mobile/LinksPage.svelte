@@ -64,8 +64,7 @@
           </span>
           <button
             type="button"
-            class="dv-out"
-            class:sure={confirming === l.id}
+            class={["dv-out", { sure: confirming === l.id }]}
             disabled={busy}
             onclick={() => stop(l.id)}
             onblur={() => confirming === l.id && (confirming = null)}

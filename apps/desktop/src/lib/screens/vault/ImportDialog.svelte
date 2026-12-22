@@ -270,7 +270,7 @@
         Encrypting and saving {progress?.done ?? 0} of {progress?.total ?? total}…
       </p>
       <div class="bar" aria-hidden="true">
-        {#each Array.from({ length: 10 }, (_, n) => n) as n (n)}<span class:on={n < percent}
+        {#each Array.from({ length: 10 }, (_, n) => n) as n (n)}<span class={{ on: n < percent }}
           ></span>{/each}
       </div>
       {#if progress?.waiting_seconds}

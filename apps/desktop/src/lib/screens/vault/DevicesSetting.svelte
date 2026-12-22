@@ -86,9 +86,7 @@
           {#if !d.current}
             <button
               type="button"
-              class="btn sm"
-              class:ghost={confirming !== d.id}
-              class:danger={confirming === d.id}
+              class={["btn sm", { ghost: confirming !== d.id, danger: confirming === d.id }]}
               disabled={busy}
               onclick={() => signOut(d.id)}
               onblur={() => confirming === d.id && (confirming = null)}
@@ -102,9 +100,7 @@
     {#if others.length > 1}
       <button
         type="button"
-        class="btn sm start"
-        class:ghost={confirming !== "others"}
-        class:danger={confirming === "others"}
+        class={["btn sm start", { ghost: confirming !== "others", danger: confirming === "others" }]}
         disabled={busy}
         onclick={() => signOut("others")}
         onblur={() => confirming === "others" && (confirming = null)}

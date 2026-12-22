@@ -567,7 +567,7 @@
     {#if hasRecovery === null}
       <p class="m-small">Checking…</p>
     {:else}
-      <div class="m-note" class:warn={!hasRecovery}>
+      <div class={["m-note", { warn: !hasRecovery }]}>
         <Icon name={hasRecovery ? "check" : "alert"} size={22} />
         <span>
           {hasRecovery

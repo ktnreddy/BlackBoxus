@@ -60,7 +60,7 @@
     <p class="note" role="alert"><Icon name="alert" />{error}</p>
   {/if}
   <div class="row">
-    <span class="small count" class:over={length > MAX}>{length} / {MAX}</span>
+    <span class={["small count", { over: length > MAX }]}>{length} / {MAX}</span>
     <button
       type="button"
       class="btn sm"

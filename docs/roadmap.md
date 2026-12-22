@@ -96,7 +96,6 @@ new format instead of failing the vault).
 
 All done, except what's marked as moved below.
 
-
 - Android in Kotlin with Jetpack Compose, iPhone and iPad in SwiftUI,
   using the same Rust core for all encryption and sync
 - Passkeys (see `docs/design/passkeys.md`), fingerprint unlock inside the
@@ -139,11 +138,10 @@ All done, except what's marked as moved below.
   over the current one and keeps everyone's data
 - Toolchain: builds on Node 26 (the current long-term support version)
   with matching `@types/node`; the browser
-  extension on TypeScript 7; the desktop app on TypeScript 6, then 7 once
-  Svelte's type checker supports it (issue #11: it needs TypeScript 7.1,
-  still a release candidate); every open Dependabot update applied or
-  closed (jni 0.22 waits until the Android keyring store, which uses
-  0.21, moves to it)
+  extension and the desktop app on TypeScript 7 (the desktop's Svelte
+  files checked through Svelte's TypeScript 7 content mapper); every open
+  Dependabot update applied or closed (jni 0.22 waits until the Android
+  keyring store, which uses 0.21, moves to it)
 - Our own site instead of GitHub for people using the app: downloads
   through links on blackboxus.pages.dev (`/get/android` and so on) that
   forward to the release files, so they can move later without changing

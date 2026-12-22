@@ -23,7 +23,7 @@
   }
 </script>
 
-<label class="pick" class:disabled>
+<label class={["pick", { disabled }]}>
   <span class="pick-label">{label}</span>
   <span class="pick-value">{shown}<Icon name="down" size={16} /></span>
   <select aria-label={label} {disabled} onchange={pick}>

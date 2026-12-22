@@ -51,7 +51,7 @@
     bind:value={message}
     disabled={busy}
   ></textarea>
-  <p class="m-small fb-count" class:over={length > MAX}>{length} / {MAX}</p>
+  <p class={["m-small fb-count", { over: length > MAX }]}>{length} / {MAX}</p>
   {#if error}<p class="m-error" role="alert">{error}</p>{/if}
   <button type="button" class="m-btn" disabled={busy || length === 0 || length > MAX} onclick={send}>
     {busy ? "Sending…" : "Send"}

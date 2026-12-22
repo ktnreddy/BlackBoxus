@@ -107,7 +107,7 @@
 
   {#if view}
     {#if view.contact}
-      {@const c = view.contact}
+      {const c = $derived(view.contact)}
       <div class="tc-card">
         <div class="tc-who">
           <span class="tc-avatar">{c.sharing_id.split("-")[1]?.[0]?.toUpperCase() ?? "?"}</span>
@@ -180,7 +180,7 @@
               found = null;
               sharingId = "";
             }}>Doesn't match</button>
-            <button type="button" class="m-btn" class:off={!matched} aria-pressed={matched} onclick={() => (matched = true)}>
+            <button type="button" class={["m-btn", { off: !matched }]} aria-pressed={matched} onclick={() => (matched = true)}>
               {matched ? "Matched" : "It matches"}
             </button>
           </div>

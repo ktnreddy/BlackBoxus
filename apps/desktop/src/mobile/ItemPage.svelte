@@ -275,7 +275,7 @@
           <div class="crow">
             <div class="ctext">
               <span class="lbl">{label(f)}</span>
-              <span class="cval" class:mono={MONO.has(f.kind)}>
+              <span class={["cval", { mono: MONO.has(f.kind) }]}>
                 {#if f.concealed}{i in revealed ? revealed[i] : f.kind === "card_number" ? `•••• •••• •••• ${last4}` : "•••"}{:else}{f.value}{/if}
               </span>
             </div>
@@ -313,8 +313,8 @@
     </section>
     <main class="imain">
       {#if item.expires && item.trashed_ms === null}
-        {@const overdue = item.expires <= today()}
-        <p class="state" class:due={overdue}>
+        {const overdue = $derived(item.expires <= today())}
+        <p class={["state", { due: overdue }]}>
           {overdue ? "This password was due for a change on" : "Change this password by"}
           {day(new Date(`${item.expires}T00:00:00`).getTime())}.
         </p>
@@ -327,7 +327,7 @@
       {#if account.length > 0}
         <div class="box">
           {#each account as { f, i } (i)}
-            <div class="frow" class:pw={f.kind === "password"}>
+            <div class={["frow", { pw: f.kind === "password" }]}>
               <div class="ftext">
                 <span class="lbl">{label(f)}</span>
                 {#if f.concealed}
@@ -341,7 +341,7 @@
                   <Icon name={i in revealed ? "eyeOff" : "eye"} size={20} />
                 </button>
               {/if}
-              <button type="button" class="cp" class:accent={f.kind === "password"} aria-label={`Copy ${label(f)}`} onclick={() => copy(i, f.kind, f.concealed)}>
+              <button type="button" class={["cp", { accent: f.kind === "password" }]} aria-label={`Copy ${label(f)}`} onclick={() => copy(i, f.kind, f.concealed)}>
                 <Icon name="copy" size={20} />
               </button>
             </div>
@@ -446,8 +446,7 @@
               {#if writable && item.trashed_ms === null}
                 <button
                   type="button"
-                  class="fremove"
-                  class:sure={confirmRemoveFile === n}
+                  class={["fremove", { sure: confirmRemoveFile === n }]}
                   disabled={filing}
                   onclick={() => removeFile(n)}
                   onblur={() => confirmRemoveFile === n && (confirmRemoveFile = null)}

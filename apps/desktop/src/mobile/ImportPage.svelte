@@ -187,7 +187,7 @@
       <div class="m-row column">
         <span>{step === "done" ? "Finished" : "Importing…"} {progress?.done ?? 0} of {progress?.total ?? total}</span>
         <div class="bar" aria-hidden="true">
-          {#each Array.from({ length: 10 }, (_, n) => n) as n (n)}<span class:on={tenths > n}></span>{/each}
+          {#each Array.from({ length: 10 }, (_, n) => n) as n (n)}<span class={{ on: tenths > n }}></span>{/each}
         </div>
         {#if progress?.waiting_seconds}<span class="m-small">The server asked us to slow down. Carrying on in {progress.waiting_seconds}s.</span>{/if}
       </div>

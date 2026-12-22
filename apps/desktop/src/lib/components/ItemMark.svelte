@@ -26,10 +26,7 @@
 </script>
 
 <span
-  class="mark"
-  class:light={drawn?.tile === "light"}
-  class:dark={drawn?.tile === "dark"}
-  class:full={drawn?.tile === "full"}
+  class={["mark", { light: drawn?.tile === "light", dark: drawn?.tile === "dark", full: drawn?.tile === "full" }]}
   style:background={drawn?.tile === "full" ? (drawn.fill ?? "#fff") : undefined}
   style:width="{size}px"
   style:height="{size}px"
@@ -43,7 +40,7 @@
     {#if drawn.tile === "full"}
       <img class="whole" src={drawn.src} alt="" />
     {:else}
-      {@const side = Math.round(size * 0.62)}
+      {const side = $derived(Math.round(size * 0.62))}
       <img src={drawn.src} alt="" width={side} height={side} />
     {/if}
   {:else}

@@ -585,7 +585,7 @@
     </button>
   </StatusBar>
 {:else if newSignIns[0]}
-  {@const newest = newSignIns[0]}
+  {const newest = $derived(newSignIns[0])}
   <StatusBar icon="alert" tone="danger">
     Your account was signed in on a new device: {newest.label},
     {new Date(newest.signed_in_ms).toLocaleString(undefined, {
@@ -614,7 +614,7 @@
   </StatusBar>
 {/if}
 
-<div class="layout" class:narrow data-pane={pane}>
+<div class={["layout", { narrow }]} data-pane={pane}>
   {#if narrow}
     <header class="topbar">
       {#if pane === "list"}
@@ -645,7 +645,7 @@
       <div class="toast" role="status"><Icon name="check" size={16} />{notice}</div>
     {/if}
   {/if}
-  <nav class="side" class:open={drawerOpen} aria-label="Vaults" inert={narrow && !drawerOpen}>
+  <nav class={["side", { open: drawerOpen }]} aria-label="Vaults" inert={narrow && !drawerOpen}>
     <div class="brand"><Logo /></div>
     <div class="group-row">
       <span class="small group">Vaults</span>
@@ -689,13 +689,12 @@
     {#each vaults as v (v.id)}
       <button
         type="button"
-        class="side-item"
-        class:on={v.id === vaultId}
+        class={["side-item", { on: v.id === vaultId }]}
         aria-current={v.id === vaultId ? "page" : undefined}
         onclick={() => chooseVault(v.id)}
       >
         <span class="side-name">
-          <span class="dot" class:on={v.id === vaultId}></span>
+          <span class={["dot", { on: v.id === vaultId }]}></span>
           <span class="vault-name">{v.name}</span>
           {#if v.shared}<span class="shared" title="Shared"><Icon name="users" size={13} /></span>{/if}
         </span>
@@ -707,8 +706,7 @@
     {#each FILTERS as [value, text, icon] (value)}
       <button
         type="button"
-        class="side-item plain"
-        class:on={filter === value}
+        class={["side-item plain", { on: filter === value }]}
         aria-pressed={filter === value}
         onclick={() => {
           chose();
@@ -723,8 +721,7 @@
       {#if count > 0 || filter === value}
         <button
           type="button"
-          class="side-item plain"
-          class:on={filter === value}
+          class={["side-item plain", { on: filter === value }]}
           aria-pressed={filter === value}
           onclick={() => {
             chose();
@@ -743,8 +740,7 @@
       {#each allTags as tag (tag)}
         <button
           type="button"
-          class="side-item plain"
-          class:on={filter === `#${tag}`}
+          class={["side-item plain", { on: filter === `#${tag}` }]}
           aria-pressed={filter === `#${tag}`}
           onclick={() => {
             chose();
@@ -811,8 +807,7 @@
     </button>
     <div class="side-bottom">
     <div
-      class="sync-line small"
-      class:warn={offline || !!syncError}
+      class={["sync-line small", { warn: offline || !!syncError }]}
       role="status"
       title={syncError || undefined}
     >
@@ -938,9 +933,7 @@
         {#if vault?.writable && trashedCount > 0}
           <button
             type="button"
-            class="btn sm"
-            class:ghost={!confirmEmpty}
-            class:danger={confirmEmpty}
+            class={["btn sm", { ghost: !confirmEmpty, danger: confirmEmpty }]}
             onclick={clearTrash}
             onblur={() => (confirmEmpty = false)}
           >
@@ -958,8 +951,7 @@
         <li>
           <button
             type="button"
-            class="item"
-            class:on={i.id === selected && editing === null}
+            class={["item", { on: i.id === selected && editing === null }]}
             onclick={() => {
               selected = i.id;
               editing = null;
@@ -976,7 +968,7 @@
               <span class="small item-sub">{i.subtitle}</span>
             </span>
             {#if i.pending}
-              <span class="pending" class:bad={i.pending === "conflict"}>
+              <span class={["pending", { bad: i.pending === "conflict" }]}>
                 {i.pending === "new" ? "New" : i.pending === "edited" ? "Edited" : "Conflict"}
               </span>
             {/if}
@@ -1098,7 +1090,7 @@
 {/if}
 
 {#if deletingVault && vault}
-  {@const name = vault.name}
+  {const name = $derived(vault.name)}
   <DeleteVaultDialog
     {vault}
     onclose={() => (deletingVault = false)}

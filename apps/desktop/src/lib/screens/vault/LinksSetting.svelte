@@ -71,9 +71,7 @@
           </span>
           <button
             type="button"
-            class="btn sm"
-            class:ghost={confirming !== l.id}
-            class:danger={confirming === l.id}
+            class={["btn sm", { ghost: confirming !== l.id, danger: confirming === l.id }]}
             disabled={busy}
             onclick={() => stop(l.id)}
             onblur={() => confirming === l.id && (confirming = null)}

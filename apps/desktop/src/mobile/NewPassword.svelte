@@ -81,7 +81,7 @@
       aria-valuetext={rating.label}
     >
       <div class="np-bars">
-        {#each [1, 2, 3, 4] as n (n)}<span class:on={rating.score >= n}></span>{/each}
+        {#each [1, 2, 3, 4] as n (n)}<span class={{ on: rating.score >= n }}></span>{/each}
       </div>
       <span class="np-what">{size === "pw" && rating.guess_time ? `${rating.label} · would take ${rating.guess_time} to guess` : rating.label}</span>
     </div>
@@ -94,7 +94,7 @@
     <PasswordInput id="new-password" {label} {size} mono={size === "pw"} bind:value={password} autocomplete="new-password" {disabled} />
     {#if size === "big"}{@render meter()}{/if}
   </div>
-  <div class="np-block" class:again={size === "big"}>
+  <div class={["np-block", { again: size === "big" }]}>
     <PasswordInput
       id="confirm-password"
       label="Type it again"

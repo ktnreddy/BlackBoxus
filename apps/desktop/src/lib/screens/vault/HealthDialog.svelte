@@ -101,7 +101,7 @@
     </div>
 
     <div class="summary">
-      <span class="score" class:dim={!health}>{health?.score ?? "–"}</span>
+      <span class={["score", { dim: !health }]}>{health?.score ?? "–"}</span>
       <span class="text">
         <span class="verdict">{checking && !health ? "Checking…" : verdict}</span>
         {#if health}
@@ -121,7 +121,7 @@
     <div class="tabs" role="tablist" aria-label="Kind">
       {#each KINDS.filter((k) => k.id !== "due" || count("due") > 0 || kind === "due") as k (k.id)}
         <button type="button" role="tab" class="tab" aria-selected={kind === k.id} onclick={() => (kind = k.id)}>
-          {k.title}<span class="n" class:bad={k.id === "leaked" && count(k.id) > 0}>{count(k.id)}</span>
+          {k.title}<span class={["n", { bad: k.id === "leaked" && count(k.id) > 0 }]}>{count(k.id)}</span>
         </button>
       {/each}
     </div>

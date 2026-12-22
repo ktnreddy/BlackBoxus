@@ -126,7 +126,7 @@
     {#if result}
       <div class="strength">
         <div class="bar" aria-hidden="true">
-          {#each Array.from({ length: 10 }, (_, n) => n) as n (n)}<span class:on={n < meter}></span>{/each}
+          {#each Array.from({ length: 10 }, (_, n) => n) as n (n)}<span class={{ on: n < meter }}></span>{/each}
         </div>
         <span class="small"><span class="hi-label">{result.label}</span> · about {result.bits} bits</span>
       </div>

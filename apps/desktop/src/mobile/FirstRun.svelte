@@ -229,11 +229,11 @@
     <main class="m-fl-main">
       <h1 class="m-fl-title">Forgot your master password?</h1>
       <p class="m-fl-lede gap6">Nobody can reset it for you, but there are two ways back in if you set them up.</p>
-      <button type="button" class="rc-choice" class:on={!byContact} aria-pressed={!byContact} onclick={() => (byContact = false)}>
+      <button type="button" class={["rc-choice", { on: !byContact }]} aria-pressed={!byContact} onclick={() => (byContact = false)}>
         <span class="rc-ic"><Icon name="key" size={24} /></span>
         <span class="rc-text"><span class="rc-main">Use my recovery key</span><span class="rc-sub">Works straight away</span></span>
       </button>
-      <button type="button" class="rc-choice" class:on={byContact} aria-pressed={byContact} onclick={() => (byContact = true)}>
+      <button type="button" class={["rc-choice", { on: byContact }]} aria-pressed={byContact} onclick={() => (byContact = true)}>
         <span class="rc-ic"><Icon name="users" size={24} /></span>
         <span class="rc-text"><span class="rc-main">Ask my trusted contact</span><span class="rc-sub">They can read your vaults after the waiting period you chose</span></span>
       </button>
@@ -251,7 +251,7 @@
             </span>
           </label>
         {/if}
-        <div class="m-fl-field" class:rc-gap={emailOk}>
+        <div class={["m-fl-field", { "rc-gap": emailOk }]}>
           <label class="m-fl-label" for="rc-key">Recovery key</label>
           <span class="m-field area">
             <textarea id="rc-key" rows="3" bind:value={recoveryKey} placeholder="Type the words or characters from your recovery key" spellcheck="false" autocapitalize="characters"></textarea>

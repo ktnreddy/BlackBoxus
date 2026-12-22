@@ -72,7 +72,7 @@
     <ul class="dv-list">
       {#each devices as d (d.id)}
         <li class="dv-row">
-          <span class="dv-icon" class:here={d.current}><Icon name={d.read_only ? "users" : "shield"} size={20} /></span>
+          <span class={["dv-icon", { here: d.current }]}><Icon name={d.read_only ? "users" : "shield"} size={20} /></span>
           <span class="dv-text">
             <span class="dv-name">{deviceName(d)}</span>
             <span class="dv-sub">
@@ -85,8 +85,7 @@
           {#if !d.current}
             <button
               type="button"
-              class="dv-out"
-              class:sure={confirming === d.id}
+              class={["dv-out", { sure: confirming === d.id }]}
               disabled={busy}
               onclick={() => signOut(d.id)}
               onblur={() => confirming === d.id && (confirming = null)}

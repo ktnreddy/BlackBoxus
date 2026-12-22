@@ -15,7 +15,7 @@
 
 <div class="layer">
   <button type="button" class="scrim" aria-label="Close" onclick={back}></button>
-  <div class="sheet" class:tight={gap === 4} class:actions role="dialog" aria-modal="true" aria-label={label}>
+  <div class={["sheet", { tight: gap === 4, actions }]} role="dialog" aria-modal="true" aria-label={label}>
     <span class="grab" aria-hidden="true"></span>
     {@render children()}
   </div>

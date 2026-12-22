@@ -55,7 +55,7 @@
       <ul class="list">
         {#each entries as e, i (i)}
           <li>
-            <span class="what" class:bad={e.outcome === "wrong_password" || e.outcome === "wrong_code"}>
+            <span class={["what", { bad: e.outcome === "wrong_password" || e.outcome === "wrong_code" }]}>
               {OUTCOMES[e.outcome] ?? e.outcome}
             </span>
             <span class="small">{e.device || "Unknown app"} · {when(e.at_ms)}</span>

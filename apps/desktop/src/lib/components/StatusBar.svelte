@@ -17,9 +17,7 @@
 </script>
 
 <div
-  class="bar"
-  class:quiet={tone === "quiet"}
-  class:danger={tone === "danger"}
+  class={["bar", { quiet: tone === "quiet", danger: tone === "danger" }]}
   role={tone === "danger" ? "alert" : "status"}
 >
   <Icon name={icon} size={15} />

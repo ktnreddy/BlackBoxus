@@ -162,7 +162,7 @@
         </p>
 
         {#if view.contact && !adding}
-          {@const c = view.contact}
+          {const c = $derived(view.contact)}
           <div class="grant">
             <div class="who">
               <span class="mono selectable">{c.sharing_id}</span>

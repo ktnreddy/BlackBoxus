@@ -109,7 +109,7 @@
     {#if current}
       <div class="versions" role="radiogroup" aria-label="Version to keep">
         {#each [true, false] as mine (mine)}
-          {@const v = mine ? current.mine : current.theirs}
+          {const v = $derived(mine ? current.mine : current.theirs)}
           <button
             type="button"
             role="radio"
@@ -129,7 +129,7 @@
                 <span class="value">Deleted</span>
               {:else}
                 {#each v.fields as f (f.index)}
-                  {@const key = `${mine ? "mine" : "theirs"}:${f.index}`}
+                  {const key = $derived(`${mine ? "mine" : "theirs"}:${f.index}`)}
                   <span class="f">
                     <span class="small">{f.label || LABELS[f.kind] || "Field"}</span>
                     {#if f.concealed}

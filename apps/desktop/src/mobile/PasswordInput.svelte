@@ -28,7 +28,7 @@
   <div class="m-field {size === 'plain' ? '' : size}">
     <input
       {id}
-      class:mono
+      class={{ mono }}
       type={shown ? "text" : "password"}
       bind:value
       {autocomplete}

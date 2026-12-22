@@ -327,8 +327,7 @@
       <div class="head-actions">
         <button
           type="button"
-          class="icon-btn"
-          class:starred={item.favorite}
+          class={["icon-btn", { starred: item.favorite }]}
           aria-label={item.favorite ? "Remove from favourites" : "Add to favourites"}
           aria-pressed={item.favorite}
           title={item.favorite ? "Remove from favourites" : "Add to favourites"}
@@ -359,8 +358,8 @@
   {/if}
 
   {#if item.expires && item.trashed_ms === null}
-    {@const overdue = item.expires <= today()}
-    <p class="note state" class:warn={overdue} role="status">
+    {const overdue = $derived(item.expires <= today())}
+    <p class={["note state", { warn: overdue }]} role="status">
       <Icon name="history" size={16} />{overdue ? "This password was due for a change on" : "Change this password by"}
       {day(new Date(`${item.expires}T00:00:00`).getTime())}.
     </p>
@@ -528,9 +527,7 @@
               {#if writable && item.trashed_ms === null}
                 <button
                   type="button"
-                  class="btn sm"
-                  class:ghost={confirmRemoveFile !== n}
-                  class:danger={confirmRemoveFile === n}
+                  class={["btn sm", { ghost: confirmRemoveFile !== n, danger: confirmRemoveFile === n }]}
                   disabled={filing}
                   onclick={() => removeFile(n)}
                   onblur={() => confirmRemoveFile === n && (confirmRemoveFile = null)}
@@ -561,9 +558,7 @@
         </button>
         <button
           type="button"
-          class="btn sm"
-          class:ghost={!confirmDelete}
-          class:danger={confirmDelete}
+          class={["btn sm", { ghost: !confirmDelete, danger: confirmDelete }]}
           disabled={deleting}
           onclick={remove}
           onblur={() => (confirmDelete = false)}

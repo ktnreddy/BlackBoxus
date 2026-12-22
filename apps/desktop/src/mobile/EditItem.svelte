@@ -235,7 +235,7 @@
   {#if !existing}
     <div class="types" role="radiogroup" aria-label="Item type">
       {#each TYPES as t (t.id)}
-        <button type="button" role="radio" class="type" class:on={type === t.id} aria-checked={type === t.id} onclick={() => (type = t.id)}>{t.label}</button>
+        <button type="button" role="radio" class={["type", { on: type === t.id }]} aria-checked={type === t.id} onclick={() => (type = t.id)}>{t.label}</button>
       {/each}
     </div>
   {/if}
@@ -266,9 +266,9 @@
             </button>
           </div>
           {#if rating}
-            <div class="meter" class:good={rating.score >= 4} class:weak={rating.score <= 1}>
+            <div class={["meter", { good: rating.score >= 4, weak: rating.score <= 1 }]}>
               <div class="bars" aria-hidden="true">
-                {#each [1, 2, 3, 4] as n (n)}<span class:on={rating.score >= n}></span>{/each}
+                {#each [1, 2, 3, 4] as n (n)}<span class={{ on: rating.score >= n }}></span>{/each}
               </div>
               <span class="what">{rating.label}</span>
             </div>
@@ -370,8 +370,7 @@
         {:else}
           <div class="wrap">
             <input
-              class="pin"
-              class:plainfont={x.kind !== "concealed"}
+              class={["pin", { plainfont: x.kind !== "concealed" }]}
               type={x.kind === "concealed" || x.kind === "password" || x.kind === "card_number" || x.kind === "card_code" || x.kind === "totp" ? (shown[`x${j}`] ? "text" : "password") : "text"}
               bind:value={x.value}
               disabled={busy || loading}
@@ -478,8 +477,7 @@
     {#each writable as v (v.id)}
       <button
         type="button"
-        class="vrow"
-        class:current={v.id === target.id}
+        class={["vrow", { current: v.id === target.id }]}
         onclick={() => {
           target = v;
           back();

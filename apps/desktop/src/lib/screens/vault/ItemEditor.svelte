@@ -185,7 +185,7 @@
           <div class="field">
             <input
               id={`item-${spec.kind}`}
-              class:mono={spec.concealed && shown[spec.kind]}
+              class={{ mono: spec.concealed && shown[spec.kind] }}
               type={spec.concealed && !shown[spec.kind] ? "password" : "text"}
               bind:value={values[spec.kind]}
               placeholder={spec.placeholder ?? ""}
@@ -255,7 +255,7 @@
 </form>
 
 {#if generating}
-  {@const kind = generating}
+  {const kind = $derived(generating)}
   <GeneratorDialog
     onuse={(password) => useGenerated(kind, password)}
     onclose={() => (generating = null)}

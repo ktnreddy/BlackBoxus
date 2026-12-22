@@ -146,14 +146,14 @@
 
   <div class="sc-group">
     {#each KINDS.filter((k) => k.id !== "due" || count("due") > 0) as k (k.id)}
-      {@const n = count(k.id)}
+      {const n = $derived(count(k.id))}
       <button type="button" class="sc-row" onclick={() => show(k.id)} disabled={n === 0}>
         <span class="sc-icon {k.tone}"><Icon name={k.icon} size={21} weight={1.8} /></span>
         <span class="sc-grow">
           <span class="sc-title">{k.title}</span>
           <span class="sc-desc">{desc(k.id, n)}</span>
         </span>
-        <span class="sc-count {k.tone}" class:zero={n === 0}>{n}</span>
+        <span class={[`sc-count ${k.tone}`, { zero: n === 0 }]}>{n}</span>
       </button>
     {/each}
   </div>
@@ -180,8 +180,8 @@
 </div>
 
 {#if list && health}
-  {@const k = KINDS.find((x) => x.id === list)}
-  {@const found = list === "two_step" ? [] : health.findings.filter((f) => list && has(f, list))}
+  {const k = $derived(KINDS.find((x) => x.id === list))}
+  {const found = $derived(list === "two_step" ? [] : health.findings.filter((f) => list && has(f, list)))}
   <Page title={k?.title ?? ""} backLabel="Security">
     <p class="m-lede">
       {list === "two_step"

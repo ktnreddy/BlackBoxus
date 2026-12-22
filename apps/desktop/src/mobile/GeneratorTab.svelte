@@ -90,7 +90,7 @@
     {#if result}
       <div class="gn-meter {tone}">
         <div class="gn-bars" aria-hidden="true">
-          {#each [1, 2, 3, 4] as n (n)}<span class:on={score >= n}></span>{/each}
+          {#each [1, 2, 3, 4] as n (n)}<span class={{ on: score >= n }}></span>{/each}
         </div>
         <span class="gn-what">{result.label} · {kind === "passphrase" ? `${words} words` : `${length} characters`}</span>
       </div>
@@ -117,7 +117,7 @@
         <span>Separator</span>
         <div class="gn-seps" role="group" aria-label="Separator">
           {#each SEPARATORS as sep (sep.value)}
-            <button type="button" class="gn-sep" class:word={sep.value === " "} aria-label={sep.label} aria-pressed={separator === sep.value} onclick={() => (separator = sep.value)}>
+            <button type="button" class={["gn-sep", { word: sep.value === " " }]} aria-label={sep.label} aria-pressed={separator === sep.value} onclick={() => (separator = sep.value)}>
               {sep.text}
             </button>
           {/each}

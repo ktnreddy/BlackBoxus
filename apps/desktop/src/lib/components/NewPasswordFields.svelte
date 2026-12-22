@@ -84,10 +84,10 @@
         aria-valuetext={rating.label}
       >
         {#each [1, 2, 3, 4] as n (n)}
-          <span class:filled={rating.score >= n} class:weak={rating.score < 3}></span>
+          <span class={{ filled: rating.score >= n, weak: rating.score < 3 }}></span>
         {/each}
       </div>
-      <span class="meter-label" class:weak={rating.score < 3}>{rating.label}</span>
+      <span class={["meter-label", { weak: rating.score < 3 }]}>{rating.label}</span>
     </div>
     <div class="small hint">
       {rating.chars} of at least {rating.min_chars} characters

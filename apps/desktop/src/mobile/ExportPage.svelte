@@ -49,11 +49,11 @@
     or app.
   </p>
   <div class="ex-choice" role="radiogroup" aria-label="Format">
-    <button type="button" role="radio" aria-checked={format === "encrypted"} class:on={format === "encrypted"} onclick={() => (format = "encrypted")}>
+    <button type="button" role="radio" aria-checked={format === "encrypted"} class={{ on: format === "encrypted" }} onclick={() => (format = "encrypted")}>
       <span class="ex-main">Encrypted (.blackboxus) · recommended</span>
       <span class="ex-sub">Locked with an export password you choose now. Only BlackBoxus can open it.</span>
     </button>
-    <button type="button" role="radio" aria-checked={format === "csv"} class:on={format === "csv"} onclick={() => (format = "csv")}>
+    <button type="button" role="radio" aria-checked={format === "csv"} class={{ on: format === "csv" }} onclick={() => (format = "csv")}>
       <span class="ex-main">Plain CSV</span>
       <span class="ex-sub">For moving to another password manager. Not encrypted.</span>
     </button>

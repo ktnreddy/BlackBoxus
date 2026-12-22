@@ -281,8 +281,7 @@
       {#each shown as s (s.id)}
         <button
           type="button"
-          class="entry"
-          class:on={section === s.id}
+          class={["entry", { on: section === s.id }]}
           aria-current={section === s.id ? "page" : undefined}
           onclick={() => choose(s.id)}
         >
@@ -466,9 +465,7 @@
           />
           <button
             type="submit"
-            class="btn"
-            class:ghost={recoveryAction === "create"}
-            class:danger={recoveryAction === "remove"}
+            class={["btn", { ghost: recoveryAction === "create", danger: recoveryAction === "remove" }]}
             disabled={busy || !recoveryPassword}
           >
             {#if busy}Checking…{:else if recoveryAction === "create"}Make key{:else}Remove key{/if}
@@ -498,9 +495,7 @@
       </div>
       <button
         type="button"
-        class="btn sm start"
-        class:ghost={!confirmSignOut}
-        class:danger={confirmSignOut}
+        class={["btn sm start", { ghost: !confirmSignOut, danger: confirmSignOut }]}
         disabled={busy}
         onclick={doSignOut}
       >

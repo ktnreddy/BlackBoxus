@@ -6,13 +6,13 @@
 
 <ol class="steps">
   {#each steps as step, i (step.title)}
-    {@const n = i + 1}
+    {const n = $derived(i + 1)}
     <li aria-current={n === active ? "step" : undefined}>
-      <span class="num" class:on={n === active} class:done={n < active}>
+      <span class={["num", { on: n === active, done: n < active }]}>
         {#if n < active}<Icon name="check" size={15} />{:else}{n}{/if}
       </span>
       <div>
-        <div class="title" class:current={n === active}>{step.title}</div>
+        <div class={["title", { current: n === active }]}>{step.title}</div>
         <div class="small detail">{step.detail}</div>
       </div>
     </li>
