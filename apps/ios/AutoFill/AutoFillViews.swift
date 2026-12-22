@@ -120,6 +120,13 @@ private struct LoginList: View {
             if !model.error.isEmpty {
                 ErrorText(text: model.error).listRowBackground(Color.clear)
             }
+            if let like = model.lookalike, let site = model.siteName {
+                Section {
+                    Label("Careful: \(site) looks like \(like), where you have logins saved, but it isn't the same site. Fake sign-in pages work this way. Check the address before typing anything.", image: "alert")
+                        .font(.callout).foregroundStyle(Color.bbAccentSoft)
+                }
+                .listRowBackground(Color.bbPanel)
+            }
             if !model.passkeys.isEmpty && query.isEmpty {
                 Section {
                     ForEach(model.passkeys) { passkey in

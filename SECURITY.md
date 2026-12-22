@@ -4,7 +4,7 @@ BlackBoxus is a password manager, so security reports are our highest priority.
 
 ## Project status
 
-BlackBoxus is in early development and has **not** been independently audited. Until it has, it should not be used to store real credentials.
+BlackBoxus has **not** been independently audited yet. It is built and tested carefully, but until an outside firm has checked it, keep an encrypted export of your vaults as a backup.
 
 ## Reporting a vulnerability
 

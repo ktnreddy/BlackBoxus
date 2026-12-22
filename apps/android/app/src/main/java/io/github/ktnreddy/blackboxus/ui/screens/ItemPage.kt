@@ -11,8 +11,10 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,8 +64,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -81,20 +85,22 @@ import io.github.ktnreddy.blackboxus.core.TotpCode
 import io.github.ktnreddy.blackboxus.core.errorMessage
 import io.github.ktnreddy.blackboxus.ui.AppIcon
 import io.github.ktnreddy.blackboxus.ui.AppIconView
+import io.github.ktnreddy.blackboxus.ui.ButtonKind
 import io.github.ktnreddy.blackboxus.ui.Colors
 import io.github.ktnreddy.blackboxus.ui.DmMono
-import io.github.ktnreddy.blackboxus.ui.Palette
-import io.github.ktnreddy.blackboxus.ui.Type
 import io.github.ktnreddy.blackboxus.ui.LetterBadge
-import io.github.ktnreddy.blackboxus.ui.ButtonKind
+import io.github.ktnreddy.blackboxus.ui.Palette
 import io.github.ktnreddy.blackboxus.ui.SmallButton
+import io.github.ktnreddy.blackboxus.ui.Type
 import io.github.ktnreddy.blackboxus.ui.breakable
 import io.github.ktnreddy.blackboxus.ui.colouredSecret
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.time.LocalDate
 import java.util.Date
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal val FIELD_LABELS = mapOf(
     "username" to "Username",
@@ -764,7 +770,68 @@ private fun StateNote(text: String, due: Boolean = false) {
     )
 }
 
-/** `.code`: the one-time code with a ring counting down. */
+/**
+ * The time a code has left, as a safe's dial: one tick per part of the
+ * period, turning one step a second past the mark at the top. Ticks still
+ * to come are lit; the last five seconds turn red and beat gently.
+ */
+@Composable
+private fun CodeDial(code: TotpCode?) {
+    val period = code?.period?.coerceAtLeast(1) ?: 30
+    val left = code?.remaining?.coerceIn(0, period) ?: period
+    val gone = period - left
+    val ending = code != null && left <= 5
+    val pulse = rememberInfiniteTransition(label = "ending")
+    val beat by pulse.animateFloat(1f, 1.08f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "beat")
+    val lit by animateColorAsState(if (ending) Palette.danger else Palette.accent, tween(300), label = "lit")
+    // Each second clicks one step on; a new code spins the dial back.
+    val turn by animateFloatAsState(
+        -360f * gone / period,
+        if (gone == 0) tween(700) else spring(dampingRatio = 0.55f, stiffness = 500f),
+        label = "turn",
+    )
+    Box(
+        Modifier.size(64.dp).scale(if (ending) beat else 1f)
+            .semantics { contentDescription = "${code?.remaining ?: 0} seconds left" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(64.dp)) {
+            val u = size.width / 64f
+            fun tick(degrees: Float, outer: Float, inner: Float, color: Color, width: Float, cap: StrokeCap) {
+                val a = Math.toRadians(degrees - 90.0)
+                val d = Offset(cos(a).toFloat(), sin(a).toFloat())
+                drawLine(color, center + d * (outer * u), center + d * (inner * u), width * u, cap)
+            }
+            drawCircle(Palette.panel, radius = 31 * u)
+            drawCircle(Palette.bg, radius = 26.5f * u)
+            drawCircle(Palette.line, radius = 26.5f * u, style = Stroke(u))
+            rotate(turn) {
+                repeat(60) { tick(it * 6f, 30.5f, 27.5f, Palette.line, 0.9f, StrokeCap.Butt) }
+                val step = 360f / DIAL_TICKS
+                repeat(DIAL_TICKS) {
+                    val on = it * period >= gone * DIAL_TICKS
+                    tick(it * step + step / 2, 24.5f, 20f, if (on) lit else Palette.line, 1.7f, StrokeCap.Round)
+                }
+            }
+            val mark = Path().apply {
+                moveTo(center.x - 5 * u, -3 * u)
+                lineTo(center.x + 5 * u, -3 * u)
+                lineTo(center.x, 5 * u)
+                close()
+            }
+            drawPath(mark, lit)
+        }
+        Text(
+            code?.remaining?.toString() ?: "",
+            style = Type.body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (ending) Palette.danger else Palette.text),
+        )
+    }
+}
+
+/** Ticks around the dial: one a second for the usual 30-second codes. */
+private const val DIAL_TICKS = 30
+
+/** The one-time code, with a safe dial counting down beside it. */
 @Composable
 private fun CodeCard(code: TotpCode?, onCopy: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
@@ -773,31 +840,7 @@ private fun CodeCard(code: TotpCode?, onCopy: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        val ending = code != null && code.remaining <= 5
-        val pulse = rememberInfiniteTransition(label = "ending")
-        val beat by pulse.animateFloat(1f, 1.08f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "beat")
-        val ring by animateColorAsState(if (ending) Palette.danger else Palette.accent, tween(300), label = "ring")
-        Box(
-            Modifier.size(56.dp).scale(if (ending) beat else 1f)
-                .semantics { contentDescription = "${code?.remaining ?: 0} seconds left" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(Modifier.size(56.dp)) {
-                val stroke = 5.dp.toPx()
-                val r = 24.dp.toPx()
-                val topLeft = Offset(center.x - r, center.y - r)
-                drawCircle(Palette.line, radius = r, style = Stroke(stroke))
-                val left = if (code == null) 1f else code.remaining.toFloat() / code.period.coerceAtLeast(1)
-                drawArc(
-                    ring, startAngle = -90f, sweepAngle = 360f * left, useCenter = false,
-                    topLeft = topLeft, size = Size(r * 2, r * 2), style = Stroke(stroke, cap = StrokeCap.Round),
-                )
-            }
-            Text(
-                code?.remaining?.toString() ?: "",
-                style = Type.body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (ending) Palette.danger else Palette.text),
-            )
-        }
+        CodeDial(code)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("One-time code", style = Type.small)
             val shown = code?.code?.let { c -> if (c.length > 3) c.take(3) + " " + c.drop(3) else c } ?: ""

@@ -41,9 +41,11 @@ object SiteLogos {
                     DrawnLogo(it.asImageBitmap(), logo.tile != "dark", logo.tile == "full", logo.fill?.let(::hexColor))
                 }
             }
-        }.getOrNull()
-        synchronized(drawn) { drawn[name] = made }
-        made
+        }
+        // "No logo for this site" is kept; a failure isn't, so the next
+        // showing tries again instead of keeping the letter until a restart.
+        if (made.isSuccess) synchronized(drawn) { drawn[name] = made.getOrNull() }
+        made.getOrNull()
     }
 }
 

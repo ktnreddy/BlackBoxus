@@ -125,7 +125,7 @@ Reviewing the sections together found these problems, which are fixed in this ve
 - **Test vectors.** Every section with new cryptography publishes vectors that are checked by an independent implementation: Python with OpenSSL and libsodium, and the separate RustCrypto crates.
 - **Fuzzing.** The fuzz targets in `fuzz/` cover every parser that reads untrusted data: item content and envelopes, shares, grants, key bundles, tree heads, proofs, revision logs, enrolment transfers, OPAQUE messages in both directions, typed keys, the server's HTTP requests and the client's handling of server answers. One target starts from genuine signed or encrypted objects and checks that every modification is rejected. They run briefly after every push and for an hour each week with AddressSanitizer.
 - **Secret handling.** Keys are erased when dropped and compared in constant time (Section 1.6), and `Debug` output never shows them.
-- **Not yet done.** No independent security audit has taken place. BlackBoxus SHOULD NOT be used for real passwords until one has, and its findings are fixed and published.
+- **Not yet done.** No independent security audit has taken place. Until one has, and its findings are fixed and published, people using BlackBoxus SHOULD keep an encrypted export of their vaults as a backup, and the apps' documentation MUST say that no audit has been done.
 
 ## 13.9 Reporting vulnerabilities
 

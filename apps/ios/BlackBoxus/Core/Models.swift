@@ -305,7 +305,8 @@ struct AddressChoice: Codable, Hashable, Identifiable {
 
 /// The autofill answers: each holds its value, or an error word
 /// ("locked", "no_match", "not_found", "no_code").
-struct AutofillLogins: Codable { var logins: [AutofillLogin]?; var error: String? }
+/// `lookalike`: a site with saved logins that this page only looks like.
+struct AutofillLogins: Codable { var logins: [AutofillLogin]?; var lookalike: String?; var error: String? }
 struct AutofillIdentities: Codable { var identities: [AutofillIdentity]?; var error: String? }
 struct AutofillFill: Codable { var username: String?; var password: String?; var error: String? }
 struct AutofillCode: Codable { var code: String?; var remaining: Int?; var error: String? }

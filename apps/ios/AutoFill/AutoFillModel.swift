@@ -96,6 +96,8 @@ final class AutoFillModel: ObservableObject {
     /// The parts of the card or address chosen, in the order to show.
     @Published var parts: [(label: String, value: String, secret: Bool)] = []
     @Published var partsTitle = ""
+    /// A saved site this page only looks like, to warn about.
+    @Published var lookalike: String?
     /// Every login, not just this site's: the person chose to look further.
     @Published var showingAll = false
     @Published var busy = false
@@ -232,6 +234,8 @@ final class AutoFillModel: ObservableObject {
         do {
             let answer = try await Api.autofillLogins(page: showingAll ? nil : page)
             if answer.error == "locked" { phase = .locked; return }
+            // Kept while looking through all logins: that is when it matters.
+            if !showingAll { lookalike = answer.lookalike }
             logins = (answer.logins ?? []).filter { !wantsCodes || $0.hasCode }
             if case .passwords(_, let ask?) = mode, !showingAll {
                 let found = try await Api.autofillPasskeys(rp: ask.rp, request: ask.request)

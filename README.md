@@ -37,7 +37,7 @@ All cryptography lives in one Rust library, `vault-core`, shared by every app. T
 | Server | Rust on Cloudflare Workers, D1, Durable Objects | Cloudflare |
 | Website | Static site | Cloudflare Pages |
 | Desktop app | Tauri 2 + Svelte 5 + TypeScript | Windows, Linux and macOS |
-| Browser extension | TypeScript + WebAssembly | Firefox, Chrome |
+| Browser extension | TypeScript | Chrome, Edge, Brave and Firefox |
 | Android app | Kotlin + Jetpack Compose on the shared Rust core | Android 9 and later |
 | iPhone and iPad app | Swift and SwiftUI on the shared Rust core | iOS 26 and later (built and tested, not signed yet) |
 
