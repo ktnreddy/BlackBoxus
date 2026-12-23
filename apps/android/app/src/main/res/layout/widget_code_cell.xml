@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One account: its logo and name, and dots where a code never shows. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/cell"
+    style="@style/WidgetCell">
+
+    <ImageView
+        android:id="@+id/cell_logo"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:importantForAccessibility="no" />
+
+    <LinearLayout style="@style/WidgetNames">
+
+        <TextView
+            android:id="@+id/cell_name"
+            style="@style/WidgetName" />
+
+        <TextView
+            android:id="@+id/cell_dots"
+            style="@style/WidgetDots" />
+    </LinearLayout>
+</LinearLayout>

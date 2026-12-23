@@ -99,4 +99,33 @@
     <string name="transfer_give">Give everything</string>
     <string name="transfer_verify">Give your passwords to %1$s</string>
     <string name="transfer_failed">Something went wrong with the transfer. Try again from the other app.</string>
+
+    <!-- The countdown after copying -->
+    <string name="copied_channel">Clearing what you copied</string>
+    <string name="copied_title">Copied</string>
+    <string name="copied_text">BlackBoxus clears it from the clipboard when the time is up.</string>
+    <string name="copied_clear">Clear now</string>
+
+    <!-- The Quick Settings tile -->
+    <string name="tile_open">Open</string>
+    <string name="tile_locked">Locked</string>
+    <string name="tile_signed_out">Signed out</string>
+
+    <!-- The one-time codes widget -->
+    <string name="widget_codes">One-time codes</string>
+    <string name="widget_codes_about">Get a code in two touches. Shows names and logos, never a code.</string>
+    <string name="widget_choose">Tap to choose accounts</string>
+    <string name="widget_signed_out">Sign in to BlackBoxus first</string>
+    <string name="widget_get">Get the %1$s code</string>
+    <string name="widget_login">Login</string>
+    <string name="widget_gone">This login isn\'t in your vault any more, or has no one-time code. It\'s been taken off the widget.</string>
+    <string name="widget_verify">Get a one-time code</string>
+    <string name="widget_verify_sub">Confirm it\'s you</string>
+    <string name="widget_cancel">Cancel</string>
+    <string name="widget_copied">Copied. Clears %1$s.</string>
+    <string name="widget_copy_again">New code. Tap to copy it.</string>
+    <string name="widget_pick_title">Accounts on the widget</string>
+    <string name="widget_pick_note">Choose up to 4. Their website names and logos will show on your home screen, never a code or username.</string>
+    <string name="widget_pick_none">None of your logins has a one-time code yet. Add one by editing a login.</string>
+    <string name="widget_save">Save</string>
 </resources>

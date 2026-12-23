@@ -323,7 +323,7 @@ class ScreensTest {
         shot("17-settings") {
             SettingsTab(status, 1, {}, { _, _ -> }, {}, {}, emptyList(), false, System.currentTimeMillis(), false, {}, preview = true)
         }
-        for ((n, page) in listOf("a" to "Unlocking", "b" to "Autofill", "c" to "SignIn", "d" to "Account", "e" to "Data")) {
+        for ((n, page) in listOf("a" to "Unlocking", "b" to "Autofill", "c" to "SignIn", "d" to "Account", "e" to "Data", "f" to "Widgets")) {
             shot("17$n-settings-${page.lowercase()}") {
                 SettingsTab(status, 1, {}, { _, _ -> }, {}, {}, emptyList(), false, System.currentTimeMillis(), false, {}, preview = true, previewArea = page)
             }

@@ -3,7 +3,9 @@ package io.github.ktnreddy.blackboxus
 import android.app.Application
 import io.crates.keyring.Keyring
 import io.github.ktnreddy.blackboxus.core.AndroidPlatform
+import io.github.ktnreddy.blackboxus.core.Away
 import io.github.ktnreddy.blackboxus.core.Core
+import io.github.ktnreddy.blackboxus.widgets.CodesWidget
 
 /** Starts the shared Rust code once per process, before any screen. */
 class BlackBoxusApp : Application() {
@@ -24,5 +26,10 @@ class BlackBoxusApp : Application() {
         // The data folder the earlier app used: dataDir, not filesDir.
         started = Core.start(dataDir.path, platform)
         Core.started = started
+        if (started) {
+            registerActivityLifecycleCallbacks(
+                Away(this).apply { beforeLeaving = { CodesWidget.reconcile(this@BlackBoxusApp) } },
+            )
+        }
     }
 }

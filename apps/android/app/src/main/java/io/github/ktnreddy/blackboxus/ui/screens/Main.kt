@@ -353,7 +353,7 @@ fun Main(
                         if (pages.lastOrNull() !is Page.Edit) refreshItems()
                     }
                     "locked-away" -> runCatching { Api.status() }
-                        .onSuccess { onChange(it, "Locked because you left the app.") }
+                        .onSuccess { onChange(it, if (event.payload.contains("asked")) null else "Locked because you left the app.") }
                     "app-back" -> {
                         lastTouch = System.currentTimeMillis()
                         if (!syncing) sync()

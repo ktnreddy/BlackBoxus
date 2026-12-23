@@ -116,6 +116,15 @@ private fun Screens(events: kotlinx.coroutines.flow.Flow<io.github.ktnreddy.blac
     }
 
     val s = status
+    // The widget belongs to one account: signed out or switched, it empties.
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    LaunchedEffect(s?.accounts) {
+        if (s != null) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                io.github.ktnreddy.blackboxus.widgets.CodesWidget.reconcile(context)
+            }
+        }
+    }
     val screen = when {
         failed != null -> Screen.Failed(failed!!)
         s == null -> Screen.Loading

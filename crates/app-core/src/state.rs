@@ -482,13 +482,18 @@ impl AppState {
     /// Locks the vaults, erasing the keys from memory and any secret left
     /// on the clipboard.
     pub fn lock(&self) {
+        self.lock_keeping_copied();
+        self.clipboard.clear_now();
+    }
+
+    /// The same, but leaves what was last copied until its own time is up.
+    pub fn lock_keeping_copied(&self) {
         let session = {
             let mut inner = self.inner();
             inner.offline = false;
             inner.session.take()
         };
         drop(session);
-        self.clipboard.clear_now();
         self.remove_emergency_copies();
     }
 

@@ -80,8 +80,21 @@ the phone, with no Google Play services.
 | Filling logins | The browser extension | Android's autofill service, in browsers and other apps (below) |
 | One-time code setup | Paste the setup key | Paste it, or scan the site's QR code with the camera |
 
-Clearing the clipboard 30 seconds after a copy works as on the desktop,
-with one Android rule: apps can only read the clipboard while they are on
+Clearing the clipboard after its time (30 seconds unless changed) can't
+rely on a timer inside the app: Android 14 and later freezes an app about
+ten seconds after it was left. So copying starts a short service
+(`core/CopiedTimer.kt`), which keeps the app running until the copy is
+cleared and never knows what was copied. An alarm backs it up in case
+Android closes the app altogether; that one can be some minutes late.
+
+"Lock after" has the same problem, so it isn't left to a timer either
+(`core/Away.kt`, `away.rs`): the time is checked before anything is
+answered, whoever asks (autofill, passkeys, the tile, the widget), and an
+alarm wakes the app soon after it to erase the keys from memory. Locking
+because the app was left "straight away" keeps what was just copied until
+its own time is up.
+
+Apps can only read the clipboard while they are on
 screen. If BlackBoxus is in the background when the 30 seconds are up, it
 clears the clipboard without checking whether you copied something else
 since, because leaving a password there is worse than losing a later copy.
@@ -168,6 +181,40 @@ show "New sign-in" at the top, with "That was me" and "Sign it out".
 Pressing and holding the icon offers New password (the generator) and
 Search (the vault list, ready to type). They wait until the vaults are
 unlocked (`ui/QuickActions.kt`, `res/xml/shortcuts.xml`).
+
+## The lock tile and the one-time codes widget
+
+Both are in `widgets/`, and offered in Settings › Widgets.
+
+- **The lock tile** (`LockTile.kt`) in Quick Settings says Open or Locked.
+  Open, a tap locks at once, also from the phone's lock screen. Locked, it
+  opens a sheet that unlocks with the fingerprint or master password. With
+  "Lock after" set to straight away it opens the app instead, because the
+  vaults would lock again as the sheet closes.
+- **The one-time codes widget** (`CodesWidget.kt`) shows up to four logins
+  by logo and name. A tap asks for the fingerprint, then shows the code in
+  a sheet over the home screen, already copied.
+
+The home screen draws a widget, so `FLAG_SECURE` can't hide it, and anyone
+holding the phone can read it. No password, code, username or card number
+is ever on one. A login's title may hold any of those, so the widget shows
+the website's name, and keeps the title only when it's the same name
+written properly ("GitHub" for github.com); `widgetName` decides, with
+tests. The names, logos and item IDs are kept outside the vault, encrypted
+with a Keystore key of their own (`WidgetStore.kt`), and deleted on signing
+out or switching account. Logins deleted or without a code are taken off
+the next time the app is left. The widget stays off Android 16's lock
+screen (`not_keyguard`).
+
+To check on a real phone, because no test here can:
+
+1. Copy a password, go to another app, wait past the time: pasting must
+   give nothing. Again with the screen off meanwhile.
+2. Set "Lock after" to 1 minute, leave the app for two, then tap a
+   sign-in field elsewhere: autofill must ask to unlock.
+3. Add the tile. Lock from another app and from the lock screen; unlock.
+4. Add the widget, choose accounts, get a code locked and unlocked, then
+   sign out: the widget must be empty.
 
 ## Update over the Tauri app: checking on a real phone
 

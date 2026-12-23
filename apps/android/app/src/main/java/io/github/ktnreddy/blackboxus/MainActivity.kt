@@ -7,7 +7,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import io.github.ktnreddy.blackboxus.core.Api
-import io.github.ktnreddy.blackboxus.core.Core
 import io.github.ktnreddy.blackboxus.ui.BlackBoxusUi
 import io.github.ktnreddy.blackboxus.ui.QuickActions
 import kotlinx.coroutines.launch
@@ -37,16 +36,9 @@ class MainActivity : FragmentActivity() {
         QuickActions.take(intent)
     }
 
-    override fun onStart() {
-        super.onStart()
-        if (app.started) Thread { Core.invoke("app_back", "{}") }.start()
-    }
-
-    override fun onStop() {
-        // Leaving the app, not a prompt over it: the keys are erased or the
-        // vaults lock, as chosen in Settings.
-        if (app.started) Thread { Core.invoke("app_left", "{}") }.start()
-        super.onStop()
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) app.platform.clearLeftover()
     }
 
     override fun onResume() {

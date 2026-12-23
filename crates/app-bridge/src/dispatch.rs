@@ -40,15 +40,23 @@ pub(crate) fn dispatch<H: app_core::Host>(
 ) -> Result<Value, AppError> {
     let state = app_core::Host::state(host);
     let a = &mut args;
+    // Away for longer than "Lock after": locked before anything is answered.
+    // The two below work out the same for themselves.
+    if !matches!(command, "app_left" | "app_back") {
+        app_core::away::check(host);
+    }
     match command {
         // Leaving the app and coming back (the activity's onStop and
         // onStart): the shared code erases the keys or locks as chosen.
-        "app_left" => {
-            app_core::away::left(host);
-            out(())
-        }
+        "app_left" => out(app_core::away::left(host)),
         "app_back" => {
             app_core::away::back(host);
+            out(())
+        }
+        // The time away is up (the check above did it), or the lock tile.
+        "away_check" => out(()),
+        "lock_now" => {
+            app_core::away::lock_now(host);
             out(())
         }
         // Android's own screens the app opens (file pickers): leaving for

@@ -69,7 +69,7 @@ import kotlinx.coroutines.launch
 
 /** The pages Settings opens. */
 /** The pages the Settings list opens. */
-private enum class Area { Unlocking, Autofill, SignIn, Account, Data, About }
+private enum class Area { Unlocking, Autofill, SignIn, Account, Widgets, Data, About }
 
 private enum class Sub { Password, Email, NewSecretKey, NeverSave, TwoStep, History, Recovery, Kit, Trusted, AddDevice, Devices, Links, Import, Export, Feedback, Delete }
 
@@ -411,6 +411,8 @@ fun SettingsTab(
                 Hair()
                 AreaRow(AppIcon.Shield, "Account", "Email, password, Emergency Kit, recovery") { area = Area.Account }
                 Hair()
+                AreaRow(AppIcon.Clock, "Widgets", "One-time codes, lock tile") { area = Area.Widgets }
+                Hair()
                 AreaRow(AppIcon.File, "Data", "Import, export, shared links") { area = Area.Data }
                 Hair()
                 AreaRow(AppIcon.Info, "About", "Feedback, what's new, privacy, source code") { area = Area.About }
@@ -493,6 +495,13 @@ fun SettingsTab(
                         "When one is added, fingerprint unlock turns off until you turn it on again here.",
                 )
             }
+        }
+        Area.Widgets -> PageScreen("Widgets", { area = null }, backLabel = "Settings") {
+            Group { WidgetRows(onNotice) }
+            SetNote(
+                "No widget ever shows a password, code or username. The one-time codes widget keeps the website names and logos " +
+                    "of the logins you choose on this phone, encrypted, and forgets them when you sign out or switch account.",
+            )
         }
         Area.Autofill -> PageScreen("Autofill & passkeys", { area = null }, backLabel = "Settings") {
             autofill?.let { on ->
@@ -703,6 +712,7 @@ fun SettingsTab(
         Area.Autofill -> "Autofill"
         Area.SignIn -> "Sign-in"
         Area.Account -> "Account"
+        Area.Widgets -> "Widgets"
         Area.Data -> "Data"
         Area.About -> "About"
         null -> null
@@ -763,6 +773,36 @@ private fun SetNote(text: String) = Text(text, style = Type.small.copy(lineHeigh
 
 @Composable
 private fun Group(content: @Composable ColumnScope.() -> Unit) = BoxCard(content)
+
+/** Settings › Widgets: the home screen widget and the Quick Settings tile. */
+@Composable
+private fun ColumnScope.WidgetRows(onNotice: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val manager = remember { android.appwidget.AppWidgetManager.getInstance(context) }
+    var placed by remember { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        placed = io.github.ktnreddy.blackboxus.widgets.CodesWidget.placed(context)
+    }
+    SetRow(
+        "One-time codes",
+        if (placed) "On your home screen. Tap to add another." else "Get a code in two touches, without opening the app",
+        value = if (placed) "On" else "Add",
+    ) {
+        val asked = manager?.isRequestPinAppWidgetSupported == true && manager.requestPinAppWidget(
+            android.content.ComponentName(context, io.github.ktnreddy.blackboxus.widgets.CodesWidget::class.java), null, null,
+        )
+        if (!asked) onNotice("Press and hold your home screen, tap Widgets, then find BlackBoxus.")
+    }
+    Hair()
+    SetRow("Accounts on the widget", "Choose up to 4 logins with a one-time code") {
+        context.startActivity(android.content.Intent(context, io.github.ktnreddy.blackboxus.widgets.WidgetSetupActivity::class.java))
+    }
+    Hair()
+    SetRow("Lock tile", "Lock from any app, or unlock, in Quick Settings", value = "Add") {
+        val asked = io.github.ktnreddy.blackboxus.widgets.LockTile.offer(context) { added -> if (added) onNotice("The tile is in Quick Settings.") }
+        if (!asked) onNotice("Swipe down twice, tap the pencil, then drag the BlackBoxus tile up.")
+    }
+}
 
 /** A row of the Settings list: an icon, what's inside, and how it's set. */
 @Composable

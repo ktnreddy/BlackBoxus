@@ -2449,3 +2449,104 @@ fn many_items_are_tagged_moved_and_keep_their_history() -> Result<(), AppError> 
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+/// Counts what is copied and cleared.
+#[derive(Clone, Default)]
+struct Board(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl app_core::clipboard::SecretClipboard for Board {
+    fn copy(&self, _: zeroize::Zeroizing<String>, _: core::time::Duration) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn clear_now(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// An app with `state`, without screens.
+#[derive(Clone)]
+struct NoScreens(std::sync::Arc<app_core::state::AppState>);
+
+impl app_core::Host for NoScreens {
+    fn state(&self) -> &app_core::state::AppState {
+        &self.0
+    }
+    fn emit(&self, _: &str, _: serde_json::Value) {}
+}
+
+#[test]
+#[ignore = "needs a running server"]
+fn the_vaults_lock_on_time_while_the_app_is_away() -> Result<(), AppError> {
+    use app_core::{api, away};
+    use std::sync::atomic::Ordering;
+
+    if keyring_core::get_default_store().is_none() {
+        keyring_core::set_default_store(
+            keyring_core::mock::Store::new().map_err(|_| AppError::Storage)?,
+        );
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("blackboxus-away-{nonce}"));
+    let board = Board::default();
+    let state = app_core::state::AppState::new(
+        app_core::storage::Storage::new(dir.clone()),
+        Https::new(),
+        app_core::device_unlock::DeviceUnlock::new(
+            dir.join("unlock"),
+            Box::new(app_core::hello::Unavailable),
+        ),
+    )
+    .with_clipboard(Box::new(board.clone()));
+    let app = NoScreens(std::sync::Arc::new(state));
+    let state = &app.0;
+    let password = || zeroize::Zeroizing::new(PASSWORD.to_owned());
+    api::create_account(
+        state,
+        format!("away-{nonce}@example.com"),
+        password(),
+        password(),
+    )?;
+    let locked = || api::app_status(state).locked;
+    assert!(!locked());
+
+    // On the screen, or away for less than its time: open.
+    api::update_settings(state, &serde_json::json!({ "auto_lock_minutes": 1 }))?;
+    away::check(&app);
+    assert!(!locked());
+    assert_eq!(away::left(&app), Some(60_000));
+    away::check(&app);
+    assert!(!locked());
+
+    // Away for its time: locked by the first question, and what was copied
+    // is cleared.
+    std::thread::sleep(std::time::Duration::from_secs(61));
+    assert!(!locked());
+    away::check(&app);
+    assert!(locked());
+    assert_eq!(board.0.load(Ordering::SeqCst), 1);
+
+    // Back, and left with "straight away": locked at once, but a copy made
+    // just before stays until its own time.
+    away::back(&app);
+    api::unlock(state, password())?;
+    away::check(&app);
+    assert!(!locked());
+    let cleared = board.0.load(Ordering::SeqCst);
+    api::update_settings(state, &serde_json::json!({ "auto_lock_minutes": 0 }))?;
+    assert_eq!(away::left(&app), None);
+    assert!(locked());
+    assert_eq!(board.0.load(Ordering::SeqCst), cleared);
+
+    // The lock tile.
+    away::back(&app);
+    api::unlock(state, password())?;
+    away::lock_now(&app);
+    assert!(locked());
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

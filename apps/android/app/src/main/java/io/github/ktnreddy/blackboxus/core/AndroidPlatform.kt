@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
@@ -181,7 +182,7 @@ class AndroidPlatform(context: Context) : Platform {
 
     override fun copySecret(text: String, seconds: String): Boolean {
         val board = clipboard ?: return false
-        val clip = ClipData.newPlainText("BlackBoxus", text)
+        val clip = ClipData.newPlainText(LABEL, text)
         // Keeps it out of the keyboard's and the system's clipboard preview.
         clip.description.extras = PersistableBundle().apply {
             val key = if (Build.VERSION.SDK_INT >= 33) {
@@ -193,29 +194,54 @@ class AndroidPlatform(context: Context) : Platform {
         }
         return try {
             board.setPrimaryClip(clip)
+            val after = (seconds.toLongOrNull() ?: 30L).coerceIn(5L, 170L) * 1000
             val stamp = System.nanoTime()
             copiedAt = stamp
-            val after = (seconds.toLongOrNull() ?: 30L).coerceIn(5L, 300L) * 1000
+            left.edit().putBoolean(LEFT, true).apply()
+            // Three clocks: the service keeps the app running until then;
+            // the timer is enough while the app is open; and the alarm
+            // clears it if Android closed the app altogether.
             main.postDelayed({ if (copiedAt == stamp) clearClipboard() }, after)
+            runCatching { CopiedTimer.start(context, SystemClock.elapsedRealtime() + after) }
+            runCatching { Away.wake(context, Away.CLEAR, after) }
             true
         } catch (_: Exception) {
             false
         }
     }
 
+    /** Whether something copied here is still waiting to be cleared. */
+    val copied: Boolean get() = copiedAt != 0L
+
+    /** A note that a copy is waiting, never what: for after a restart. */
+    private val left by lazy { context.getSharedPreferences("copied", Context.MODE_PRIVATE) }
+
     override fun clearClipboard() {
-        if (copiedAt == 0L) return
+        if (copiedAt == 0L && !left.getBoolean(LEFT, false)) return
         copiedAt = 0L
+        left.edit().remove(LEFT).apply()
+        CopiedTimer.stop()
+        runCatching { Away.cancelWake(context, Away.CLEAR) }
         main.post {
             try {
-                clipboard?.clearPrimaryClip()
+                // Something else copied since then isn't ours to clear. Only
+                // the app in front can tell; otherwise it's cleared anyway.
+                val now = clipboard?.primaryClipDescription
+                if (now == null || now.label?.toString() == LABEL) clipboard?.clearPrimaryClip()
             } catch (_: Exception) {
                 // Nothing to clear.
             }
         }
     }
 
+    /** The app was closed before it could clear a copy: clear it now. */
+    fun clearLeftover() {
+        if (copiedAt == 0L) clearClipboard()
+    }
+
     private companion object {
+        const val LABEL = "BlackBoxus"
+        const val LEFT = "left"
         const val KEYSTORE = "AndroidKeyStore"
         /** The Tauri biometric plugin's alias: keep it, or unlock stops working. */
         const val KEY_ALIAS = "tauri-plugin-biometric-key"

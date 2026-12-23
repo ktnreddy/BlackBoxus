@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the widget picker shows: sample names, no logos. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_panel"
+    android:orientation="vertical"
+    android:padding="14dp"
+    android:theme="@android:style/Theme.DeviceDefault">
+
+    <LinearLayout
+        android:id="@+id/widget_head"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/widget_clock" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:maxLines="1"
+            android:text="@string/widget_codes"
+            android:textColor="#FFD4D4D8"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+        <LinearLayout style="@style/WidgetRow">
+            <LinearLayout style="@style/WidgetCell">
+
+                <TextView style="@style/WidgetPreviewLogo" android:text="G" />
+
+                <LinearLayout style="@style/WidgetNames">
+
+                    <TextView style="@style/WidgetName" android:text="GitHub" />
+
+                    <TextView style="@style/WidgetDots" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/WidgetCell">
+
+                <TextView style="@style/WidgetPreviewLogo" android:text="G" />
+
+                <LinearLayout style="@style/WidgetNames">
+
+                    <TextView style="@style/WidgetName" android:text="Google" />
+
+                    <TextView style="@style/WidgetDots" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout style="@style/WidgetRow">
+            <LinearLayout style="@style/WidgetCell">
+
+                <TextView style="@style/WidgetPreviewLogo" android:text="D" />
+
+                <LinearLayout style="@style/WidgetNames">
+
+                    <TextView style="@style/WidgetName" android:text="Dropbox" />
+
+                    <TextView style="@style/WidgetDots" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/WidgetCell">
+
+                <TextView style="@style/WidgetPreviewLogo" android:text="D" />
+
+                <LinearLayout style="@style/WidgetNames">
+
+                    <TextView style="@style/WidgetName" android:text="Discord" />
+
+                    <TextView style="@style/WidgetDots" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+</LinearLayout>
