@@ -178,14 +178,6 @@ enum Api {
             "kind": "random", "length": length, "digits": digits, "symbols": symbols,
         ]])
     }
-    /// Digits only.
-    static func pin(length: Int) async throws -> Generated {
-        try await Core.request("generate_password", ["options": ["kind": "pin", "length": length]])
-    }
-    /// Two words that say nothing about the person.
-    static func username(separator: String, number: Bool) async throws -> Generated {
-        try await Core.request("generate_password", ["options": ["kind": "username", "separator": separator, "number": number]])
-    }
     static func passwordHealth(checkLeaks: Bool) async throws -> Health {
         try await Core.request("password_health", ["check_leaks": checkLeaks])
     }

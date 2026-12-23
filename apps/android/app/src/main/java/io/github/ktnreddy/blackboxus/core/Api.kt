@@ -491,22 +491,6 @@ object Api {
         ),
     )
 
-    /** Digits only. */
-    suspend fun pin(length: Int): Generated = request(
-        "generate_password",
-        args("options" to JsonObject(mapOf("kind" to JsonPrimitive("pin"), "length" to JsonPrimitive(length)))),
-    )
-
-    /** Two words that say nothing about the person. */
-    suspend fun username(separator: String, number: Boolean): Generated = request(
-        "generate_password",
-        args(
-            "options" to JsonObject(
-                mapOf("kind" to JsonPrimitive("username"), "separator" to JsonPrimitive(separator), "number" to JsonPrimitive(number)),
-            ),
-        ),
-    )
-
     /** The named site logos, drawn [size] pixels square; unknown names are left out. */
     suspend fun siteLogos(names: List<String>, size: Int): Map<String, SiteLogo> =
         request("site_logos", args("names" to kotlinx.serialization.json.JsonArray(names.map { JsonPrimitive(it) }), "size" to size))

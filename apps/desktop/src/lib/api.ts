@@ -342,9 +342,7 @@ export function deleteItem(vault: string, item: string): Promise<void> {
 
 export type GeneratorOptions =
   | { kind: "random"; length: number; digits: boolean; symbols: boolean }
-  | { kind: "passphrase"; words: number; separator: string; capitalise: boolean; number: boolean }
-  | { kind: "pin"; length: number }
-  | { kind: "username"; separator: string; number: boolean };
+  | { kind: "passphrase"; words: number; separator: string; capitalise: boolean; number: boolean };
 
 export interface Generated {
   password: string;

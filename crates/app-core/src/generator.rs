@@ -1,4 +1,4 @@
-//! Generates passwords, passphrases, PINs and usernames with the operating system's random
+//! Generates passwords and passphrases with the operating system's random
 //! number generator, without bias.
 
 use serde::{Deserialize, Serialize};
@@ -16,8 +16,6 @@ const MIN_LENGTH: usize = 8;
 const MAX_LENGTH: usize = 64;
 const MIN_WORDS: usize = 3;
 const MAX_WORDS: usize = 10;
-const MIN_PIN: usize = 4;
-const MAX_PIN: usize = 12;
 
 /// The EFF Large Wordlist for passphrases, 7,776 words, by the Electronic
 /// Frontier Foundation (CC BY 3.0 US):
@@ -46,18 +44,6 @@ pub enum Options {
         /// Capitalise one word.
         capitalise: bool,
         /// Add a digit to one word.
-        number: bool,
-    },
-    /// Digits only, for phones, cards and locks.
-    Pin {
-        /// Number of digits.
-        length: usize,
-    },
-    /// Two words that say nothing about the person.
-    Username {
-        /// Separator between the words, or nothing.
-        separator: String,
-        /// Add two digits at the end.
         number: bool,
     },
 }
@@ -182,62 +168,7 @@ fn passphrase(
     })
 }
 
-/// Whether anyone guessing would try `digits` early: one digit repeated,
-/// digits counting up or down, or one pair repeated.
-fn easy_pin(digits: &[usize]) -> bool {
-    let steps = |by: usize| {
-        digits
-            .windows(2)
-            .all(|w| matches!(w, [a, b] if a.saturating_add(by) % 10 == *b))
-    };
-    // The last step is minus one: ten less one, around the clock.
-    steps(0)
-        || steps(1)
-        || steps(9)
-        || digits
-            .iter()
-            .zip(digits.iter().skip(2))
-            .all(|(a, b)| a == b)
-}
-
-fn pin(length: usize) -> Result<Generated, AppError> {
-    let length = length.clamp(MIN_PIN, MAX_PIN);
-    loop {
-        let mut digits: Zeroizing<Vec<usize>> = Zeroizing::new(Vec::with_capacity(length));
-        for _ in 0..length {
-            digits.push(below(10)?);
-        }
-        if !easy_pin(&digits) {
-            return Ok(Generated {
-                password: Zeroizing::new(digits.iter().map(ToString::to_string).collect()),
-                bits: bits(10, length),
-                // Not rated: what it opens limits how often one can guess.
-                label: "PIN",
-            });
-        }
-    }
-}
-
-fn username(separator: &str, number: bool) -> Result<Generated, AppError> {
-    let list: Vec<&str> = WORDLIST
-        .lines()
-        .filter(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase()))
-        .collect();
-    let separator: String = separator.chars().take(1).collect();
-    let mut name = format!("{}{separator}{}", pick(&list)?, pick(&list)?);
-    let mut b = bits(list.len(), 2);
-    if number {
-        name.push_str(&format!("{:02}", below(100)?));
-        b = b.saturating_add(bits(100, 1));
-    }
-    Ok(Generated {
-        password: Zeroizing::new(name),
-        bits: b,
-        label: "Username",
-    })
-}
-
-/// Generates a password, passphrase, PIN or username.
+/// Generates a password or passphrase.
 ///
 /// # Errors
 ///
@@ -255,8 +186,6 @@ pub fn generate(options: &Options) -> Result<Generated, AppError> {
             capitalise,
             number,
         } => passphrase(*words, separator, *capitalise, *number),
-        Options::Pin { length } => pin(*length),
-        Options::Username { separator, number } => username(separator, *number),
     }
 }
 
@@ -284,38 +213,6 @@ mod tests {
         let plain = random(3, false, false)?;
         assert_eq!(plain.password.chars().count(), MIN_LENGTH);
         assert!(plain.password.chars().all(char::is_alphabetic));
-        Ok(())
-    }
-
-    #[test]
-    fn pins_are_digits_and_never_the_easy_ones() -> Result<(), AppError> {
-        for easy in [
-            vec![0, 0, 0, 0],
-            vec![1, 2, 3, 4],
-            vec![8, 9, 0, 1],
-            vec![4, 3, 2, 1],
-            vec![1, 2, 1, 2],
-        ] {
-            assert!(easy_pin(&easy), "{easy:?}");
-        }
-        assert!(!easy_pin(&[2, 7, 1, 8]));
-        for _ in 0..50 {
-            let g = pin(6)?;
-            assert_eq!(g.password.len(), 6);
-            assert!(g.password.chars().all(|c| c.is_ascii_digit()));
-        }
-        assert_eq!(pin(1)?.password.len(), MIN_PIN);
-        assert_eq!(pin(99)?.password.len(), MAX_PIN);
-        Ok(())
-    }
-
-    #[test]
-    fn usernames_are_two_plain_words() -> Result<(), AppError> {
-        let g = username("_", true)?;
-        assert_eq!(g.password.matches('_').count(), 1);
-        assert!(g.password.ends_with(|c: char| c.is_ascii_digit()));
-        let plain = username("", false)?;
-        assert!(plain.password.chars().all(|c| c.is_ascii_lowercase()));
         Ok(())
     }
 

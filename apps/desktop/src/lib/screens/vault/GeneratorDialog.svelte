@@ -20,24 +20,7 @@
     onnotice: (text: string) => void;
   } = $props();
 
-  type Kind = GeneratorOptions["kind"];
-  let kind = $state<Kind>("random");
-  /** A login's password is never a username. */
-  const KINDS = $derived<(readonly [Kind, string])[]>([
-    ["random", "Random password"],
-    ["passphrase", "Passphrase"],
-    ["pin", "PIN"],
-    ...(onuse ? [] : [["username", "Username"] as const]),
-  ]);
-  let pinLength = $state(6);
-  const NAME_SEPARATORS = [
-    ["", "None"],
-    [".", "Period"],
-    ["_", "Underscore"],
-    ["-", "Hyphen"],
-  ] as const;
-  let nameSeparator = $state<string>("");
-  let nameNumber = $state(true);
+  let kind = $state<"random" | "passphrase">("random");
   let length = $state(20);
   let digits = $state(true);
   let symbols = $state(true);
@@ -56,11 +39,7 @@
   const options = $derived<GeneratorOptions>(
     kind === "random"
       ? { kind, length, digits, symbols }
-      : kind === "pin"
-        ? { kind, length: pinLength }
-        : kind === "username"
-          ? { kind, separator: nameSeparator, number: nameNumber }
-          : { kind, words, separator, capitalise, number },
+      : { kind, words, separator, capitalise, number },
   );
 
   async function regenerate() {
@@ -113,20 +92,29 @@
 <div class="backdrop" role="presentation">
   <div class="card accent dialog" role="dialog" aria-modal="true" aria-labelledby="gen-title">
     <div class="top">
-      <h1 id="gen-title" class="title">{onuse ? "Generate a password" : "Generator"}</h1>
+      <h1 id="gen-title" class="title">Generate a password</h1>
       <button type="button" class="icon-btn" aria-label="Close" onclick={close}>
         <Icon name="x" />
       </button>
     </div>
 
-    <Select id="gen-kind" label="What to make" bind:value={kind} options={KINDS} />
+    <div class="seg" role="group" aria-label="Kind">
+      <button type="button" aria-pressed={kind === "random"} onclick={() => (kind = "random")}
+        >Random</button
+      >
+      <button
+        type="button"
+        aria-pressed={kind === "passphrase"}
+        onclick={() => (kind = "passphrase")}>Passphrase</button
+      >
+    </div>
 
     <div class="output">
       <output class="mono selectable" aria-live="polite">
         {#each parts as part, i (i)}{#if i > 0}<span class="sep">{separator}</span>{/if}{part}{/each}
       </output>
       <div class="out-actions">
-        <button type="button" class="icon-btn" aria-label="New one" onclick={regenerate}>
+        <button type="button" class="icon-btn" aria-label="New password" onclick={regenerate}>
           <Icon name="refresh" />
         </button>
         <button type="button" class="icon-btn" aria-label="Copy" onclick={copy}>
@@ -135,11 +123,7 @@
       </div>
     </div>
 
-    {#if kind === "pin"}
-      <p class="small about">{pinLength} digits, never an easy one like 1234.</p>
-    {:else if kind === "username"}
-      <p class="small about">Two random words, so it says nothing about you.</p>
-    {:else if result}
+    {#if result}
       <div class="strength">
         <div class="bar" aria-hidden="true">
           {#each Array.from({ length: 10 }, (_, n) => n) as n (n)}<span class={{ on: n < meter }}></span>{/each}
@@ -162,25 +146,6 @@
         <label class="toggle"
           ><span>Symbols</span><input type="checkbox" role="switch" bind:checked={symbols} /></label
         >
-      </div>
-    {:else if kind === "pin"}
-      <div>
-        <div class="slider-head">
-          <label for="gen-pin">Digits</label><span class="big">{pinLength}</span>
-        </div>
-        <input id="gen-pin" type="range" min="4" max="12" bind:value={pinLength} />
-      </div>
-    {:else if kind === "username"}
-      <div class="toggles">
-        <label class="toggle"
-          ><span>Add a number</span><input type="checkbox" role="switch" bind:checked={nameNumber} /></label
-        >
-        <div class="toggle">
-          <label for="name-separator">Separator</label>
-          <div class="pick">
-            <Select id="name-separator" bind:value={nameSeparator} options={NAME_SEPARATORS} />
-          </div>
-        </div>
       </div>
     {:else}
       <div>
@@ -223,7 +188,7 @@
           onclick={() => {
             if (result) onuse?.(result.password);
             close();
-          }}>{kind === "pin" ? "Use this PIN" : "Use this password"}</button
+          }}>Use this password</button
         >
       {:else}
         <button type="button" class="btn ghost" onclick={close}>Close</button>
@@ -263,6 +228,30 @@
     font-size: 28px;
     font-weight: 300;
     letter-spacing: -0.02em;
+  }
+  .seg {
+    align-self: flex-start;
+    display: inline-flex;
+    padding: 4px;
+    border-radius: 999px;
+    background: #111113;
+    border: 1px solid var(--line);
+    gap: 2px;
+  }
+  .seg button {
+    height: 34px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] {
+    background: var(--text);
+    color: #111113;
   }
   .output {
     background: #0e0e10;
@@ -327,9 +316,6 @@
     width: 100%;
     margin: 0;
     accent-color: var(--accent);
-  }
-  .about {
-    margin: 0;
   }
   .pick {
     width: 160px;

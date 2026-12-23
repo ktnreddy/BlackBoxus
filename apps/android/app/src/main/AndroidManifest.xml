@@ -134,30 +134,6 @@
         <activity android:name="com.yubico.yubikit.android.ui.OtpActivity" tools:node="remove" />
         <activity android:name="com.yubico.yubikit.android.ui.YubiKeyPromptActivity" tools:node="remove" />
 
-        <!-- The home screen widget and Quick Settings tile. They only open the
-             app; nothing from the vaults shows on them. -->
-        <receiver
-            android:name=".ui.HomeWidget"
-            android:label="@string/app_name"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget" />
-        </receiver>
-        <service
-            android:name=".ui.SearchTile"
-            android:label="@string/tile_search"
-            android:icon="@drawable/tile_search"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
         <!-- Android's answers about installing an update. -->
         <receiver android:name=".update.InstallResult" android:exported="false" />
     </application>

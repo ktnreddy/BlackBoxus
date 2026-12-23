@@ -1,9 +1,5 @@
 package io.github.ktnreddy.blackboxus.ui
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.ktnreddy.blackboxus.core.SecurityKey
@@ -309,20 +305,8 @@ class ScreensTest {
     }
 
     @Test
-    fun widget() {
-        shot("50-widget") {
-            androidx.compose.ui.viewinterop.AndroidView(
-                { android.view.LayoutInflater.from(it).inflate(io.github.ktnreddy.blackboxus.R.layout.widget, null) },
-                androidx.compose.ui.Modifier.padding(horizontal = 24.dp, vertical = 60.dp).fillMaxWidth().height(60.dp),
-            )
-        }
-    }
-
-    @Test
     fun tabs() {
         shot("15-generator") { GeneratorTab({}, preview = Generated("maple-orbit-lantern7-quiet", 58, "Very strong")) }
-        shot("15b-generator-pin") { GeneratorTab({}, preview = Generated("274918", 19, "PIN"), previewKind = "pin") }
-        shot("15c-generator-username") { GeneratorTab({}, preview = Generated("quietharbor42", 32, "Username"), previewKind = "username") }
         val health = Health(
             logins = 24, score = 79, leaks_checked = true,
             findings = listOf(

@@ -180,25 +180,20 @@ private fun SliderRow(label: String, value: Int, range: IntRange, onChange: (Int
     }
 }
 
-private val KINDS = listOf("passphrase" to "Passphrase", "random" to "Random password", "pin" to "PIN", "username" to "Username")
-private val NAME_SEPARATORS = listOf("" to "None", "." to "Dot (.)", "_" to "Underscore (_)", "-" to "Hyphen (-)")
 private val SEPARATORS = listOf("-" to "Hyphen (-)", "." to "Dot (.)", " " to "Space")
 private val SCORES = mapOf("Very strong" to 4, "Strong" to 3, "Fair" to 2)
 
-/** `GeneratorTab.svelte`: makes a password, passphrase, PIN or username to copy. */
+/** `GeneratorTab.svelte`: makes a password or passphrase to copy. */
 @Composable
-fun GeneratorTab(onNotice: (String) -> Unit, preview: Generated? = null, previewKind: String = "passphrase") {
+fun GeneratorTab(onNotice: (String) -> Unit, preview: Generated? = null) {
     val scope = rememberCoroutineScope()
-    var kind by rememberSaveable { mutableStateOf(previewKind) }
+    var kind by rememberSaveable { mutableStateOf("passphrase") }
     var length by rememberSaveable { mutableIntStateOf(20) }
     var digits by rememberSaveable { mutableStateOf(true) }
     var symbols by rememberSaveable { mutableStateOf(true) }
     var words by rememberSaveable { mutableIntStateOf(4) }
     var separator by rememberSaveable { mutableStateOf("-") }
     var number by rememberSaveable { mutableStateOf(true) }
-    var pinLength by rememberSaveable { mutableIntStateOf(6) }
-    var nameSeparator by rememberSaveable { mutableStateOf("") }
-    var nameNumber by rememberSaveable { mutableStateOf(true) }
     var result by remember { mutableStateOf(preview) }
     var error by remember { mutableStateOf("") }
     var round by remember { mutableIntStateOf(0) }
@@ -211,14 +206,9 @@ fun GeneratorTab(onNotice: (String) -> Unit, preview: Generated? = null, preview
     }
 
     if (preview == null) {
-        LaunchedEffect(kind, length, digits, symbols, words, separator, number, pinLength, nameSeparator, nameNumber, round) {
+        LaunchedEffect(kind, length, digits, symbols, words, separator, number, round) {
             try {
-                result = when (kind) {
-                    "random" -> Api.randomPassword(length, digits, symbols)
-                    "pin" -> Api.pin(pinLength)
-                    "username" -> Api.username(nameSeparator, nameNumber)
-                    else -> Api.passphrase(words, separator, number)
-                }
+                result = if (kind == "random") Api.randomPassword(length, digits, symbols) else Api.passphrase(words, separator, number)
                 error = ""
             } catch (e: Exception) {
                 error = errorMessage(e)
@@ -241,17 +231,7 @@ fun GeneratorTab(onNotice: (String) -> Unit, preview: Generated? = null, preview
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            BoxCard {
-                OptionRow("Make a") {
-                    Dropdown(
-                        label = "What to make",
-                        shown = KINDS.first { it.first == kind }.second,
-                        options = KINDS,
-                        on = false,
-                        onPick = { kind = it },
-                    )
-                }
-            }
+            Segments(listOf("passphrase" to "Passphrase", "random" to "Random"), kind) { kind = it }
 
             val shape = RoundedCornerShape(24.dp)
             Column(
@@ -276,13 +256,7 @@ fun GeneratorTab(onNotice: (String) -> Unit, preview: Generated? = null, preview
                 Crossfade(text, animationSpec = tween(180), label = "password") { shown ->
                     Text(shown, style = Type.mono(24).copy(lineHeight = 1.45.em), modifier = Modifier.heightIn(min = 35.dp).fillMaxWidth())
                 }
-                val note = when (kind) {
-                    "pin" -> "$pinLength digits · never an easy one like 1234"
-                    "username" -> "Two random words, so it says nothing about you"
-                    else -> null
-                }
-                if (note != null) Text(note, style = Type.small)
-                result?.takeIf { note == null }?.let { r ->
+                result?.let { r ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.width(120.dp).height(6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             repeat(4) { i ->
@@ -315,21 +289,7 @@ fun GeneratorTab(onNotice: (String) -> Unit, preview: Generated? = null, preview
             }
 
             BoxCard {
-                if (kind == "pin") {
-                    SliderRow("Digits", pinLength, 4..12) { pinLength = it }
-                } else if (kind == "username") {
-                    OptionRow("Separator") {
-                        Dropdown(
-                            label = "Separator",
-                            shown = NAME_SEPARATORS.first { it.first == nameSeparator }.second,
-                            options = NAME_SEPARATORS,
-                            on = false,
-                            onPick = { nameSeparator = it },
-                        )
-                    }
-                    Hair()
-                    OptionRow("Add a number") { Switch(nameNumber, { nameNumber = it }) }
-                } else if (kind == "passphrase") {
+                if (kind == "passphrase") {
                     SliderRow("Words", words, 3..10) { words = it }
                     Hair()
                     OptionRow("Separator") {
@@ -352,7 +312,7 @@ fun GeneratorTab(onNotice: (String) -> Unit, preview: Generated? = null, preview
                 }
             }
             Text(
-                if (kind == "passphrase" || kind == "username") "Words come from the EFF list. Nothing you make here is saved unless you put it in an item."
+                if (kind == "passphrase") "Words come from the EFF list. Nothing you make here is saved unless you put it in an item."
                 else "Nothing you make here is saved unless you put it in an item.",
                 style = Type.small.copy(lineHeight = 1.5.em), modifier = Modifier.padding(horizontal = 6.dp),
             )
