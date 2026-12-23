@@ -17,6 +17,7 @@ credentials = "1.6.0"
 credentials-providerevents = "1.0.0-beta01"
 camerax = "1.7.0"
 zxing = "3.5.4"
+yubikit = "3.4.0"
 junit = "4.13.2"
 robolectric = "4.18.1"
 roborazzi = "1.80.0"
@@ -36,6 +37,8 @@ camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "cam
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+yubikit-android = { module = "com.yubico.yubikit:android", version.ref = "yubikit" }
+yubikit-fido = { module = "com.yubico.yubikit:fido", version.ref = "yubikit" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }

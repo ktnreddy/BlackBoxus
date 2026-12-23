@@ -94,10 +94,15 @@ final class AppModel: ObservableObject {
     }
 
     func changed(_ s: AppStatus, notice: String? = nil) {
+        // Signed out, or another account: iOS's keyboard suggestions were the
+        // last one's. The next one's come once it's unlocked.
+        let other = s.account != status?.account
         lockNotice = notice ?? ""
         status = s
-        // Signed out: iOS's keyboard suggestions go too.
-        if s.account == nil { Task { await CredentialIdentities.clear() } }
+        if other {
+            faceIdChanged = false
+            Task { await CredentialIdentities.clear() }
+        }
     }
 }
 
@@ -116,7 +121,10 @@ struct Root: View {
                 } else if model.offerFaceId && !status.locked {
                     FaceIdOffer()
                 } else if status.locked {
-                    UnlockScreen(status: status)
+                    // Built again for each account, so nothing typed for one,
+                    // such as a password waiting for its code, is there for
+                    // the next.
+                    UnlockScreen(status: status).id(status.account)
                 } else {
                     MainScreen(status: status)
                 }

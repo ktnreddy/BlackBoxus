@@ -759,6 +759,10 @@ impl Server {
             | Route::TwoStepOn
             | Route::TwoStepOff
             | Route::TwoStepBackup
+            | Route::KeyAsk
+            | Route::KeyStart
+            | Route::KeyAdd
+            | Route::KeyRemove(_)
             | Route::SignInHistory => Err(ApiError::NotImplemented),
             Route::NotImplemented => Err(ApiError::NotImplemented),
         }

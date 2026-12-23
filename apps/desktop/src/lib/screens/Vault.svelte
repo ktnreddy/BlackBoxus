@@ -20,6 +20,9 @@
     lock,
     pendingChanges,
     purgeOldTrash,
+    markItems,
+    moveItems,
+    tagItems,
     rememberVault,
     startVault,
     syncVaults,
@@ -31,11 +34,14 @@
     type EmergencyKit,
     type GrantView,
     getSettings,
+    type ItemAction,
     type ItemSummary,
     type ItemView,
     type VaultSummary,
   } from "../api";
   import ItemDetail from "./vault/ItemDetail.svelte";
+  import QuickSearch from "./vault/QuickSearch.svelte";
+  import OrganizeDialog from "./vault/OrganizeDialog.svelte";
   import GeneratorDialog from "./vault/GeneratorDialog.svelte";
   import ImportDialog from "./vault/ImportDialog.svelte";
   import ExportDialog from "./vault/ExportDialog.svelte";
@@ -53,8 +59,13 @@
     status,
     onchange,
     onkit,
+    quickSearch = false,
+    onquicksearched = () => {},
   }: {
     status: AppStatus;
+    /** The quick search shortcut was pressed: show it. */
+    quickSearch?: boolean;
+    onquicksearched?: () => void;
     onchange: (s: AppStatus, why?: string) => void;
     onkit: (kit: EmergencyKit) => void;
   } = $props();
@@ -465,6 +476,91 @@
     else syncedAt = Date.now();
   }
 
+  /** Quick search: Ctrl+K here, or its shortcut from any app. */
+  // svelte-ignore state_referenced_locally
+  let quickOpen = $state(quickSearch);
+  $effect(() => {
+    if (quickSearch) {
+      quickOpen = true;
+      onquicksearched();
+    }
+  });
+  function quickKey(event: KeyboardEvent) {
+    const main = status.platform === "macos" ? event.metaKey : event.ctrlKey;
+    if (!main || event.altKey || event.key.toLowerCase() !== "k") return;
+    event.preventDefault();
+    // Not over another dialog, whose form would be left half done.
+    if (quickOpen || !document.querySelector('[aria-modal="true"]')) quickOpen = !quickOpen;
+  }
+
+  // Several items picked at once.
+  let picking = $state(false);
+  let picked = $state<string[]>([]);
+  let organizing = $state(false);
+  let working = $state(false);
+  /** The picked items still in the list, so a filter never hides one that is acted on. */
+  const chosen = $derived(shownItems.filter((i) => picked.includes(i.id)));
+
+  function stopPicking() {
+    picking = false;
+    picked = [];
+    organizing = false;
+  }
+  // Another vault or list starts afresh.
+  $effect(() => {
+    void vaultId;
+    void filter;
+    stopPicking();
+  });
+  function toggle(id: string) {
+    picked = picked.includes(id) ? picked.filter((p) => p !== id) : [...picked, id];
+  }
+
+  /** Changes the picked items, then shows the list as it is now. */
+  async function onPicked(change: (vault: string, ids: string[]) => Promise<string>) {
+    if (!vaultId || working || chosen.length === 0) return;
+    working = true;
+    organizing = false;
+    try {
+      const done = await change(vaultId, chosen.map((i) => i.id));
+      stopPicking();
+      showNotice(done, 5000);
+    } catch (e) {
+      showNotice(errorMessage(e));
+    } finally {
+      working = false;
+      await moved();
+    }
+  }
+  const countOf = (n: number) => (n === 1 ? "1 item" : `${n} items`);
+  const MARKED_MANY: Record<ItemAction, string> = {
+    favorite: "added to favourites.",
+    unfavorite: "removed from favourites.",
+    trash: "moved to the trash.",
+    restore: "restored.",
+    archive: "archived.",
+    unarchive: "moved back to your items.",
+    clear_history: "changed.",
+  };
+  const markPicked = (action: ItemAction) =>
+    onPicked(async (vault, ids) => {
+      await markItems(vault, ids, action);
+      return `${countOf(ids.length)} ${MARKED_MANY[action]}`;
+    });
+  const tagPicked = (tag: string) =>
+    onPicked(async (vault, ids) => {
+      await tagItems(vault, ids, tag);
+      return `${countOf(ids.length)} tagged ${tag}.`;
+    });
+  const movePicked = (to: VaultSummary) =>
+    onPicked(async (vault, ids) => {
+      const done = await moveItems(vault, ids, to.id);
+      vaults = vaults.map((v) => (v.id === to.id ? { ...v, items: v.items + done.moved } : v));
+      const went = `${countOf(done.moved)} moved to ${to.name}.`;
+      const stayed = `${countOf(done.with_files)} with files stayed: files can't be moved yet.`;
+      return done.with_files === 0 ? went : done.moved === 0 ? stayed : `${went} ${stayed}`;
+    });
+
   async function clearTrash() {
     if (!vaultId) return;
     if (!confirmEmpty) {
@@ -568,7 +664,13 @@
   ];
 </script>
 
-<svelte:window onclick={closeMenus} onkeydown={closeMenus} />
+<svelte:window
+  onclick={closeMenus}
+  onkeydown={(e) => {
+    closeMenus(e);
+    quickKey(e);
+  }}
+/>
 
 {#if unknownKeys && !dismissed.unknownKeys}
   <StatusBar icon="alert" tone="danger" ondismiss={() => (dismissed.unknownKeys = true)}>
@@ -920,10 +1022,24 @@
       </button>
     </div>
     <div class="small list-count">
-      <span>
-        {shownItems.length}
-        {shownItems.length === 1 ? "item" : "items"}
-      </span>
+      {#if picking}
+        <span>{chosen.length} selected</span>
+        <span class="count-actions">
+          <button
+            type="button"
+            class="sort"
+            onclick={() => (picked = chosen.length === shownItems.length ? [] : shownItems.map((i) => i.id))}
+          >
+            {chosen.length === shownItems.length ? "None" : "All"}
+          </button>
+          <button type="button" class="sort" onclick={stopPicking}>Done</button>
+        </span>
+      {:else}
+      <span>{countOf(shownItems.length)}</span>
+      <span class="count-actions">
+      {#if vault?.writable && shownItems.length > 0}
+        <button type="button" class="sort" onclick={() => (picking = true)}>Select</button>
+      {/if}
       <button
         type="button"
         class="sort"
@@ -932,6 +1048,8 @@
       >
         {sortBy === "recent" ? "Recently changed" : "A to Z"}
       </button>
+      </span>
+      {/if}
     </div>
     {#if filter === "trash"}
       <div class="small list-note">
@@ -957,13 +1075,25 @@
         <li>
           <button
             type="button"
-            class={["item", { on: i.id === selected && editing === null }]}
-            onclick={() => {
+            class={["item", { on: picking ? picked.includes(i.id) : i.id === selected && editing === null }]}
+            aria-pressed={picking ? picked.includes(i.id) : undefined}
+            onclick={(event) => {
+              // Ctrl or Cmd and a click starts picking, as in a file list.
+              if (picking || ((event.ctrlKey || event.metaKey) && vault?.writable)) {
+                picking = true;
+                toggle(i.id);
+                return;
+              }
               selected = i.id;
               editing = null;
               forward();
             }}
           >
+            {#if picking}
+              <span class={["tick", { on: picked.includes(i.id) }]} aria-hidden="true">
+                {#if picked.includes(i.id)}<Icon name="check" size={13} />{/if}
+              </span>
+            {/if}
             <ItemMark title={i.title} logo={i.logo} />
             <span class="item-text">
               <span class="item-title"
@@ -1005,6 +1135,42 @@
     {/if}
     {#if !syncing && items.length === 0 && vault}
       <p class="small empty">Nothing here yet. Add your first password with the + button.</p>
+    {/if}
+    {#if picking}
+      {const none = $derived(chosen.length === 0 || working)}
+      <div class="pick-bar">
+        {#if filter === "trash"}
+          <button type="button" class="btn ghost sm" disabled={none} onclick={() => markPicked("restore")}>Restore</button>
+        {:else}
+          {const starred = $derived(chosen.length > 0 && chosen.every((i) => i.favorite))}
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label={starred ? "Remove from favourites" : "Add to favourites"}
+            title={starred ? "Remove from favourites" : "Add to favourites"}
+            disabled={none}
+            onclick={() => markPicked(starred ? "unfavorite" : "favorite")}><Icon name="star" filled={starred} /></button
+          >
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label={filter === "archive" ? "Take out of the archive" : "Archive"}
+            title={filter === "archive" ? "Take out of the archive" : "Archive"}
+            disabled={none}
+            onclick={() => markPicked(filter === "archive" ? "unarchive" : "archive")}
+            ><Icon name={filter === "archive" ? "restore" : "archive"} /></button
+          >
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="Move to the trash"
+            title="Move to the trash"
+            disabled={none}
+            onclick={() => markPicked("trash")}><Icon name="trash" /></button
+          >
+          <button type="button" class="btn ghost sm" disabled={none} onclick={() => (organizing = true)}>Tag or move</button>
+        {/if}
+      </div>
     {/if}
   </section>
 
@@ -1148,6 +1314,30 @@
         showNotice(errorMessage(e));
       }
     }}
+  />
+{/if}
+
+{#if quickOpen}
+  <QuickSearch
+    {vaults}
+    onopen={(v, id) => {
+      quickOpen = false;
+      openElsewhere(v, id);
+    }}
+    onclose={() => (quickOpen = false)}
+    onnotice={showNotice}
+  />
+{/if}
+
+{#if organizing}
+  <OrganizeDialog
+    count={chosen.length}
+    tags={allTags}
+    vaults={vaults.filter((v) => v.id !== vaultId && v.writable)}
+    {offline}
+    ontag={tagPicked}
+    onmove={movePicked}
+    onclose={() => (organizing = false)}
   />
 {/if}
 
@@ -1460,6 +1650,33 @@
   .item.on {
     background: var(--panel);
     border-color: var(--accent-line);
+  }
+  .tick {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    border-radius: 6px;
+    border: 1.5px solid var(--dim);
+    display: grid;
+    place-items: center;
+    color: var(--accent-ink);
+  }
+  .tick.on {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .count-actions {
+    display: flex;
+    gap: 14px;
+  }
+  .pick-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid var(--hair);
   }
   .item-text {
     min-width: 0;

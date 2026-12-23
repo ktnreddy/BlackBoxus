@@ -83,6 +83,9 @@ fun FirstRun(
     onCreated: (Created) -> Unit,
     onSignedIn: (AppStatus) -> Unit,
     onRecovered: (Created) -> Unit,
+    /** The accounts already on this phone, when this one is added to them. */
+    accounts: List<io.github.ktnreddy.blackboxus.core.AccountChoice> = emptyList(),
+    onBackToAccount: (AppStatus) -> Unit = {},
     /** Steps already taken, for previews and tests. */
     startAt: List<FirstRunStep> = emptyList(),
 ) {
@@ -165,16 +168,17 @@ fun FirstRun(
             }
         }
     }
-    fun signIn() {
+    /** [answer]: a security key's, in place of the code. */
+    fun send(answer: String?) {
         val asking = heldPassword != null
-        if (busy || !emailOk || secretKey.isBlank() || (if (asking) code.isBlank() else password.isEmpty())) return
+        if (busy || !emailOk || secretKey.isBlank() || (answer == null && if (asking) code.isBlank() else password.isEmpty())) return
         busy = true
         error = ""
         val (key, pw) = secretKey to (heldPassword ?: password)
         password = ""
         scope.launch {
             try {
-                onSignedIn(Api.signIn(email.trim(), key, pw, code.takeIf { asking }))
+                onSignedIn(Api.signIn(email.trim(), key, pw, answer ?: code.takeIf { asking }))
                 secretKey = ""
                 heldPassword = null
                 code = ""
@@ -192,6 +196,7 @@ fun FirstRun(
             }
         }
     }
+    fun signIn() = send(null)
     fun recover() {
         if (busy || !emailOk || recoveryKey.isBlank() || !ok) return
         busy = true
@@ -222,7 +227,7 @@ fun FirstRun(
         label = "first run",
     ) { step ->
         when (step) {
-            null -> Welcome(notice, onCreate = { go(Step.Email) }, onSignIn = { go(Step.SignIn) })
+            null -> Welcome(notice, accounts, onBackToAccount, onCreate = { go(Step.Email) }, onSignIn = { go(Step.SignIn) })
 
             Step.Email -> FlowScreen(
                 top = FlowTop.Steps(1, ::back),
@@ -298,7 +303,7 @@ fun FirstRun(
                     Modifier.padding(bottom = 4.dp),
                 )
                 if (heldPassword != null) {
-                    CodeField(code, { code = it }, enabled = !busy, onDone = ::signIn)
+                    CodeField(code, { code = it }, enabled = !busy, onKey = ::send, onDone = ::signIn)
                 } else {
                     Field(email, { email = it }, label = "Email", placeholder = "you@example.com", keyboard = KeyboardType.Email, enabled = !busy)
                     Field(password, { password = it }, label = "Master password", password = true, enabled = !busy)
@@ -377,7 +382,15 @@ fun FirstRun(
 }
 
 @Composable
-private fun Welcome(notice: String, onCreate: () -> Unit, onSignIn: () -> Unit) {
+private fun Welcome(
+    notice: String,
+    accounts: List<io.github.ktnreddy.blackboxus.core.AccountChoice>,
+    onBackToAccount: (AppStatus) -> Unit,
+    onCreate: () -> Unit,
+    onSignIn: () -> Unit,
+) {
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) AccountsSheet(accounts, onBackToAccount) { choosing = false }
     FlowScreen(
         top = FlowTop.None,
         glow = true,
@@ -386,6 +399,7 @@ private fun Welcome(notice: String, onCreate: () -> Unit, onSignIn: () -> Unit) 
         foot = {
             BigButton("Create an account", onCreate, flow = true)
             BigButton("I already have one", onSignIn, kind = ButtonKind.Ghost, flow = true)
+            if (accounts.isNotEmpty()) LinkButton("Back to my other account" + if (accounts.size > 1) "s" else "", { choosing = true }, Modifier.fillMaxWidth())
         },
     ) {
         Image(

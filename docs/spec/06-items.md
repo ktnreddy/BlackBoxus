@@ -71,6 +71,14 @@ Schema version 2 adds these kinds. They hold details the app keeps for itself ra
 | 25 | Passkey private key | Yes | PKCS#8, base64url |
 | 26 | Passkey algorithm | No | The COSE algorithm in decimal: `-7` (ES256) or `-8` (EdDSA) |
 
+Schema version 3 adds one more of these kinds:
+
+| Code | Kind | Concealed | Value |
+| --- | --- | --- | --- |
+| 27 | Field history | Yes | What a field of kinds 1 to 12 held before it was changed or removed. The label is when, Unix milliseconds in decimal, a space, and the field's kind in decimal; the value is the field's own label (without line breaks), a line feed, and what it held. |
+
+A login's password goes to password history (13) when it is replaced by another. Clients keep the newest 30 earlier values of other fields, taking at most 8 192 bytes together, and drop the oldest first when the item would otherwise be too large to save. A client MUST skip a history field it can't read rather than fail, and MUST let the user clear an item's history, since it can hold secrets they want gone.
+
 Trashed and archived items MUST NOT be offered for autofill, counted in password health, or listed with the vault's other items; they are listed in the trash and archive.
 
 "Concealed" is a display hint: clients hide these values until the user chooses to reveal or copy them.
@@ -78,7 +86,7 @@ Trashed and archived items MUST NOT be offered for autofill, counted in password
 ### Encoding
 
 ```
-content = u8(schema)                  schema version: 1 or 2
+content = u8(schema)                  schema version: 1, 2 or 3
         ‖ u8(item_type)
         ‖ u64be(created_ms) ‖ u64be(modified_ms)   Unix time in milliseconds
         ‖ u16be(field_count)

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import Icon from "../../components/Icon.svelte";
-  import { errorMessage, passwordHealth, type Health, type HealthFinding } from "../../api";
+  import { errorMessage, passwordHealth, type CardDue, type Health, type HealthFinding } from "../../api";
 
   /** Password health: weak, reused and leaked passwords. The passwords
    *  are checked in Rust; this only gets the findings. */
@@ -14,7 +14,9 @@
     onclose: () => void;
   } = $props();
 
-  type Kind = "leaked" | "reused" | "weak" | "due" | "two_step";
+  type Kind = "leaked" | "reused" | "weak" | "due" | "two_step" | "insecure" | "cards";
+  /** Kinds listed only when there are some. */
+  const WHEN_ANY: Kind[] = ["due", "insecure", "cards"];
   let health = $state<Health | null>(null);
   let checking = $state(false);
   let error = $state("");
@@ -51,16 +53,23 @@
     const day = new Date(`${f.due}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
     return f.overdue ? `Was due ${day} · ` : `Change by ${day} · `;
   }
+  /** "Expired in Nov 2026" or "Expires at the end of Jan 2027". */
+  function cardText(c: CardDue): string {
+    const month = new Date(`${c.month}-01T00:00:00`).toLocaleDateString(undefined, { month: "short", year: "numeric" });
+    return c.expired ? `Expired in ${month}` : `Expires at the end of ${month}`;
+  }
   /** Findings that count against the score; reminders not yet due don't. */
   const problems = $derived(
     health?.findings.filter((f) => f.weak || f.reused > 0 || f.leaked !== null || f.overdue).length ?? 0,
   );
   const count = (k: Kind) =>
-    k === "two_step" ? (health?.two_step.length ?? 0) : (health?.findings.filter((f) => has(f, k)).length ?? 0);
+    k === "two_step" || k === "insecure" || k === "cards" ? (health?.[k].length ?? 0) : (health?.findings.filter((f) => has(f, k)).length ?? 0);
   /** Rows for the chosen kind, in one shape. */
   const shown = $derived(
-    kind === "two_step"
-      ? (health?.two_step.map((t) => ({ vault: t.vault, item: t.item, title: t.title, sub: t.site, leaked: null })) ?? [])
+    kind === "cards"
+      ? (health?.cards.map((c) => ({ vault: c.vault, item: c.item, title: c.title, sub: cardText(c), leaked: null })) ?? [])
+      : kind === "two_step" || kind === "insecure"
+      ? (health?.[kind].map((t) => ({ vault: t.vault, item: t.item, title: t.title, sub: t.site, leaked: null })) ?? [])
       : (health?.findings
           .filter((f) => has(f, kind))
           .map((f) => ({
@@ -81,6 +90,12 @@
       title: "Two-step available",
       why: "These sites can also ask for a one-time code. Turn it on in the site's security settings, then add the setup key to the login.",
     },
+    {
+      id: "insecure",
+      title: "Not secure",
+      why: "These websites are saved with http, so others on the network can read a password sent to them. If the site works with https, change the address.",
+    },
+    { id: "cards", title: "Cards expiring", why: "Add the new card's details when it arrives, or delete the old one." },
   ];
   const verdict = $derived(
     !health ? "" : health.score >= 90 ? "Looking good" : health.score >= 70 ? "Good, with a few fixes" : "Needs attention",
@@ -119,7 +134,7 @@
     {#if error}<p class="note" role="alert"><Icon name="alert" />{error}</p>{/if}
 
     <div class="tabs" role="tablist" aria-label="Kind">
-      {#each KINDS.filter((k) => k.id !== "due" || count("due") > 0 || kind === "due") as k (k.id)}
+      {#each KINDS.filter((k) => !WHEN_ANY.includes(k.id) || count(k.id) > 0 || kind === k.id) as k (k.id)}
         <button type="button" role="tab" class="tab" aria-selected={kind === k.id} onclick={() => (kind = k.id)}>
           {k.title}<span class={["n", { bad: k.id === "leaked" && count(k.id) > 0 }]}>{count(k.id)}</span>
         </button>
@@ -137,7 +152,7 @@
               {kind === "leaked" && f.leaked ? `Seen ${f.leaked.toLocaleString()} times · ` : ""}{f.sub}
             </span>
           </span>
-          <button type="button" class="btn ghost sm" onclick={() => onfix(f.vault, f.item)}>{kind === "two_step" ? "Set up" : "Fix"}</button>
+          <button type="button" class="btn ghost sm" onclick={() => onfix(f.vault, f.item)}>{kind === "two_step" ? "Set up" : kind === "cards" ? "Update" : "Fix"}</button>
         </li>
       {:else}
         {#if health}<li class="small none"><Icon name="check" size={16} />Nothing to fix here.</li>{/if}

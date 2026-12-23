@@ -28,7 +28,7 @@ val DmMono = FontFamily(
     Font(R.font.dm_mono_medium, FontWeight.Medium),
 )
 
-/** The text styles of the phone design (apps/desktop/src/mobile/mobile.css). */
+/** The text styles of the phone design. */
 object Type {
     private val base = TextStyle(fontFamily = DmSans, fontSize = 16.sp, color = Palette.text)
 

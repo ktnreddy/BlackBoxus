@@ -4,6 +4,7 @@
     browserStatus,
     errorMessage,
     onBrowserPairing,
+    onQuickSearch,
     type AppStatus,
     type EmergencyKit as Kit,
     type PairingRequest,
@@ -16,7 +17,6 @@
   import Unlock from "./lib/screens/Unlock.svelte";
   import Vault from "./lib/screens/Vault.svelte";
   import Welcome from "./lib/screens/Welcome.svelte";
-  import MobileApp from "./mobile/MobileApp.svelte";
 
   let status = $state<AppStatus | null>(null);
   let failure = $state("");
@@ -55,16 +55,21 @@
     };
   });
 
+  /** The quick search shortcut was pressed: shown now, or once unlocked. */
+  let quickSearch = $state(false);
+  $effect(() => {
+    const stop = onQuickSearch(() => (quickSearch = true));
+    return () => {
+      stop.then((f) => f(), () => {});
+    };
+  });
+
   appStatus().then(
     (s) => (status = s),
     (e: unknown) => (failure = errorMessage(e)),
   ).finally(() => document.getElementById("splash")?.remove());
 </script>
 
-{#if status?.mobile}
-  <!-- Phones get their own screens, made for one hand and a small screen. -->
-  <MobileApp initial={status} />
-{:else}
 {#if pairingRequest}
   <PairingDialog request={pairingRequest} />
 {/if}
@@ -77,7 +82,6 @@
   {:else if kit}
     <EmergencyKit
       {kit}
-      mobile={status.mobile}
       again={kitAgain}
       step={kitStep}
       ondone={() => {
@@ -110,6 +114,10 @@
         notice={lockNotice}
         onsignup={() => (firstRun = "signup")}
         onsignin={() => (firstRun = "signin")}
+        onback={(s) => {
+          lockNotice = "";
+          status = s;
+        }}
       />
     {/if}
   {:else if status.locked && recovering}
@@ -119,18 +127,24 @@
       onback={() => (recovering = false)}
     />
   {:else if status.locked}
-    <Unlock
-      {status}
-      notice={lockNotice}
-      onforgot={() => (recovering = true)}
-      onchange={(s) => {
-        lockNotice = "";
-        status = s;
-      }}
-    />
+    <!-- Built again for each account, so nothing typed for one, such as a
+         password waiting for its code, is there for the next. -->
+    {#key status.account.email}
+      <Unlock
+        {status}
+        notice={lockNotice}
+        onforgot={() => (recovering = true)}
+        onchange={(s) => {
+          lockNotice = "";
+          status = s;
+        }}
+      />
+    {/key}
   {:else}
     <Vault
       {status}
+      {quickSearch}
+      onquicksearched={() => (quickSearch = false)}
       onkit={(k) => {
         kit = k;
         // A new recovery key is shown only once, so ask to confirm it was
@@ -147,13 +161,10 @@
     />
   {/if}
 </div>
-{/if}
 
 <style>
   .shell {
     height: 100%;
-    /* Phones draw the app under their status and navigation bars. */
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
     display: flex;
     flex-direction: column;
     overflow: hidden;

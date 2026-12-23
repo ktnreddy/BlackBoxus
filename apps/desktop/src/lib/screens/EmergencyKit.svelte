@@ -7,7 +7,6 @@
     kit,
     again = false,
     step = "Step 2 of 3",
-    mobile = false,
     ondone,
   }: {
     kit: EmergencyKit;
@@ -15,8 +14,6 @@
     again?: boolean;
     /** Where this is in a longer flow, if anywhere. */
     step?: string | null;
-    /** On a phone, which can't print from the app or take screenshots of it. */
-    mobile?: boolean;
     ondone: () => void;
   } = $props();
 
@@ -53,28 +50,20 @@
       <p class="note">
         <Icon name="alert" />
         <span
-          >This is the only time your recovery key is shown. {mobile
-            ? "Write it down now."
-            : "Print or save the kit now."}</span
+          >This is the only time your recovery key is shown. Print or save the kit now.</span
         >
       </p>
     {/if}
     <ul class="checks">
-      {#if mobile}
-        <li><span class="good"><Icon name="check" /></span>Write it down on paper, exactly as shown</li>
-      {:else}
-        <li><span class="good"><Icon name="check" /></span>Print it, or save it as a PDF on a USB drive</li>
-      {/if}
+      <li><span class="good"><Icon name="check" /></span>Print it, or save it as a PDF on a USB drive</li>
       <li><span class="bad"><Icon name="x" /></span>Don't email it to yourself or keep it in the cloud</li>
       <li><span class="good"><Icon name="check" /></span>Your master password is never in the kit</li>
     </ul>
-    {#if !mobile}
-      <div class="row">
-        <button type="button" class="btn primary" onclick={() => window.print()}>
-          <Icon name="print" />Print or save as PDF
-        </button>
-      </div>
-    {/if}
+    <div class="row">
+      <button type="button" class="btn primary" onclick={() => window.print()}>
+        <Icon name="print" />Print or save as PDF
+      </button>
+    </div>
     {#if !again}
     <div class="rule"></div>
     <div class="row confirm">

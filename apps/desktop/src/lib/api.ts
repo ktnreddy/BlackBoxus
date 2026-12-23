@@ -8,6 +8,8 @@ export interface AppStatus {
   server: string;
   /** The account set up on this computer, if any. */
   account: { email: string } | null;
+  /** Every account on this computer; none is in use while one is added. */
+  accounts: { id: string; email: string; active: boolean }[];
   locked: boolean;
   offline: boolean;
   hello: {
@@ -17,14 +19,12 @@ export interface AppStatus {
     /** The sensor is there but no fingerprint, face or screen lock is set up yet. */
     setup_needed: boolean;
     /** Which it is. */
-    kind: "windows_hello" | "fingerprint" | "touch_id" | "face_id";
+    kind: "windows_hello" | "touch_id";
   };
   /** Signing in to unlock cancelled the account's deletion. */
   deletion_cancelled: boolean;
-  /** A phone: no browser extension, and the window is narrow. */
-  mobile: boolean;
   /** The system the app runs on. */
-  platform: "windows" | "macos" | "linux" | "android" | "ios";
+  platform: "windows" | "macos" | "linux";
 }
 
 /** An error from the Rust side, safe to show to the user. */
@@ -181,8 +181,8 @@ export interface ItemView {
   expires: string | null;
   trashed_ms: number | null;
   archived_ms: number | null;
-  /** When each old password was replaced, newest first. */
-  password_history: number[];
+  /** What its fields held before, newest first. */
+  history: (FieldView & { at_ms: number })[];
   /** Attached files: names and sizes only. */
   attachments: { name: string; size: number }[];
 }
@@ -203,11 +203,30 @@ export interface ItemInput {
   expires?: string | undefined;
 }
 
-export type ItemAction = "favorite" | "unfavorite" | "trash" | "restore" | "archive" | "unarchive";
+export type ItemAction = "favorite" | "unfavorite" | "trash" | "restore" | "archive" | "unarchive" | "clear_history";
 
 /** Favourites, trashes, restores or archives an item. */
 export function markItem(vault: string, item: string, action: ItemAction): Promise<void> {
   return invoke<void>("mark_item", { vault, item, action });
+}
+
+/** `markItem` for several items. */
+export function markItems(vault: string, items: string[], action: ItemAction): Promise<void> {
+  return invoke<void>("mark_items", { vault, items, action });
+}
+
+/** Adds a tag to several items, or takes it off them. */
+export function tagItems(vault: string, items: string[], tag: string, remove = false): Promise<void> {
+  return invoke<void>("tag_items", { vault, items, tag, remove });
+}
+
+/** Moves items to another vault. Ones with files stay (`with_files`). */
+export function moveItems(
+  vault: string,
+  items: string[],
+  to: string,
+): Promise<{ moved: number; with_files: number }> {
+  return invoke<{ moved: number; with_files: number }>("move_items", { vault, items, to });
 }
 
 /** Deletes everything in a vault's trash for good. */
@@ -220,14 +239,19 @@ export function purgeOldTrash(): Promise<number> {
   return invoke<number>("purge_old_trash");
 }
 
-/** One of a login's old passwords, newest first. */
-export function revealOldPassword(vault: string, item: string, index: number, owner?: string): Promise<string> {
-  return invoke<string>("reveal_old_password", { vault, item, index, owner });
+/** What a field held before, by its place in the item's history. */
+export function revealOldValue(vault: string, item: string, index: number, owner?: string): Promise<string> {
+  return invoke<string>("reveal_old_value", { vault, item, index, owner });
 }
 
-/** Copies one of a login's old passwords; cleared after 30 seconds. */
-export function copyOldPassword(vault: string, item: string, index: number, owner?: string): Promise<void> {
-  return invoke<void>("copy_old_password", { vault, item, index, owner });
+/** Copies what a field held before; cleared after 30 seconds. */
+export function copyOldValue(vault: string, item: string, index: number, owner?: string): Promise<void> {
+  return invoke<void>("copy_old_value", { vault, item, index, owner });
+}
+
+/** Puts it back in its field; what the field holds now joins the history. */
+export function restoreOldValue(vault: string, item: string, index: number): Promise<void> {
+  return invoke<void>("restore_old_value", { vault, item, index });
 }
 
 export interface Synced {
@@ -318,7 +342,9 @@ export function deleteItem(vault: string, item: string): Promise<void> {
 
 export type GeneratorOptions =
   | { kind: "random"; length: number; digits: boolean; symbols: boolean }
-  | { kind: "passphrase"; words: number; separator: string; capitalise: boolean; number: boolean };
+  | { kind: "passphrase"; words: number; separator: string; capitalise: boolean; number: boolean }
+  | { kind: "pin"; length: number }
+  | { kind: "username"; separator: string; number: boolean };
 
 export interface Generated {
   password: string;
@@ -439,47 +465,6 @@ export function exportVaults(request: {
   return invoke<ExportDone | null>("export_vaults", { request: { ...request, day: today() } });
 }
 
-/** Scans a QR code with the phone's camera and returns its text. */
-export function scanCode(): Promise<string> {
-  return invoke<string>("scan_code");
-}
-
-export function cancelScan(): Promise<void> {
-  return invoke<void>("cancel_scan");
-}
-
-/** The last time Android asked BlackBoxus about a form in another app. */
-export interface AutofillLast {
-  /** When Android last connected to the service, Unix ms; 0 if never. */
-  connected_at: number;
-  /** When it last asked about a form, Unix ms; 0 if never. */
-  at: number;
-  /** The app that showed the form. */
-  app: string;
-  outcome: "offered" | "no_fields" | "own_app" | "no_form" | "error" | "";
-  username: boolean;
-  password: boolean;
-}
-
-export interface AutofillStatus {
-  /** Whether BlackBoxus is the phone's autofill service. */
-  enabled: boolean;
-  last: AutofillLast | null;
-  /** Whether Chrome lets autofill services fill its pages; absent if
-   *  Chrome isn't installed or can't say. */
-  chrome?: boolean | null;
-}
-
-/** The phone's autofill service; null on desktops. */
-export function autofillStatus(): Promise<AutofillStatus | null> {
-  return invoke<AutofillStatus | null>("autofill_status");
-}
-
-/** Opens the phone's setting for choosing the autofill service. */
-export function autofillSettings(chrome = false): Promise<void> {
-  return invoke<void>("autofill_settings", { chrome });
-}
-
 /** How many of the chosen file's items are already in `vault` and will be left out. */
 export function importDuplicates(vault: string): Promise<number> {
   return invoke<number>("import_duplicates", { vault });
@@ -530,6 +515,8 @@ export interface Settings {
   auto_lock_minutes: number;
   /** Seconds before a copied password or code is cleared: 15, 30, 60, 90 or 120. */
   clipboard_seconds: number;
+  /** Whether a shortcut opens quick search from any app. */
+  quick_search?: boolean;
 }
 
 export function getSettings(): Promise<Settings> {
@@ -543,6 +530,16 @@ export function setSettings(settings: Partial<Settings>): Promise<Settings> {
 
 export function showEmergencyKit(password: string): Promise<EmergencyKit> {
   return invoke<EmergencyKit>("show_emergency_kit", { password });
+}
+
+/** Locks, and uses another account on this computer. */
+export function switchAccount(id: string): Promise<AppStatus> {
+  return invoke<AppStatus>("switch_account", { id });
+}
+
+/** Locks, and gets ready for another account to be signed in to or made. */
+export function addAccount(): Promise<AppStatus> {
+  return invoke<AppStatus>("add_account");
 }
 
 export function signOut(): Promise<AppStatus> {
@@ -646,6 +643,11 @@ export function onBrowserPairing(f: (request: PairingRequest | null) => void): P
   return listen<PairingRequest | null>("browser-pairing", (e) => f(e.payload));
 }
 
+/** The quick search shortcut was pressed, in whatever app. */
+export function onQuickSearch(f: () => void): Promise<() => void> {
+  return listen<null>("quick-search", () => f());
+}
+
 /** What the server says changed. Only a hint: syncing checks everything. */
 export type ServerHint = { kind: "vault"; id: string } | { kind: "shares" } | { kind: "emergency" };
 
@@ -740,8 +742,9 @@ export interface HealthFinding {
   overdue: boolean;
 }
 
-/** A login whose website offers one-time codes it doesn't have yet. */
-export interface TwoStep {
+/** A login with advice about its website: it offers one-time codes the login
+ *  doesn't have yet, or it is saved without https. */
+export interface SiteAdvice {
   vault: string;
   vault_name: string;
   item: string;
@@ -750,13 +753,28 @@ export interface TwoStep {
   site: string;
 }
 
+/** A card that has expired or soon will. */
+export interface CardDue {
+  vault: string;
+  vault_name: string;
+  item: string;
+  title: string;
+  /** The last month it works, YYYY-MM. */
+  month: string;
+  expired: boolean;
+}
+
 export interface Health {
   logins: number;
   findings: HealthFinding[];
   leaks_checked: boolean;
   score: number;
   /** Advice, not counted in the score. */
-  two_step: TwoStep[];
+  two_step: SiteAdvice[];
+  /** Advice: websites saved without https. */
+  insecure: SiteAdvice[];
+  /** Advice: cards that have expired or soon will. */
+  cards: CardDue[];
 }
 
 /** Checks saved passwords on this device. With `checkLeaks`, also asks
@@ -969,6 +987,37 @@ export function newSecretKey(password: string): Promise<EmergencyKit> {
 export interface TwoStepStatus {
   enabled: boolean;
   backup_codes_left: number;
+  /** Security keys, oldest first. */
+  keys: SecurityKey[];
+}
+
+export interface SecurityKey {
+  id: string;
+  added_ms: number;
+}
+
+/** Whether the sign-in waiting for its code can use a security key instead. */
+export function signInHasKey(): Promise<boolean> {
+  return invoke<boolean>("sign_in_has_key");
+}
+
+/** Waits for a security key to be touched. Resolves to its answer, given in
+ *  place of the code; fails with `key_pin_needed` when it wants its PIN. */
+export function signInKey(pin?: string): Promise<string> {
+  return invoke<string>("sign_in_key", { pin: pin ?? null });
+}
+
+/** Adds a security key, once the password is right and the key is touched. */
+export function securityKeyAdd(password: string, pin?: string): Promise<void> {
+  return invoke<void>("security_key_add", { password, pin: pin ?? null });
+}
+
+export function securityKeyCancel(): Promise<void> {
+  return invoke<void>("security_key_cancel");
+}
+
+export function securityKeyRemove(password: string, id: string): Promise<void> {
+  return invoke<void>("security_key_remove", { password, id });
 }
 
 export function twoStepStatus(): Promise<TwoStepStatus> {

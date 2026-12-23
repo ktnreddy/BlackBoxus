@@ -16,8 +16,9 @@
     removeAttachment,
     saveAttachment,
     revealField,
-    revealOldPassword,
-    copyOldPassword,
+    revealOldValue,
+    copyOldValue,
+    restoreOldValue,
     type ItemAction,
     type ItemView,
   } from "../../api";
@@ -99,6 +100,7 @@
     revealed = {};
     oldShown = {};
     historyOpen = false;
+    clearingHistory = false;
     confirmDelete = false;
     getItem(v, id, owner).then(
       (i) => (item = i),
@@ -152,6 +154,7 @@
     restore: "Restored.",
     archive: "Archived. It won't be offered for filling.",
     unarchive: "Moved back to your items.",
+    clear_history: "History cleared.",
   };
   let marking = $state(false);
   let sharing = $state(false);
@@ -233,9 +236,30 @@
     }
   }
 
-  /** Old passwords shown, by their place in the history (newest first). */
+  /** Earlier values shown, by their place in the history (newest first). */
   let oldShown = $state<Record<number, string>>({});
   let historyOpen = $state(false);
+  let clearingHistory = $state(false);
+
+  /** Changes the history, then shows the item as it is now. */
+  async function changeHistory(change: () => Promise<void>, done: string) {
+    if (marking) return;
+    marking = true;
+    clearingHistory = false;
+    try {
+      await change();
+      // Shown values are kept by their place, which moves.
+      oldShown = {};
+      revealed = {};
+      await reload();
+      onchanged();
+      onnotice(done);
+    } catch (e) {
+      onnotice(errorMessage(e));
+    } finally {
+      marking = false;
+    }
+  }
 
   async function toggleOld(index: number) {
     if (index in oldShown) {
@@ -244,7 +268,7 @@
       return;
     }
     try {
-      const value = await revealOldPassword(vault, itemId, index, owner);
+      const value = await revealOldValue(vault, itemId, index, owner);
       oldShown = { ...oldShown, [index]: value };
       setTimeout(() => {
         const { [index]: _, ...rest } = oldShown;
@@ -257,7 +281,7 @@
 
   async function copyOld(index: number) {
     try {
-      await copyOldPassword(vault, itemId, index, owner);
+      await copyOldValue(vault, itemId, index, owner);
       onnotice("Copied. The clipboard clears in 30 seconds.");
     } catch (e) {
       onnotice(errorMessage(e));
@@ -451,7 +475,8 @@
     </dl>
   {/if}
 
-  {#if item.password_history.length > 0}
+  {#if item.history.length > 0}
+    {const mayChange = $derived(writable && item.trashed_ms === null)}
     <div class="card history">
       <button
         type="button"
@@ -460,43 +485,72 @@
         onclick={() => (historyOpen = !historyOpen)}
       >
         <Icon name="history" size={16} />
-        <span>Password history</span>
-        <span class="small">{item.password_history.length}</span>
+        <span>History</span>
+        <span class="small">{item.history.length}</span>
       </button>
       {#if historyOpen}
         <ul class="history-list">
-          {#each item.password_history as changedMs, h (h)}
+          {#each item.history as old, h (h)}
+            {const name = $derived(old.kind === "title" && !old.label ? "Title" : label(old))}
             <li class="field-row">
               <div class="field-text">
-                <span class="small">Used until {day(changedMs)}</span>
-                {#if h in oldShown}
+                <span class="small">{name} · until {day(old.at_ms)}</span>
+                {#if !old.concealed}
+                  <span class="selectable">{old.value}</span>
+                {:else if h in oldShown}
                   <span class="mono selectable">{oldShown[h]}</span>
                 {:else}
                   <span class="dots" aria-label="Hidden">••••••••••••••</span>
                 {/if}
               </div>
               <div class="field-actions">
-                <button
-                  type="button"
-                  class="icon-btn"
-                  aria-label={h in oldShown ? "Hide old password" : "Show old password"}
-                  aria-pressed={h in oldShown}
-                  onclick={() => toggleOld(h)}
-                >
-                  <Icon name={h in oldShown ? "eyeOff" : "eye"} />
-                </button>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  aria-label="Copy old password"
-                  onclick={() => copyOld(h)}
-                >
+                {#if mayChange}
+                  <button
+                    type="button"
+                    class="btn ghost sm"
+                    disabled={marking}
+                    onclick={() =>
+                      changeHistory(
+                        () => restoreOldValue(vault, itemId, h),
+                        "Put back. What it replaced is in the history.",
+                      )}>Put back</button
+                  >
+                {/if}
+                {#if old.concealed}
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    aria-label={h in oldShown ? `Hide earlier ${name}` : `Show earlier ${name}`}
+                    aria-pressed={h in oldShown}
+                    onclick={() => toggleOld(h)}
+                  >
+                    <Icon name={h in oldShown ? "eyeOff" : "eye"} />
+                  </button>
+                {/if}
+                <button type="button" class="icon-btn" aria-label={`Copy earlier ${name}`} onclick={() => copyOld(h)}>
                   <Icon name="copy" />
                 </button>
               </div>
             </li>
           {/each}
         </ul>
+        {#if mayChange}
+          <div class="history-foot">
+            {#if clearingHistory}
+              <button
+                type="button"
+                class="btn ghost sm"
+                disabled={marking}
+                onclick={() =>
+                  changeHistory(() => markItem(vault, itemId, "clear_history"), MARKED.clear_history)}
+                >Clear for good</button
+              >
+              <button type="button" class="link" onclick={() => (clearingHistory = false)}>Keep it</button>
+            {:else}
+              <button type="button" class="link" onclick={() => (clearingHistory = true)}>Clear history</button>
+            {/if}
+          </div>
+        {/if}
       {/if}
     </div>
   {/if}
@@ -715,6 +769,19 @@
   }
   .history-head span:first-of-type {
     flex: 1;
+  }
+  .history-list .field-text > span {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .history-list .field-text > span + span {
+    margin-top: 4px;
+  }
+  .history-foot {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 20px 16px;
   }
   .history-list {
     margin: 0;

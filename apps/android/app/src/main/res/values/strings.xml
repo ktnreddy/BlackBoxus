@@ -6,6 +6,11 @@
     <string name="shortcut_generate">New password</string>
     <string name="shortcut_search">Search</string>
 
+    <!-- The home screen widget and the Quick Settings tile -->
+    <string name="widget_search">Search BlackBoxus</string>
+    <string name="widget_description">Search your vaults or make a new password. Nothing from your vaults shows here.</string>
+    <string name="tile_search">Search logins</string>
+
     <!-- Autofill in other apps -->
     <string name="autofill_service_label">BlackBoxus</string>
     <string name="autofill_offer">Fill with BlackBoxus</string>

@@ -118,19 +118,25 @@ pub(crate) fn dispatch<H: app_core::Host>(
             let owner: Option<String> = arg(a, "owner")?;
             out(api::copy_field(state, vault, item, index, owner)?)
         }
-        "reveal_old_password" => {
+        "reveal_old_value" => {
             let vault: String = arg(a, "vault")?;
             let item: String = arg(a, "item")?;
             let index: usize = arg(a, "index")?;
             let owner: Option<String> = arg(a, "owner")?;
-            out(api::reveal_old_password(state, vault, item, index, owner)?)
+            out(api::reveal_old_value(state, vault, item, index, owner)?)
         }
-        "copy_old_password" => {
+        "copy_old_value" => {
             let vault: String = arg(a, "vault")?;
             let item: String = arg(a, "item")?;
             let index: usize = arg(a, "index")?;
             let owner: Option<String> = arg(a, "owner")?;
-            out(api::copy_old_password(state, vault, item, index, owner)?)
+            out(api::copy_old_value(state, vault, item, index, owner)?)
+        }
+        "restore_old_value" => {
+            let vault: String = arg(a, "vault")?;
+            let item: String = arg(a, "item")?;
+            let index: usize = arg(a, "index")?;
+            out(api::restore_old_value(state, vault, item, index)?)
         }
         // Files: the app opens them with Android's picker and hands over
         // the open descriptor, taken first so it's closed on any error.
@@ -209,6 +215,28 @@ pub(crate) fn dispatch<H: app_core::Host>(
             let index: usize = arg(a, "index")?;
             let _busy = state.begin()?;
             out(api::remove_attachment(state, vault, item, index)?)
+        }
+        "mark_items" => {
+            let vault: String = arg(a, "vault")?;
+            let items: Vec<String> = arg(a, "items")?;
+            let action: String = arg(a, "action")?;
+            let _busy = state.begin()?;
+            out(api::mark_items(state, vault, items, action)?)
+        }
+        "tag_items" => {
+            let vault: String = arg(a, "vault")?;
+            let items: Vec<String> = arg(a, "items")?;
+            let tag: String = arg(a, "tag")?;
+            let remove: bool = arg(a, "remove")?;
+            let _busy = state.begin()?;
+            out(api::tag_items(state, vault, items, tag, remove)?)
+        }
+        "move_items" => {
+            let vault: String = arg(a, "vault")?;
+            let items: Vec<String> = arg(a, "items")?;
+            let to: String = arg(a, "to")?;
+            let _busy = state.begin()?;
+            out(api::move_items(state, vault, items, to)?)
         }
         "mark_item" => {
             let vault: String = arg(a, "vault")?;
@@ -464,6 +492,26 @@ pub(crate) fn dispatch<H: app_core::Host>(
             let _busy = state.begin()?;
             out(api::two_step_turn_off(state, password)?)
         }
+        "sign_in_key_ask" => out(api::sign_in_key_ask(state)?),
+        "security_key_start" => out(api::security_key_start(state)?),
+        "security_key_add" => {
+            let password: Zeroizing<String> = arg(a, "password")?;
+            let client_data: String = arg(a, "client_data")?;
+            let auth_data: String = arg(a, "auth_data")?;
+            let _busy = state.begin()?;
+            out(api::security_key_add(
+                state,
+                password,
+                client_data,
+                auth_data,
+            )?)
+        }
+        "security_key_remove" => {
+            let password: Zeroizing<String> = arg(a, "password")?;
+            let id: String = arg(a, "id")?;
+            let _busy = state.begin()?;
+            out(api::security_key_remove(state, password, id)?)
+        }
         "two_step_new_codes" => {
             let password: Zeroizing<String> = arg(a, "password")?;
             let _busy = state.begin()?;
@@ -547,6 +595,15 @@ pub(crate) fn dispatch<H: app_core::Host>(
             let _busy = state.begin()?;
             out(api::hello_enable(state)?)
         }
+        "switch_account" => {
+            let id: String = arg(a, "id")?;
+            let _busy = state.begin()?;
+            out(api::switch_account(state, id)?)
+        }
+        "add_account" => {
+            let _busy = state.begin()?;
+            out(api::add_account(state)?)
+        }
         "sign_out" => {
             let _busy = state.begin()?;
             out(api::sign_out(state)?)
@@ -590,10 +647,14 @@ const COMMANDS: &[&str] = &[
     "get_item",
     "reveal_field",
     "copy_field",
-    "reveal_old_password",
-    "copy_old_password",
+    "reveal_old_value",
+    "copy_old_value",
+    "restore_old_value",
     "remove_attachment",
     "mark_item",
+    "mark_items",
+    "tag_items",
+    "move_items",
     "empty_trash",
     "purge_old_trash",
     "save_item",
@@ -651,6 +712,10 @@ const COMMANDS: &[&str] = &[
     "two_step_turn_on",
     "two_step_turn_off",
     "two_step_new_codes",
+    "sign_in_key_ask",
+    "security_key_start",
+    "security_key_add",
+    "security_key_remove",
     "sign_in_history",
     "sign_in_notices",
     "sign_in_notices_seen",
@@ -670,6 +735,8 @@ const COMMANDS: &[&str] = &[
     "sync_vaults",
     "import_start",
     "hello_enable",
+    "switch_account",
+    "add_account",
     "sign_out",
     "delete_account",
 ];
@@ -687,7 +754,8 @@ mod tests {
             let takes_state = rest.contains("(state: &AppState")
                 || rest.contains("(host: &impl Host")
                 || source.contains(&format!("pub fn {name}(\n    state: &AppState"));
-            if takes_state {
+            // For computers only: it waits for the key itself, in one go.
+            if takes_state && name != "security_key_add_with" {
                 assert!(
                     super::COMMANDS.contains(&name),
                     "{name} is missing from the table"

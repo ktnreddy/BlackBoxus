@@ -5,6 +5,7 @@
    *  password is typed here and never sent. */
   import { onDestroy } from "svelte";
   import Icon from "../components/Icon.svelte";
+  import KeyStep from "../components/KeyStep.svelte";
   import PasswordField from "../components/PasswordField.svelte";
   import {
     cleanCode,
@@ -85,13 +86,18 @@
     !busy && (held !== null ? cleanCode(code).length >= 6 : password.length > 0),
   );
 
-  async function signIn(event: SubmitEvent) {
+  function signIn(event: SubmitEvent) {
     event.preventDefault();
-    if (!ready) return;
+    if (ready) go();
+  }
+
+  /** `answer`: a security key's, in place of the code. */
+  async function go(answer?: string) {
+    if (busy) return;
     busy = true;
     error = "";
     const pw = held ?? password;
-    const typedCode = held !== null ? cleanCode(code) : undefined;
+    const typedCode = answer ?? (held !== null ? cleanCode(code) : undefined);
     password = "";
     try {
       onsignedin(await deviceCodeSignIn(pw, typedCode));
@@ -133,6 +139,7 @@
           />
         </div>
         <p class="small hint">From your authenticator app, or one of your backup codes.</p>
+        <KeyStep disabled={busy} onanswer={go} onerror={(t) => (error = t)} />
       </div>
     {/if}
     {#if error}<p class="note error" role="alert"><Icon name="alert" />{error}</p>{/if}

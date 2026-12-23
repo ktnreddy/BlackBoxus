@@ -69,6 +69,7 @@ struct UnlockScreen: View {
                     }
                 }
                 VStack(spacing: 4) {
+                    if status.accounts.count > 1 { AccountsMenu(title: "Switch account", accounts: status.accounts) { error = $0 } }
                     Button("Forgot your master password?") { forgot = true }
                         // Wraps at large text sizes rather than "Forgot your master pass…".
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -287,5 +288,37 @@ struct KitScreen: View {
             MainButton(title: shown.again ? "Done" : "Continue", enabled: shown.again || written, action: onDone)
         }
         .privacySensitive()
+    }
+}
+
+/// The accounts on this device, as a menu: choosing another locks the one in
+/// use. Only one is ever open, and AutoFill offers only its logins.
+struct AccountsMenu: View {
+    let title: String
+    let accounts: [AccountChoice]
+    let onError: (String) -> Void
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Menu(title) {
+            ForEach(accounts) { account in
+                Button {
+                    guard !account.active else { return }
+                    run { try await Api.switchAccount(account.id) }
+                } label: {
+                    if account.active { Label(account.email, image: "check") } else { Text(account.email) }
+                }
+            }
+            if accounts.count < 5, accounts.contains(where: \.active) {
+                Divider()
+                Button("Add another account") { run { try await Api.addAccount() } }
+            }
+        }
+    }
+
+    private func run(_ work: @escaping () async throws -> AppStatus) {
+        Task {
+            do { model.changed(try await work()) } catch { onError(errorMessage(error)) }
+        }
     }
 }

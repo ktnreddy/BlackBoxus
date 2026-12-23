@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Makes a password or passphrase to copy (`GeneratorTab.svelte`).
+/// Makes a password, passphrase, PIN or username to copy (`GeneratorTab.svelte`).
 struct GeneratorTab: View {
     @EnvironmentObject private var store: VaultStore
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -13,22 +13,24 @@ struct GeneratorTab: View {
     @AppStorage("generator.words") private var words = 4.0
     @AppStorage("generator.separator") private var separator = "-"
     @AppStorage("generator.number") private var number = true
+    @AppStorage("generator.pinLength") private var pinLength = 6.0
+    @AppStorage("generator.nameSeparator") private var nameSeparator = ""
+    @AppStorage("generator.nameNumber") private var nameNumber = true
     @State private var result: Generated? = Preview.generated
     @State private var error = ""
     @State private var round = 0
 
-    private var key: String { "\(kind)\(length)\(digits)\(symbols)\(words)\(separator)\(number)\(round)" }
+    private var key: String { "\(kind)\(length)\(digits)\(symbols)\(words)\(separator)\(number)\(pinLength)\(nameSeparator)\(nameNumber)\(round)" }
     private var score: Int { result.map { ["Very strong": 4, "Strong": 3, "Fair": 2][$0.label] ?? 1 } ?? 0 }
 
     var body: some View {
         NavigationStack {
             Form {
-                Picker("Kind", selection: $kind) {
-                    Text("Passphrase").tag("passphrase")
-                    Text("Random").tag("random")
+                Section {
+                    Dropdown(name: "What to make", selection: $kind, options: ["passphrase", "random", "pin", "username"],
+                             text: { ["passphrase": "Passphrase", "random": "Random password", "pin": "PIN"][$0] ?? "Username" }) { Text("Make a") }
                 }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
+                .listRowBackground(Color.bbPanel)
                 Section {
                     VStack(alignment: .leading, spacing: 16) {
                         Text(styled).font(.system(size: 22, design: .monospaced)).textSelection(.enabled)
@@ -38,7 +40,11 @@ struct GeneratorTab: View {
                             .animation(reduceMotion ? nil : .snappy, value: result?.password)
                             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                             .privacySensitive()
-                        if let result {
+                        if kind == "pin" {
+                            Text("\(Int(pinLength)) digits · never an easy one like 1234").font(.footnote).foregroundStyle(Color.bbMuted)
+                        } else if kind == "username" {
+                            Text("Two random words, so it says nothing about you").font(.footnote).foregroundStyle(Color.bbMuted)
+                        } else if let result {
                             StrengthMeter(score: score, label: "\(result.label) · \(kind == "passphrase" ? "\(Int(words)) words" : "\(Int(length)) characters")", green: true)
                         }
                         ErrorText(text: error)
@@ -74,7 +80,13 @@ struct GeneratorTab: View {
                 }
                 .listRowBackground(Color.bbPanel)
                 Section {
-                    if kind == "passphrase" {
+                    if kind == "pin" {
+                        sliderRow("Digits", value: $pinLength, in: 4...12)
+                    } else if kind == "username" {
+                        Dropdown(name: "Separator", selection: $nameSeparator, options: ["", ".", "_", "-"],
+                                 text: { [".": "Dot (.)", "_": "Underscore (_)", "-": "Hyphen (-)"][$0] ?? "None" }) { Text("Separator") }
+                        Toggle("Add a number", isOn: $nameNumber)
+                    } else if kind == "passphrase" {
                         sliderRow("Words", value: $words, in: 3...10)
                         Dropdown(name: "Separator", selection: $separator, options: ["-", ".", " "],
                                  text: { ["-": "Hyphen (-)", ".": "Dot (.)"][$0] ?? "Space" }) { Text("Separator") }
@@ -85,7 +97,7 @@ struct GeneratorTab: View {
                         Toggle("Symbols", isOn: $symbols)
                     }
                 } footer: {
-                    Text(kind == "passphrase"
+                    Text(kind == "passphrase" || kind == "username"
                          ? "Words come from the EFF list. Nothing you make here is saved unless you put it in an item."
                          : "Nothing you make here is saved unless you put it in an item.")
                 }
@@ -100,9 +112,12 @@ struct GeneratorTab: View {
                     return
                 }
                 do {
-                    result = kind == "random"
-                        ? try await Api.randomPassword(length: Int(length), digits: digits, symbols: symbols)
-                        : try await Api.passphrase(words: Int(words), separator: separator, number: number)
+                    result = switch kind {
+                    case "random": try await Api.randomPassword(length: Int(length), digits: digits, symbols: symbols)
+                    case "pin": try await Api.pin(length: Int(pinLength))
+                    case "username": try await Api.username(separator: nameSeparator, number: nameNumber)
+                    default: try await Api.passphrase(words: Int(words), separator: separator, number: number)
+                    }
                     error = ""
                 } catch { self.error = errorMessage(error) }
             }

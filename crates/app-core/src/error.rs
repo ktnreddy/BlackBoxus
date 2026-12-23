@@ -15,6 +15,12 @@ pub enum AppError {
     /// An account is already set up on this device.
     #[error("An account is already set up on this device.")]
     AccountExists,
+    /// The account is on this device already, next to the one in use.
+    #[error("That account is already on this device. Switch to it instead.")]
+    AccountHere,
+    /// No more accounts fit on this device.
+    #[error("This device has 5 accounts, the most it can hold. Sign out of one first.")]
+    TooManyAccounts,
     /// The master password field was empty.
     #[error("Enter your master password.")]
     EmptyPassword,
@@ -108,6 +114,26 @@ pub enum AppError {
     /// A wrong two-step code.
     #[error("That code isn't right. Check the time on your phone, or use a backup code.")]
     WrongCode,
+    /// No security key answered.
+    #[error("No security key answered. Plug it in, then touch it when it blinks.")]
+    KeyNoAnswer,
+    /// The security key wants its PIN first.
+    #[error("Enter this security key's PIN.")]
+    KeyPinNeeded,
+    /// The security key's PIN was wrong.
+    #[error("That isn't this security key's PIN.")]
+    KeyWrongPin,
+    /// The security key takes no more PINs.
+    #[error(
+        "This security key is locked after too many wrong PINs. Unplug it and try again, or reset it with its maker's app."
+    )]
+    KeyLocked,
+    /// The security key is on the account already.
+    #[error("This security key is already added.")]
+    KeyAlreadyAdded,
+    /// The security key could not be used.
+    #[error("That security key couldn't be used. Try again, or use a code instead.")]
+    KeyFailed,
     /// The new email address is the one already in use.
     #[error("That's already your email address.")]
     SameEmail,
@@ -266,6 +292,11 @@ pub enum AppError {
     /// An unsupported setting.
     #[error("That setting isn't available.")]
     InvalidSetting,
+    /// The quick search shortcut couldn't be taken.
+    #[error(
+        "That shortcut is used by another app, or isn't possible here. Quick search still opens with it inside BlackBoxus."
+    )]
+    ShortcutTaken,
     /// Feedback that is empty or too long.
     #[error("Write your feedback, up to 4,000 characters.")]
     InvalidFeedback,
@@ -321,6 +352,8 @@ impl AppError {
         match self {
             Self::NoAccount => "no_account",
             Self::AccountExists => "account_exists",
+            Self::AccountHere => "account_here",
+            Self::TooManyAccounts => "too_many_accounts",
             Self::EmptyPassword => "empty_password",
             Self::PasswordTooShort(_) => "password_too_short",
             Self::PasswordTooLong => "password_too_long",
@@ -357,6 +390,7 @@ impl AppError {
             Self::LastVault => "last_vault",
             Self::AccountDeleted => "account_deleted",
             Self::InvalidSetting => "invalid_setting",
+            Self::ShortcutTaken => "shortcut_taken",
             Self::InvalidFeedback => "invalid_feedback",
             Self::InvalidTotp => "invalid_totp",
             Self::ReadOnlyOffline => "read_only_offline",
@@ -380,6 +414,12 @@ impl AppError {
             Self::ScanCancelled => "scan_cancelled",
             Self::SameEmail => "same_email",
             Self::TwoStepNeeded => "two_step_needed",
+            Self::KeyNoAnswer => "key_no_answer",
+            Self::KeyPinNeeded => "key_pin_needed",
+            Self::KeyWrongPin => "key_wrong_pin",
+            Self::KeyLocked => "key_locked",
+            Self::KeyAlreadyAdded => "key_already_added",
+            Self::KeyFailed => "key_failed",
             Self::WrongCode => "wrong_code",
             Self::InvalidDeviceCode => "invalid_device_code",
             Self::DeviceCodeExpired => "device_code_expired",

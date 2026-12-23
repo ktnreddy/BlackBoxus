@@ -1,11 +1,13 @@
-//! The Security tab's password check: which saved logins have weak,
-//! reused or leaked passwords. It runs entirely on this device. The
+//! The Security tab's check: which saved logins have weak, reused or
+//! leaked passwords, and advice: sites that offer one-time codes, sites
+//! saved without https, and cards about to expire. It runs entirely on this device. The
 //! passwords stay in Rust; the window only gets which items need fixing.
 
 use std::collections::HashMap;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use url::{Host, Url};
 use vault_core::FieldKind;
 use zeroize::Zeroizing;
 
@@ -31,7 +33,22 @@ pub struct Login {
     has_code: bool,
     /// When its password should be changed by, `YYYY-MM-DD`.
     expires: Option<String>,
+    /// The host of a website saved as `http` ([`insecure_host`]).
+    insecure: Option<String>,
 }
+
+/// One saved card's expiry, copied out of the vaults for checking.
+pub struct Card {
+    vault: String,
+    vault_name: String,
+    item: String,
+    title: String,
+    /// `YYYY-MM`; it works to the end of that month.
+    month: String,
+}
+
+/// Cards that stop working within this many days are listed.
+const CARD_SOON_DAYS: u64 = 60;
 
 /// Logins whose change-by date is this close are listed as due.
 const DUE_SOON_DAYS: u64 = 30;
@@ -84,9 +101,34 @@ pub fn offers_codes(host: &str) -> bool {
     }
 }
 
-/// A login whose website offers one-time codes it doesn't have yet.
+/// The host of `url` if it is a website reached without encryption, where
+/// anyone on the network can read a password as it is sent. Addresses in
+/// the home network (a router's page) are left out: few offer https.
+fn insecure_host(url: &str) -> Option<String> {
+    let url = Url::parse(url.trim())
+        .ok()
+        .filter(|u| u.scheme() == "http")?;
+    match url.host()? {
+        Host::Domain(name) => {
+            let name = name.trim_end_matches('.');
+            let home = ["localhost", "local", "lan", "home", "internal", "arpa"];
+            let last = name.rsplit('.').next().unwrap_or_default();
+            (name.contains('.') && !home.contains(&last)).then(|| name.to_owned())
+        }
+        Host::Ipv4(ip) => {
+            (!ip.is_private() && !ip.is_loopback() && !ip.is_link_local()).then(|| ip.to_string())
+        }
+        Host::Ipv6(ip) => {
+            (!ip.is_loopback() && !ip.is_unique_local() && !ip.is_unicast_link_local())
+                .then(|| ip.to_string())
+        }
+    }
+}
+
+/// A login with advice about its website: it offers one-time codes the
+/// login doesn't have yet, or it is saved without https.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct TwoStep {
+pub struct SiteAdvice {
     /// The vault's ID.
     pub vault: String,
     /// The vault's name.
@@ -127,6 +169,23 @@ pub struct Finding {
     pub overdue: bool,
 }
 
+/// A card that has expired or soon will.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct CardDue {
+    /// The vault's ID.
+    pub vault: String,
+    /// The vault's name.
+    pub vault_name: String,
+    /// The item's ID.
+    pub item: String,
+    /// The item's title.
+    pub title: String,
+    /// The last month it works, `YYYY-MM`.
+    pub month: String,
+    /// That month is over.
+    pub expired: bool,
+}
+
 /// The result of a check.
 #[derive(Debug, Clone, Serialize)]
 pub struct Health {
@@ -139,7 +198,11 @@ pub struct Health {
     /// 0 to 100: the share of logins with nothing wrong.
     pub score: u8,
     /// Logins that could add a one-time code (advice; not in the score).
-    pub two_step: Vec<TwoStep>,
+    pub two_step: Vec<SiteAdvice>,
+    /// Logins whose website is saved without https (advice).
+    pub insecure: Vec<SiteAdvice>,
+    /// Cards that have expired or soon will, soonest first (advice).
+    pub cards: Vec<CardDue>,
 }
 
 /// Copies every login's password out of the open vaults.
@@ -175,10 +238,72 @@ pub fn collect(session: &Session) -> Vec<Login> {
                 site: summary.site,
                 has_code: summary.has_code,
                 expires: item.expires().map(str::to_owned),
+                insecure: item
+                    .fields
+                    .iter()
+                    .filter(|f| f.kind == FieldKind::Url)
+                    .find_map(|f| insecure_host(&f.value)),
             });
         }
     }
     logins
+}
+
+/// Copies when each card in the open vaults expires, nothing else of it.
+pub fn collect_cards(session: &Session) -> Vec<Card> {
+    let mut cards = Vec::new();
+    for vault in session.vaults.summaries(&session.unlocked) {
+        let Some(id) = wire::unb64_array(&vault.id).map(vault_core::VaultId::from_bytes) else {
+            continue;
+        };
+        let Ok(items) = session.vaults.items(&id) else {
+            continue;
+        };
+        for (item_id, item) in items {
+            if !item.is_active() {
+                continue;
+            }
+            let Some((month, year)) = item
+                .fields
+                .iter()
+                .find(|f| f.kind == FieldKind::CardExpiry)
+                .and_then(|f| crate::autofill::expiry_parts(&f.value))
+            else {
+                continue;
+            };
+            let summary = crate::items::summary(&item_id, &item);
+            cards.push(Card {
+                vault: vault.id.clone(),
+                vault_name: vault.name.clone(),
+                item: summary.id,
+                title: summary.title,
+                month: format!("{year}-{month}"),
+            });
+        }
+    }
+    cards
+}
+
+/// The cards that have expired at `now_ms` or will within
+/// [`CARD_SOON_DAYS`], soonest first.
+pub fn cards_due(cards: Vec<Card>, now_ms: u64) -> Vec<CardDue> {
+    let month_of = |ms: u64| date_of(ms).chars().take(7).collect::<String>();
+    let this = month_of(now_ms);
+    let soon = month_of(now_ms.saturating_add(CARD_SOON_DAYS.saturating_mul(86_400_000)));
+    let mut due: Vec<CardDue> = cards
+        .into_iter()
+        .filter(|c| c.month < soon || c.month == this)
+        .map(|c| CardDue {
+            expired: c.month < this,
+            vault: c.vault,
+            vault_name: c.vault_name,
+            item: c.item,
+            title: c.title,
+            month: c.month,
+        })
+        .collect();
+    due.sort_by_cached_key(|c| (c.month.clone(), c.title.to_lowercase()));
+    due
 }
 
 /// Checks `logins` at `now_ms`. `leaks` is asked about each different
@@ -274,28 +399,33 @@ pub fn analyse(logins: &[Login], leaks: Option<&dyn Fn(&str) -> Outcome>, now_ms
         .saturating_mul(100)
         .checked_div(total)
         .map_or(100, |s| u8::try_from(s).unwrap_or(100));
-    let mut two_step: Vec<TwoStep> = logins
-        .iter()
-        .filter(|l| !l.has_code)
-        .filter_map(|l| {
-            let site = l.site.as_deref().filter(|s| offers_codes(s))?;
-            Some(TwoStep {
-                vault: l.vault.clone(),
-                vault_name: l.vault_name.clone(),
-                item: l.item.clone(),
-                title: l.title.clone(),
-                subtitle: l.subtitle.clone(),
-                site: site.to_owned(),
+    let advise = |site: &dyn Fn(&Login) -> Option<String>| {
+        let mut found: Vec<SiteAdvice> = logins
+            .iter()
+            .filter_map(|l| {
+                Some(SiteAdvice {
+                    site: site(l)?,
+                    vault: l.vault.clone(),
+                    vault_name: l.vault_name.clone(),
+                    item: l.item.clone(),
+                    title: l.title.clone(),
+                    subtitle: l.subtitle.clone(),
+                })
             })
-        })
-        .collect();
-    two_step.sort_by_cached_key(|t| t.title.to_lowercase());
+            .collect();
+        found.sort_by_cached_key(|a| a.title.to_lowercase());
+        found
+    };
+    let two_step = advise(&|l| l.site.clone().filter(|s| !l.has_code && offers_codes(s)));
+    let insecure = advise(&|l| l.insecure.clone());
     Health {
         logins: total,
         findings,
         leaks_checked,
         score,
         two_step,
+        insecure,
+        cards: Vec::new(),
     }
 }
 
@@ -305,13 +435,14 @@ pub fn analyse(logins: &[Login], leaks: Option<&dyn Fn(&str) -> Outcome>, now_ms
 ///
 /// Returns [`AppError::Locked`] when the vaults are locked.
 pub fn run(state: &crate::state::AppState, check_leaks: bool) -> Result<Health, AppError> {
-    let logins = state.read_session(|s| Ok(collect(s)))?;
+    let (logins, cards) = state.read_session(|s| Ok((collect(s), collect_cards(s))))?;
     let real: &dyn Fn(&str) -> Outcome = &crate::breach::check;
-    Ok(analyse(
-        &logins,
-        check_leaks.then_some(real),
-        crate::state::now_ms(),
-    ))
+    let now = crate::state::now_ms();
+    let health = analyse(&logins, check_leaks.then_some(real), now);
+    Ok(Health {
+        cards: cards_due(cards, now),
+        ..health
+    })
 }
 
 #[cfg(test)]
@@ -329,6 +460,7 @@ mod tests {
             site: None,
             has_code: false,
             expires: None,
+            insecure: None,
         }
     }
 
@@ -378,6 +510,63 @@ mod tests {
         assert_eq!(health.two_step.len(), 1);
         assert_eq!(health.two_step[0].site, "github.com");
         assert_eq!(health.score, 100);
+    }
+
+    #[test]
+    fn websites_without_https_are_listed_but_not_home_ones() {
+        assert_eq!(
+            insecure_host("http://shop.example.com/login").as_deref(),
+            Some("shop.example.com")
+        );
+        assert_eq!(insecure_host("http://8.8.8.8").as_deref(), Some("8.8.8.8"));
+        for fine in [
+            "https://shop.example.com",
+            "shop.example.com",
+            "http://192.168.1.1",
+            "http://localhost:3000",
+            "http://printer",
+            "http://nas.local/",
+            "http://[::1]/",
+            "androidapp://com.example",
+            "",
+        ] {
+            assert_eq!(insecure_host(fine), None, "{fine}");
+        }
+        let mut shop = login("Shop", "x8#Lq2!vR9@mT4zW");
+        shop.insecure = insecure_host("http://shop.example.com");
+        let health = analyse(&[shop], None, 0);
+        assert_eq!(health.insecure[0].site, "shop.example.com");
+        assert_eq!(health.score, 100);
+    }
+
+    #[test]
+    fn cards_about_to_expire_are_listed_soonest_first() {
+        let card = |title: &str, month: &str| Card {
+            vault: "v".into(),
+            vault_name: "Personal".into(),
+            item: title.into(),
+            title: title.into(),
+            month: month.into(),
+        };
+        // 2027-01-01; 60 days on is 2 March, so February's end is within it.
+        let cards = vec![
+            card("Later", "2027-03"),
+            card("Next", "2027-02"),
+            card("This", "2027-01"),
+            card("Old", "2026-12"),
+        ];
+        let due: Vec<(String, bool)> = cards_due(cards, 1_798_761_600_000)
+            .into_iter()
+            .map(|c| (c.title, c.expired))
+            .collect();
+        assert_eq!(
+            due,
+            [
+                ("Old".to_owned(), true),
+                ("This".to_owned(), false),
+                ("Next".to_owned(), false)
+            ]
+        );
     }
 
     #[test]

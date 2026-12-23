@@ -92,6 +92,7 @@ private sealed interface Page {
 private sealed interface SheetKind {
     data object Vaults : SheetKind
     data class Item(val item: ItemSummary) : SheetKind
+    data class Move(val item: ItemSummary) : SheetKind
 }
 
 private val MARKED = mapOf(
@@ -251,6 +252,19 @@ fun Main(
         if (offline) refreshPending()
     }
 
+    /** Moves items of vault [from] to another, and says how it went. */
+    suspend fun moveTo(from: String, picked: List<ItemSummary>, to: VaultSummary) {
+        try {
+            val done = Api.moveItems(from, picked.map { it.id }, to.id)
+            val open = pages.lastOrNull()
+            if (done.moved > 0 && open is Page.Item && picked.any { it.id == open.id }) back()
+            notify(movedText(done, to.name), 5000)
+        } catch (e: Exception) {
+            notify(errorMessage(e))
+        }
+        changed()
+        runCatching { vaults = Api.localVaults().vaults }
+    }
     suspend fun lockNow(why: String? = null) {
         runCatching { Api.lock() }.onSuccess { onChange(it, why) }
     }
@@ -482,7 +496,7 @@ fun Main(
                             val id = vault?.id
                             if (id != null && picked.isNotEmpty()) {
                                 try {
-                                    for (item in picked) Api.markItem(id, item.id, action)
+                                    Api.markItems(id, picked.map { it.id }, action)
                                     changed()
                                     notify(markedMany(action, picked, vault?.name))
                                 } catch (e: Exception) {
@@ -491,6 +505,20 @@ fun Main(
                                 }
                             }
                         },
+                        onTagMany = { picked, tag ->
+                            val id = vault?.id
+                            if (id != null && picked.isNotEmpty()) {
+                                try {
+                                    Api.tagItems(id, picked.map { it.id }, tag)
+                                    changed()
+                                    notify(if (picked.size == 1) "${picked[0].title} tagged $tag" else "${picked.size} items tagged $tag")
+                                } catch (e: Exception) {
+                                    changed()
+                                    notify(errorMessage(e))
+                                }
+                            }
+                        },
+                        onMoveMany = { picked, to -> vault?.id?.let { moveTo(it, picked, to) } },
                         onDeleteMany = { picked ->
                             val id = vault?.id
                             if (id != null && picked.isNotEmpty()) {
@@ -646,6 +674,15 @@ fun Main(
                 },
                 onClose = { sheet = null },
             )
+            is SheetKind.Move -> OrganizeSheet(
+                title = s.item.title,
+                tags = null,
+                vaults = vaults.filter { it.id != vaultId && it.writable },
+                offline = offline,
+                onTag = {},
+                onMove = { to -> vaultId?.let { from -> scope.launch { moveTo(from, listOf(s.item), to) } } },
+                onClose = { sheet = null },
+            )
             is SheetKind.Item -> ItemSheet(
                 s.item, writable, offline,
                 onCopy = { kind ->
@@ -701,6 +738,7 @@ fun Main(
                     sheet = null
                     show(Page.Link(s.item.id))
                 },
+                onMove = { sheet = SheetKind.Move(s.item) },
                 onClose = { sheet = null },
             )
             null -> Unit
@@ -822,6 +860,7 @@ private fun ItemSheet(
     onDelete: () -> Unit,
     onEdit: () -> Unit,
     onLink: () -> Unit,
+    onMove: () -> Unit,
     onClose: () -> Unit,
 ) {
     var confirmRemove by remember { mutableStateOf(false) }
@@ -856,6 +895,7 @@ private fun ItemSheet(
             )
             SheetAction("Edit", AppIcon.Edit, { close(onEdit) })
             SheetAction("Share by link", AppIcon.Link, { close(onLink) }, enabled = !offline, note = if (offline) "Needs a connection" else null)
+            SheetAction("Move to another vault", AppIcon.Vault, { close(onMove) }, enabled = !offline, note = if (offline) "Needs a connection" else null)
             SheetAction(
                 if (item.archived_ms != null) "Take out of the archive" else "Archive", AppIcon.Archive,
                 { close { onMark(if (item.archived_ms != null) "unarchive" else "archive") } },

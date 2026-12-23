@@ -23,7 +23,8 @@ use crate::error::AppError;
 use crate::hello::HelloKeys;
 use crate::storage::write_atomically;
 
-const FILE: &str = "device-unlock.json";
+/// The file from when a device had one account; still read.
+const FIRST_FILE: &str = "device-unlock.json";
 const FORMAT: u32 = 1;
 /// How long Hello unlocks keep working without the master password.
 pub const PASSWORD_EVERY_MS: u64 = 14 * 86_400_000;
@@ -97,16 +98,25 @@ impl DeviceUnlock {
         Self { dir, hello }
     }
 
+    /// Each account on the device has a file of its own.
+    fn file(account: &str) -> String {
+        format!("device-unlock-{account}.json")
+    }
+
     fn load(&self, account: &AccountId) -> Option<Saved> {
-        let text = fs::read_to_string(self.dir.join(FILE)).ok()?;
-        let saved: Saved = serde_json::from_str(&text).ok()?;
-        (saved.format == FORMAT && saved.account_id == wire::b64(account.as_bytes()))
-            .then_some(saved)
+        let id = wire::b64(account.as_bytes());
+        [Self::file(&id), FIRST_FILE.to_owned()]
+            .iter()
+            .find_map(|file| {
+                let text = fs::read_to_string(self.dir.join(file)).ok()?;
+                let saved: Saved = serde_json::from_str(&text).ok()?;
+                (saved.format == FORMAT && saved.account_id == id).then_some(saved)
+            })
     }
 
     fn save(&self, saved: &Saved) -> Result<(), AppError> {
         let json = serde_json::to_vec_pretty(saved).map_err(|_| AppError::Storage)?;
-        write_atomically(&self.dir, FILE, &json)
+        write_atomically(&self.dir, &Self::file(&saved.account_id), &json)
     }
 
     /// The state to show in the window.
@@ -228,7 +238,16 @@ impl DeviceUnlock {
     /// Returns [`AppError::Storage`] if the file cannot be deleted.
     pub fn disable(&self, account: &AccountId) -> Result<(), AppError> {
         self.hello.delete(&credential_name(account));
-        match fs::remove_file(self.dir.join(FILE)) {
+        let id = wire::b64(account.as_bytes());
+        let first = self.dir.join(FIRST_FILE);
+        let ours = fs::read_to_string(&first)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Saved>(&t).ok())
+            .is_some_and(|s| s.account_id == id);
+        if ours {
+            fs::remove_file(first).map_err(|_| AppError::Storage)?;
+        }
+        match fs::remove_file(self.dir.join(Self::file(&id))) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err(AppError::Storage),
@@ -313,7 +332,7 @@ mod tests {
         let d = dir("tamper");
         let device = DeviceUnlock::new(d.clone(), crate::hello::fake());
         device.enable(&unlocked(account)?, 0)?;
-        let path = d.join(FILE);
+        let path = d.join(DeviceUnlock::file(&wire::b64(account.as_bytes())));
         let mut saved: Saved =
             serde_json::from_str(&fs::read_to_string(&path).map_err(|_| AppError::Storage)?)
                 .map_err(|_| AppError::Storage)?;

@@ -1,7 +1,16 @@
 package io.github.ktnreddy.blackboxus.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.ktnreddy.blackboxus.core.SecurityKey
+import io.github.ktnreddy.blackboxus.core.TwoStepStatus
+import io.github.ktnreddy.blackboxus.ui.screens.AddKeyPage
+import io.github.ktnreddy.blackboxus.ui.screens.TwoStepPage
+import io.github.ktnreddy.blackboxus.core.AccountChoice
 import io.github.ktnreddy.blackboxus.core.AccountView
 import io.github.ktnreddy.blackboxus.core.AppStatus
 import io.github.ktnreddy.blackboxus.core.AttachmentView
@@ -14,10 +23,12 @@ import io.github.ktnreddy.blackboxus.core.Synced
 import io.github.ktnreddy.blackboxus.core.TotpCode
 import io.github.ktnreddy.blackboxus.core.VaultSummary
 import io.github.ktnreddy.blackboxus.core.DeviceView
+import io.github.ktnreddy.blackboxus.core.CardDue
 import io.github.ktnreddy.blackboxus.core.Finding
 import io.github.ktnreddy.blackboxus.core.Generated
 import io.github.ktnreddy.blackboxus.core.Health
-import io.github.ktnreddy.blackboxus.core.TwoStep
+import io.github.ktnreddy.blackboxus.core.OldValue
+import io.github.ktnreddy.blackboxus.core.SiteAdvice
 import io.github.ktnreddy.blackboxus.ui.screens.AddDevicePage
 import io.github.ktnreddy.blackboxus.ui.screens.DevicesPage
 import io.github.ktnreddy.blackboxus.ui.screens.SignInNoticeCard
@@ -240,7 +251,11 @@ class ScreensTest {
             logo = "github",
             passkey = io.github.ktnreddy.blackboxus.core.PasskeyView("github.com", "maya@example.com"),
             tags = listOf("work", "dev"),
-            password_history = listOf(now - 40 * 86_400_000L),
+            history = listOf(
+                OldValue(now - 9 * 86_400_000L, "username", value = "maya.rao@old-mail.example"),
+                OldValue(now - 40 * 86_400_000L, "password", concealed = true),
+                OldValue(now - 90 * 86_400_000L, "text", "Branch", "Pune"),
+            ),
             attachments = listOf(AttachmentView("passport.pdf", 845_000)),
         )
         shot("11-item") {
@@ -278,9 +293,36 @@ class ScreensTest {
         }
     }
 
+    private val two = listOf(AccountChoice("a", "maya@example.com", true), AccountChoice("b", "maya@northwind.example"))
+
+    @Test
+    fun severalAccounts() {
+        shot("54-unlock-accounts") { Unlock(locked.copy(accounts = two), "", {}, {}, {}) }
+        shot("55-add-account") { FirstRun("", {}, {}, {}, accounts = two.map { it.copy(active = false) }) }
+    }
+
+    @Test
+    fun securityKey() {
+        val keys = listOf(SecurityKey("a", 1_760_000_000_000), SecurityKey("b", 1_765_000_000_000))
+        shot("51-two-step-keys") { TwoStepPage({}, {}, TwoStepStatus(true, 9, keys)) }
+        shot("52-add-key") { AddKeyPage({}, {}) }
+    }
+
+    @Test
+    fun widget() {
+        shot("50-widget") {
+            androidx.compose.ui.viewinterop.AndroidView(
+                { android.view.LayoutInflater.from(it).inflate(io.github.ktnreddy.blackboxus.R.layout.widget, null) },
+                androidx.compose.ui.Modifier.padding(horizontal = 24.dp, vertical = 60.dp).fillMaxWidth().height(60.dp),
+            )
+        }
+    }
+
     @Test
     fun tabs() {
         shot("15-generator") { GeneratorTab({}, preview = Generated("maple-orbit-lantern7-quiet", 58, "Very strong")) }
+        shot("15b-generator-pin") { GeneratorTab({}, preview = Generated("274918", 19, "PIN"), previewKind = "pin") }
+        shot("15c-generator-username") { GeneratorTab({}, preview = Generated("quietharbor42", 32, "Username"), previewKind = "username") }
         val health = Health(
             logins = 24, score = 79, leaks_checked = true,
             findings = listOf(
@@ -288,7 +330,9 @@ class ScreensTest {
                 Finding("v1", "Personal", "2", "Gmail", "maya@example.com", reused = 2),
                 Finding("v1", "Personal", "3", "Netflix", "maya", reused = 2, weak = true),
             ),
-            two_step = listOf(TwoStep("v1", "Personal", "4", "GitHub", "maya", "github.com")),
+            two_step = listOf(SiteAdvice("v1", "Personal", "4", "GitHub", "maya", "github.com")),
+            insecure = listOf(SiteAdvice("v1", "Personal", "5", "Book club", "maya", "books.example.com")),
+            cards = listOf(CardDue("v1", "Personal", "6", "Travel card", "2027-01")),
         )
         shot("16-security") { SecurityTab(emptyList(), { _, _ -> }, preview = health) }
         val status = locked.copy(locked = false, version = "1.0.0", hello = HelloStatus(available = true, enabled = true))

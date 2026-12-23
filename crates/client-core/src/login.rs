@@ -257,15 +257,38 @@ impl Unlocking {
     ///
     /// Returns [`ClientError::InvalidResponse`] if the request can't be made.
     pub fn code_request(&self, code: &str) -> Result<Request> {
-        Request::json(
-            Method::Post,
-            "/v1/login/two-step".into(),
-            &wire::TwoStepCodeRequest {
-                code: code.trim().into(),
-            },
-            None,
-        )
-        .map(|r| Request {
+        self.second_step(&wire::TwoStepCodeRequest {
+            code: Some(code.trim().into()),
+            key: None,
+        })
+    }
+
+    /// `POST /v1/login/two-step` with a security key's answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::InvalidResponse`] if it can't be encoded.
+    pub fn key_request(&self, answer: wire::KeyAnswer) -> Result<Request> {
+        self.second_step(&wire::TwoStepCodeRequest {
+            code: None,
+            key: Some(answer),
+        })
+    }
+
+    /// `POST /v1/login/two-step/key`: asks for a challenge for the account's
+    /// security keys, read with [`crate::two_step::key_challenge`].
+    #[must_use]
+    pub fn key_ask_request(&self) -> Request {
+        Request {
+            method: Method::Post,
+            path: "/v1/login/two-step/key".into(),
+            body: Some("{}".into()),
+            authorization: Some(format!("Bearer {}", b64(self.token.as_bytes()))),
+        }
+    }
+
+    fn second_step(&self, body: &wire::TwoStepCodeRequest) -> Result<Request> {
+        Request::json(Method::Post, "/v1/login/two-step".into(), body, None).map(|r| Request {
             authorization: Some(format!("Bearer {}", b64(self.token.as_bytes()))),
             ..r
         })

@@ -1,7 +1,9 @@
 import SwiftUI
 
 private enum Kind: String, CaseIterable, Identifiable {
-    case leaked, reused, weak, due, twoStep
+    case leaked, reused, weak, due, twoStep, insecure, cards
+    /// Listed only when there are some.
+    var onlyWhenAny: Bool { self == .due || self == .insecure || self == .cards }
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -10,6 +12,8 @@ private enum Kind: String, CaseIterable, Identifiable {
         case .weak: "Weak passwords"
         case .due: "Due for a change"
         case .twoStep: "Two-step login available"
+        case .insecure: "Websites without https"
+        case .cards: "Cards expiring"
         }
     }
     var icon: String {
@@ -19,6 +23,8 @@ private enum Kind: String, CaseIterable, Identifiable {
         case .weak: "lock-open"
         case .due: "clock"
         case .twoStep: "phone"
+        case .insecure: "link"
+        case .cards: "card"
         }
     }
     var color: Color { self == .leaked ? .bbError : self == .twoStep ? .bbSoft : .bbAccentSoft }
@@ -28,7 +34,7 @@ private enum Kind: String, CaseIterable, Identifiable {
         case .reused: f.reused > 0
         case .due: f.due != nil
         case .weak: f.weak
-        case .twoStep: false
+        case .twoStep, .insecure, .cards: false
         }
     }
 }
@@ -48,7 +54,12 @@ struct SecurityTab: View {
 
     private func count(_ k: Kind) -> Int {
         guard let h = health else { return 0 }
-        return k == .twoStep ? h.twoStep.count : h.findings.filter(k.has).count
+        return switch k {
+        case .twoStep: h.twoStep.count
+        case .insecure: h.insecure.count
+        case .cards: h.cards.count
+        default: h.findings.filter(k.has).count
+        }
     }
 
     var body: some View {
@@ -57,7 +68,7 @@ struct SecurityTab: View {
                 Section { summary }.listRowBackground(Color.bbPanel)
                 if !error.isEmpty { ErrorText(text: error).listRowBackground(Color.clear) }
                 Section {
-                    ForEach(Kind.allCases.filter { $0 != .due || count(.due) > 0 }) { k in
+                    ForEach(Kind.allCases.filter { !$0.onlyWhenAny || count($0) > 0 }) { k in
                         let n = count(k)
                         NavigationLink(value: k) {
                             HStack(spacing: 14) {
@@ -149,6 +160,8 @@ struct SecurityTab: View {
         case .twoStep: "Sites where you can add a one-time code"
         case .due: "Change-by dates that have come or come soon"
         case .weak: "Short or easy to guess"
+        case .insecure: "Others on the network can read what's sent"
+        case .cards: "Expired, or will be within two months"
         }
     }
 
@@ -160,6 +173,10 @@ struct SecurityTab: View {
             Section {
                 if k == .twoStep {
                     ForEach(h.twoStep) { t in fixRow(t.title, t.site, "Set up") { goEdit(t.vault, t.item) } }
+                } else if k == .insecure {
+                    ForEach(h.insecure) { t in fixRow(t.title, t.site, "Fix") { goEdit(t.vault, t.item) } }
+                } else if k == .cards {
+                    ForEach(h.cards) { c in fixRow(c.title, cardText(c), "Update") { goEdit(c.vault, c.item) } }
                 } else {
                     ForEach(found) { f in
                         let sub: String = switch k {
@@ -171,17 +188,42 @@ struct SecurityTab: View {
                     }
                 }
             } header: {
-                Text(k == .twoStep ? "\(h.twoStep.count) \(h.twoStep.count == 1 ? "site" : "sites")" : k == .reused ? "These \(found.count) share passwords" : "\(found.count) to fix")
+                Text(heading(k, h, found.count))
             } footer: {
-                Text(k == .twoStep
-                     ? "Set up opens the login for editing. Add one-time code, then paste the setup key the site shows."
-                     : "Fix opens the login for editing. Change the password on the website first, then save the new one here.")
+                Text(note(k))
             }
             .listRowBackground(Color.bbPanel)
         }
         .listStyle(.insetGrouped)
         .bbScreen()
         .navigationTitle(k.title)
+    }
+
+    /// "Expired in Nov 2026" or "Expires at the end of Jan 2027".
+    private func cardText(_ c: CardDue) -> String {
+        let parts = c.month.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 2, let date = Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1])) else { return "" }
+        let month = date.formatted(.dateTime.month(.abbreviated).year())
+        return c.expired ? "Expired in \(month)" : "Expires at the end of \(month)"
+    }
+
+    private func heading(_ k: Kind, _ h: Health, _ found: Int) -> String {
+        switch k {
+        case .twoStep: "\(h.twoStep.count) \(h.twoStep.count == 1 ? "site" : "sites")"
+        case .insecure: "\(h.insecure.count) \(h.insecure.count == 1 ? "site" : "sites")"
+        case .cards: "\(h.cards.count) \(h.cards.count == 1 ? "card" : "cards")"
+        case .reused: "These \(found) share passwords"
+        default: "\(found) to fix"
+        }
+    }
+
+    private func note(_ k: Kind) -> String {
+        switch k {
+        case .twoStep: "Set up opens the login for editing. Add one-time code, then paste the setup key the site shows."
+        case .insecure: "Fix opens the login for editing. Change http to https in its website."
+        case .cards: "Update opens the card for editing. Type the new card's details, or delete it if you no longer use it."
+        default: "Fix opens the login for editing. Change the password on the website first, then save the new one here."
+        }
     }
 
     private func lede(_ k: Kind) -> String {
@@ -191,6 +233,8 @@ struct SecurityTab: View {
         case .leaked: "These passwords are in lists attackers use. Change them first."
         case .due: "You asked to change these passwords by a date that has come, or comes within 30 days."
         case .weak: "These are short or easy to guess. A generated password is much stronger."
+        case .insecure: "These websites are saved with http, so others on the network can read a password sent to them. If the site works with https, change the address."
+        case .cards: "These cards have expired, or will within two months."
         }
     }
 

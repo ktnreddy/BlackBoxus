@@ -2,8 +2,8 @@
 //! and allowed in `capabilities/main.json`; anything else is refused.
 //!
 //! Most run a function of the shared `app_core::api` on a worker thread;
-//! the rest need the desktop itself: file dialogs, the browser, the QR
-//! scanner, the browser extension bridge.
+//! the rest need the desktop itself: file dialogs, the browser, the
+//! browser extension bridge.
 //!
 //! Secrets arrive as [`Zeroizing`] strings, so the Rust copy is wiped as
 //! soon as a command returns.
@@ -39,9 +39,7 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// The name of a file chosen to attach, and the file opened to read.
-#[cfg(desktop)]
 fn open_chosen_attachment(
-    _app: &AppHandle,
     chosen: tauri_plugin_dialog::FilePath,
 ) -> Result<(String, std::fs::File), AppError> {
     let path = chosen.into_path().map_err(|_| AppError::Storage)?;
@@ -53,85 +51,12 @@ fn open_chosen_attachment(
     Ok((name, file))
 }
 
-#[cfg(mobile)]
-fn open_chosen_attachment(
-    app: &AppHandle,
-    chosen: tauri_plugin_dialog::FilePath,
-) -> Result<(String, std::fs::File), AppError> {
-    use tauri_plugin_fs::{FsExt, OpenOptions};
-    // A content URI: its last part usually ends with the file's name.
-    let uri = chosen.to_string();
-    let last = uri.rsplit(['/', ':']).next().unwrap_or_default();
-    let name = percent_decode(last);
-    let file = app
-        .fs()
-        .open(chosen, OpenOptions::new().read(true).clone())
-        .map_err(|_| AppError::Storage)?;
-    Ok((name, file))
-}
-
-/// Decodes `%2F`-style escapes, as in the last part of a content URI.
-#[cfg(any(mobile, test))]
-fn percent_decode(text: &str) -> String {
-    let mut out = Vec::with_capacity(text.len());
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while let Some(&b) = bytes.get(i) {
-        let hex = bytes
-            .get(i.saturating_add(1)..i.saturating_add(3))
-            .and_then(|h| std::str::from_utf8(h).ok())
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match (b, hex) {
-            (b'%', Some(v)) => {
-                out.push(v);
-                i = i.saturating_add(3);
-            }
-            _ => {
-                out.push(b);
-                i = i.saturating_add(1);
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-#[cfg(desktop)]
-fn write_chosen(
-    _app: &AppHandle,
-    chosen: tauri_plugin_dialog::FilePath,
-    bytes: &[u8],
-) -> Result<(), AppError> {
+fn write_chosen(chosen: tauri_plugin_dialog::FilePath, bytes: &[u8]) -> Result<(), AppError> {
     let path = chosen.into_path().map_err(|_| AppError::Storage)?;
     std::fs::write(path, bytes).map_err(|_| AppError::Storage)
 }
 
-#[cfg(mobile)]
-fn write_chosen(
-    app: &AppHandle,
-    chosen: tauri_plugin_dialog::FilePath,
-    bytes: &[u8],
-) -> Result<(), AppError> {
-    use std::io::Write as _;
-    use tauri_plugin_fs::{FsExt, OpenOptions};
-    let mut file = app
-        .fs()
-        .open(
-            chosen,
-            OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .clone(),
-        )
-        .map_err(|_| AppError::Storage)?;
-    file.write_all(bytes).map_err(|_| AppError::Storage)
-}
-
-#[cfg(desktop)]
-fn read_export(
-    _app: &AppHandle,
-    chosen: tauri_plugin_dialog::FilePath,
-) -> Result<Option<ExportFile>, AppError> {
+fn read_export(chosen: tauri_plugin_dialog::FilePath) -> Result<Option<ExportFile>, AppError> {
     let Ok(path) = chosen.into_path() else {
         return Ok(None);
     };
@@ -145,24 +70,6 @@ fn read_export(
         name,
         bytes,
         path: Some(path),
-    }))
-}
-
-#[cfg(mobile)]
-fn read_export(
-    app: &AppHandle,
-    chosen: tauri_plugin_dialog::FilePath,
-) -> Result<Option<ExportFile>, AppError> {
-    use tauri_plugin_fs::{FsExt, OpenOptions};
-    let file = app
-        .fs()
-        .open(chosen, OpenOptions::new().read(true).clone())
-        .map_err(|_| AppError::ImportUnreadable)?;
-    let bytes = read_capped(file)?;
-    Ok(Some(ExportFile {
-        name: "The export file".to_owned(),
-        bytes,
-        path: None,
     }))
 }
 
@@ -315,28 +222,42 @@ pub(crate) fn copy_field(
     api::copy_field(&state, vault, item, index, owner)
 }
 
-/// An old password of a login (its history, newest first), shown.
+/// Puts what a field held before back in it.
 #[tauri::command]
-pub(crate) fn reveal_old_password(
+pub(crate) async fn restore_old_value(
+    app: AppHandle,
+    vault: String,
+    item: String,
+    index: usize,
+) -> Result<(), AppError> {
+    blocking(app, move |state| {
+        api::restore_old_value(state, vault, item, index)
+    })
+    .await
+}
+
+/// What a field held before (the item's history, newest first), shown.
+#[tauri::command]
+pub(crate) fn reveal_old_value(
     state: State<'_, AppState>,
     vault: String,
     item: String,
     index: usize,
     owner: Option<String>,
 ) -> Result<Zeroizing<String>, AppError> {
-    api::reveal_old_password(&state, vault, item, index, owner)
+    api::reveal_old_value(&state, vault, item, index, owner)
 }
 
-/// Copies an old password of a login, like [`copy_field`].
+/// Copies what a field held before, like [`copy_field`].
 #[tauri::command]
-pub(crate) fn copy_old_password(
+pub(crate) fn copy_old_value(
     state: State<'_, AppState>,
     vault: String,
     item: String,
     index: usize,
     owner: Option<String>,
 ) -> Result<(), AppError> {
-    api::copy_old_password(&state, vault, item, index, owner)
+    api::copy_old_value(&state, vault, item, index, owner)
 }
 
 /// Picks a file and attaches it to an item: encrypted here, uploaded, then
@@ -366,9 +287,8 @@ pub(crate) async fn add_attachment(
     let Some(chosen) = chosen else {
         return Ok(false);
     };
-    let reader = app.clone();
     blocking(app, move |state| {
-        let (name, file) = open_chosen_attachment(&reader, chosen)?;
+        let (name, file) = open_chosen_attachment(chosen)?;
         api::add_attachment(state, vault, item, &name, file).map(|()| true)
     })
     .await
@@ -407,7 +327,7 @@ pub(crate) async fn save_attachment(
     let Some(chosen) = chosen else {
         return Ok(false);
     };
-    write_chosen(&app, chosen, &bytes)?;
+    write_chosen(chosen, &bytes)?;
     Ok(true)
 }
 
@@ -436,6 +356,46 @@ pub(crate) async fn mark_item(
     action: String,
 ) -> Result<(), AppError> {
     blocking(app, move |state| api::mark_item(state, vault, item, action)).await
+}
+
+/// [`mark_item`] for several items of a vault.
+#[tauri::command]
+pub(crate) async fn mark_items(
+    app: AppHandle,
+    vault: String,
+    items: Vec<String>,
+    action: String,
+) -> Result<(), AppError> {
+    blocking(app, move |state| {
+        api::mark_items(state, vault, items, action)
+    })
+    .await
+}
+
+/// Adds a tag to several items, or takes it off them.
+#[tauri::command]
+pub(crate) async fn tag_items(
+    app: AppHandle,
+    vault: String,
+    items: Vec<String>,
+    tag: String,
+    remove: bool,
+) -> Result<(), AppError> {
+    blocking(app, move |state| {
+        api::tag_items(state, vault, items, tag, remove)
+    })
+    .await
+}
+
+/// Moves items to another vault.
+#[tauri::command]
+pub(crate) async fn move_items(
+    app: AppHandle,
+    vault: String,
+    items: Vec<String>,
+    to: String,
+) -> Result<api::Moved, AppError> {
+    blocking(app, move |state| api::move_items(state, vault, items, to)).await
 }
 
 /// Deletes everything in a vault's trash for good. Returns how many.
@@ -503,75 +463,6 @@ pub(crate) async fn resolve_conflict(
         api::resolve_conflict(state, vault, item, keep)
     })
     .await
-}
-
-/// Scans a QR code with the camera (phones only) and returns its text,
-/// such as an otpauth:// link with a one-time code secret.
-#[tauri::command]
-pub(crate) async fn scan_code(app: AppHandle) -> Result<String, AppError> {
-    #[cfg(mobile)]
-    {
-        let handle = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            // The camera permission and the camera itself pause the app.
-            let state = handle.state::<AppState>();
-            let _screen = state.away.system_screen();
-            crate::scanner::scan(&handle)
-        })
-        .await
-        .map_err(|_| AppError::Internal)?
-    }
-    #[cfg(not(mobile))]
-    {
-        let _ = app;
-        Err(AppError::CameraDenied)
-    }
-}
-
-/// Stops a scan in progress.
-#[tauri::command]
-pub(crate) fn cancel_scan(app: AppHandle) {
-    #[cfg(mobile)]
-    crate::scanner::cancel(&app);
-    #[cfg(not(mobile))]
-    let _ = app;
-}
-
-/// Whether BlackBoxus fills logins in other apps: `None` where there is no
-/// such thing (desktops), otherwise whether it is the phone's autofill
-/// service.
-#[tauri::command]
-pub(crate) async fn autofill_status(app: AppHandle) -> Option<serde_json::Value> {
-    #[cfg(target_os = "android")]
-    {
-        let handle = app.clone();
-        tauri::async_runtime::spawn_blocking(move || crate::autofill::status(&handle))
-            .await
-            .ok()
-            .and_then(|s| serde_json::to_value(s).ok())
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = app;
-        None
-    }
-}
-
-/// Opens the phone's setting for choosing the autofill service, or with
-/// `chrome`, Chrome's setting for letting it be used there.
-#[tauri::command]
-pub(crate) async fn autofill_settings(app: AppHandle, chrome: Option<bool>) {
-    #[cfg(target_os = "android")]
-    {
-        let handle = app.clone();
-        let chrome = chrome.unwrap_or(false);
-        let _ = tauri::async_runtime::spawn_blocking(move || {
-            crate::autofill::open_settings(&handle, chrome);
-        })
-        .await;
-    }
-    #[cfg(not(target_os = "android"))]
-    let _ = (app, chrome);
 }
 
 /// Generates a random password.
@@ -672,7 +563,6 @@ pub(crate) async fn export_vaults(
     app: AppHandle,
     request: ExportRequest,
 ) -> Result<Option<ExportDone>, AppError> {
-    #[cfg(desktop)]
     let encrypted = request.format == "encrypted";
     let (name, bytes, done) =
         blocking(app.clone(), move |state| api::export_file(state, request)).await?;
@@ -686,7 +576,6 @@ pub(crate) async fn export_vaults(
             .file()
             .set_title("Save the export")
             .set_file_name(&name);
-        #[cfg(desktop)]
         let dialog = if encrypted {
             dialog.add_filter("BlackBoxus export", &["blackboxus"])
         } else {
@@ -699,7 +588,7 @@ pub(crate) async fn export_vaults(
     let Some(chosen) = chosen else {
         return Ok(None);
     };
-    write_chosen(&app, chosen, &bytes)?;
+    write_chosen(chosen, &bytes)?;
     Ok(Some(done))
 }
 
@@ -718,9 +607,6 @@ pub(crate) async fn import_choose_file(app: AppHandle) -> Result<Option<ImportCh
             .dialog()
             .file()
             .set_title("Choose a password export or KeePass database");
-        // Android matches by file type, and exports are labelled
-        // inconsistently there, so phones show every file.
-        #[cfg(desktop)]
         // Exports from before 0.3 were named .bbx; they're recognised by
         // their contents, so they still open.
         let dialog = dialog
@@ -736,9 +622,8 @@ pub(crate) async fn import_choose_file(app: AppHandle) -> Result<Option<ImportCh
     let Some(chosen) = chosen else {
         return Ok(None);
     };
-    let reader = app.clone();
     blocking(app, move |state| {
-        let Some(file) = read_export(&reader, chosen)? else {
+        let Some(file) = read_export(chosen)? else {
             return Ok(None);
         };
         api::import_chosen(state, file).map(Some)
@@ -843,9 +728,17 @@ pub(crate) fn get_settings(state: State<'_, AppState>) -> crate::storage::Settin
 /// Changes this computer's settings.
 #[tauri::command]
 pub(crate) fn set_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     settings: serde_json::Value,
 ) -> Result<crate::storage::Settings, AppError> {
+    // Taken first, so the setting never says on when the shortcut isn't.
+    if let Some(on) = settings
+        .get("quick_search")
+        .and_then(serde_json::Value::as_bool)
+    {
+        crate::shortcut::set(&app, on)?;
+    }
     // Only the settings named change; the others (some used only on
     // phones) stay as they are.
     api::update_settings(&state, &settings)
@@ -860,6 +753,18 @@ pub(crate) async fn show_emergency_kit(
     password: Zeroizing<String>,
 ) -> Result<KitView, AppError> {
     blocking(app, move |state| api::show_emergency_kit(state, password)).await
+}
+
+/// Locks and switches to another account on this computer.
+#[tauri::command]
+pub(crate) async fn switch_account(app: AppHandle, id: String) -> Result<AppStatus, AppError> {
+    blocking(app, move |state| api::switch_account(state, id)).await
+}
+
+/// Locks and gets ready for another account to be signed in to or made.
+#[tauri::command]
+pub(crate) async fn add_account(app: AppHandle) -> Result<AppStatus, AppError> {
+    blocking(app, api::add_account).await
 }
 
 /// Signs out and removes the account from this computer: its Secret Key,
@@ -1300,18 +1205,6 @@ pub(crate) fn forget_browser(app: AppHandle, id: String) -> Result<BrowserStatus
     Ok(browser_view(&app))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn content_uri_names_are_decoded() {
-        assert_eq!(percent_decode("ID%20scan%20%E2%9C%93.pdf"), "ID scan ✓.pdf");
-        assert_eq!(percent_decode("100%"), "100%");
-        assert_eq!(percent_decode("a%zzb"), "a%zzb");
-    }
-}
-
 /// A QR code for `text`, as an SVG drawing (black on white, with the
 /// quiet zone the standard asks for), to put in the window.
 fn qr_svg(text: &str) -> Result<String, AppError> {
@@ -1412,6 +1305,63 @@ pub(crate) async fn two_step_turn_off(
     password: Zeroizing<String>,
 ) -> Result<(), AppError> {
     blocking(app, move |state| api::two_step_turn_off(state, password)).await
+}
+
+/// Whether the sign-in waiting for its second step can use a security key.
+#[tauri::command]
+pub(crate) async fn sign_in_has_key(app: AppHandle) -> Result<bool, AppError> {
+    blocking(app, |state| Ok(api::sign_in_key_ask(state)?.is_some())).await
+}
+
+/// Asks a security key to sign the waiting sign-in; its answer is given in
+/// place of the code.
+#[tauri::command]
+pub(crate) async fn sign_in_key(
+    app: AppHandle,
+    pin: Option<Zeroizing<String>>,
+) -> Result<String, AppError> {
+    blocking(app, move |state| {
+        crate::security_key::begin();
+        let ask = api::sign_in_key_ask(state)?.ok_or(AppError::KeyFailed)?;
+        crate::security_key::sign(&ask, pin.as_ref())
+    })
+    .await
+}
+
+/// Adds a security key, after the master password: the key is asked for
+/// once the password is right.
+#[tauri::command]
+pub(crate) async fn security_key_add(
+    app: AppHandle,
+    password: Zeroizing<String>,
+    pin: Option<Zeroizing<String>>,
+) -> Result<(), AppError> {
+    blocking(app, move |state| {
+        crate::security_key::begin();
+        api::security_key_add_with(state, &password, |ask| {
+            crate::security_key::add(ask, pin.as_ref())
+        })
+    })
+    .await
+}
+
+/// Stops waiting for a security key.
+#[tauri::command]
+pub(crate) fn security_key_cancel() {
+    crate::security_key::cancel();
+}
+
+/// Removes a security key from the account, after the master password.
+#[tauri::command]
+pub(crate) async fn security_key_remove(
+    app: AppHandle,
+    password: Zeroizing<String>,
+    id: String,
+) -> Result<(), AppError> {
+    blocking(app, move |state| {
+        api::security_key_remove(state, password, id)
+    })
+    .await
 }
 
 /// New backup codes, replacing any left, after the master password.

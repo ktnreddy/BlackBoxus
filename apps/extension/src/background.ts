@@ -158,6 +158,7 @@ async function state(): Promise<View> {
 }
 
 function browserName(): string {
+  if (navigator.userAgent.includes("Firefox/")) return "Firefox";
   const brands = (navigator as Navigator & { userAgentData?: { brands: { brand: string }[] } })
     .userAgentData?.brands.map((b) => b.brand) ?? [];
   if (brands.includes("Microsoft Edge")) return "Microsoft Edge";
@@ -343,9 +344,9 @@ async function fillTab(tabId: number, url: string | undefined, vault: string, it
   return view;
 }
 
-/** The keyboard shortcut: fill the only login for the page, or show the choices. */
-chrome.commands.onCommand.addListener(async (command) => {
-  if (command !== "fill-login") return;
+/** The keyboard shortcut and the right-click menu: fill the only login for
+ *  the page, or show the choices. */
+async function fillOnlyLogin() {
   const view = await state();
   if (view.view === "logins" && view.logins.length === 1 && view.logins[0]) {
     const only = view.logins[0];
@@ -353,6 +354,29 @@ chrome.commands.onCommand.addListener(async (command) => {
     if (result === "filled" || result === "copied") return;
   }
   await chrome.action.openPopup().catch(() => {});
+}
+
+chrome.commands.onCommand.addListener((command) => {
+  if (command === "fill-login") void fillOnlyLogin();
+});
+
+/** "Fill with BlackBoxus" when right-clicking a text field on a web page.
+ *  It never says whether there is a login: that would show on screen
+ *  before anyone asked for it. */
+const RIGHT_CLICK_ID = "fill-login";
+function addRightClick() {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: RIGHT_CLICK_ID,
+      title: "Fill with BlackBoxus",
+      // Firefox counts password fields apart from other editable ones.
+      contexts: (browserName() === "Firefox" ? ["editable", "password"] : ["editable"]) as [chrome.contextMenus.ContextType],
+      documentUrlPatterns: ["https://*/*", "http://*/*"],
+    });
+  });
+}
+chrome.contextMenus.onClicked.addListener((info) => {
+  if (info.menuItemId === RIGHT_CLICK_ID) void fillOnlyLogin();
 });
 
 // ── Website features: the fill menu and save offers (spec 14.6, 14.7) ──
@@ -389,6 +413,7 @@ chrome.permissions.onAdded.addListener(() => void syncPageScript());
 chrome.permissions.onRemoved.addListener(() => void syncPageScript());
 // After an update, registered again, as the way it's registered may change.
 chrome.runtime.onInstalled.addListener(async () => {
+  addRightClick();
   await chrome.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] }).catch(() => {});
   await chrome.scripting.unregisterContentScripts({ ids: PASSKEY_SCRIPT_IDS }).catch(() => {});
   await syncPageScript();

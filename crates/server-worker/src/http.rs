@@ -88,6 +88,15 @@ pub enum Route {
     TwoStepOff,
     /// `POST /v1/two-step/backup`
     TwoStepBackup,
+    /// `POST /v1/login/two-step/key`: a challenge for this sign-in.
+    KeyAsk,
+    /// `POST /v1/two-step/keys/start`: a challenge for adding a key.
+    KeyStart,
+    /// `POST /v1/two-step/keys`: fresh session.
+    KeyAdd,
+    /// `DELETE /v1/two-step/keys/{hash}`, by the SHA-256 of its credential
+    /// ID: fresh session.
+    KeyRemove([u8; 32]),
     /// `GET /v1/sign-ins/history`
     SignInHistory,
     /// `GET /v1/accounts/self/leaves`
@@ -178,6 +187,9 @@ pub fn route(method: &str, path: &str) -> Result<Route, ApiError> {
         ("POST", "/v1/two-step") => Some(Route::TwoStepOn),
         ("DELETE", "/v1/two-step") => Some(Route::TwoStepOff),
         ("POST", "/v1/two-step/backup") => Some(Route::TwoStepBackup),
+        ("POST", "/v1/login/two-step/key") => Some(Route::KeyAsk),
+        ("POST", "/v1/two-step/keys/start") => Some(Route::KeyStart),
+        ("POST", "/v1/two-step/keys") => Some(Route::KeyAdd),
         ("GET", "/v1/sign-ins/history") => Some(Route::SignInHistory),
         ("GET", "/v1/accounts/self/leaves") => Some(Route::OwnLeaves),
         ("PUT", "/v1/emergency") => Some(Route::EmergencyPut),
@@ -233,6 +245,9 @@ pub fn route(method: &str, path: &str) -> Result<Route, ApiError> {
             wire::unb64_array(id).ok_or(ApiError::NotFound)?,
         )),
         ("POST", ["", "v1", "links", id, "open"]) => Ok(Route::LinkOpen(
+            wire::unb64_array(id).ok_or(ApiError::NotFound)?,
+        )),
+        ("DELETE", ["", "v1", "two-step", "keys", id]) => Ok(Route::KeyRemove(
             wire::unb64_array(id).ok_or(ApiError::NotFound)?,
         )),
         ("DELETE", ["", "v1", "sessions", id]) => Ok(Route::SessionEnd(
@@ -792,6 +807,12 @@ mod tests {
         assert_eq!(route("POST", "/v1/email"), Ok(Route::Email));
         assert_eq!(route("POST", "/v1/login/two-step"), Ok(Route::TwoStepCode));
         assert_eq!(route("DELETE", "/v1/two-step"), Ok(Route::TwoStepOff));
+        assert_eq!(route("POST", "/v1/login/two-step/key"), Ok(Route::KeyAsk));
+        assert_eq!(
+            route("DELETE", &format!("/v1/two-step/keys/{}", b64(&[5; 32]))),
+            Ok(Route::KeyRemove([5; 32]))
+        );
+        assert!(route("DELETE", "/v1/two-step/keys/abc").is_err());
         assert_eq!(
             route("GET", "/v1/sign-ins/history"),
             Ok(Route::SignInHistory)

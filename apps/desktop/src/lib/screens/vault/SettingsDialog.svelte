@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AccountSelect from "../../components/AccountSelect.svelte";
   import Icon, { type IconName } from "../../components/Icon.svelte";
   import Select from "../../components/Select.svelte";
   import NewPasswordFields from "../../components/NewPasswordFields.svelte";
@@ -27,6 +28,7 @@
     removeRecoveryKey,
     setSettings,
     showEmergencyKit,
+    addAccount,
     signOut,
     type AppStatus,
     type EmergencyKit,
@@ -61,9 +63,26 @@
   );
   let clipboardSeconds = $state(30);
   getSettings().then(
-    (s) => (clipboardSeconds = s.clipboard_seconds),
+    (s) => {
+      clipboardSeconds = s.clipboard_seconds;
+      quickSearch = s.quick_search ?? false;
+    },
     () => {},
   );
+
+  /** Whether the quick search shortcut works from any app. */
+  let quickSearch = $state(false);
+  const quickKeys = $derived(status.platform === "macos" ? "Cmd+Shift+K" : "Ctrl+Shift+K");
+  async function toggleQuickSearch(event: Event) {
+    const box = event.currentTarget as HTMLInputElement;
+    error = "";
+    try {
+      quickSearch = (await setSettings({ quick_search: box.checked })).quick_search ?? false;
+    } catch (e) {
+      error = errorMessage(e);
+    }
+    box.checked = quickSearch;
+  }
 
   async function chooseClipboard(seconds: number) {
     error = "";
@@ -245,16 +264,26 @@
     }
   }
 
+  async function doAddAccount() {
+    busy = true;
+    error = "";
+    try {
+      onchange(await addAccount());
+    } catch (e) {
+      error = errorMessage(e);
+      busy = false;
+    }
+  }
+
   type Section = "unlocking" | "browser" | "signin" | "account" | "links" | "about";
-  const SECTIONS: { id: Section; label: string; icon: IconName; desktopOnly?: boolean }[] = [
+  const SECTIONS: { id: Section; label: string; icon: IconName }[] = [
     { id: "unlocking", label: "Unlocking", icon: "lock" },
-    { id: "browser", label: "Browser extension", icon: "globe", desktopOnly: true },
+    { id: "browser", label: "Browser extension", icon: "globe" },
     { id: "signin", label: "Sign-in & devices", icon: "users" },
     { id: "account", label: "Account", icon: "key" },
     { id: "links", label: "Shared links", icon: "link" },
     { id: "about", label: "About", icon: "message" },
   ];
-  const shown = $derived(SECTIONS.filter((s) => !s.desktopOnly || !status.mobile));
   let section = $state<Section>("unlocking");
   let pane = $state<HTMLElement | null>(null);
 
@@ -278,7 +307,7 @@
     <nav class="menu" aria-label="Settings sections">
       <h1 id="settings-title" class="title">Settings</h1>
       <p class="who small">{status.account?.email ?? ""}</p>
-      {#each shown as s (s.id)}
+      {#each SECTIONS as s (s.id)}
         <button
           type="button"
           class={["entry", { on: section === s.id }]}
@@ -290,9 +319,9 @@
       {/each}
     </nav>
 
-    <section class="pane" bind:this={pane} aria-label={shown.find((s) => s.id === section)?.label}>
+    <section class="pane" bind:this={pane} aria-label={SECTIONS.find((s) => s.id === section)?.label}>
     <div class="top">
-      <h2 class="heading">{shown.find((s) => s.id === section)?.label}</h2>
+      <h2 class="heading">{SECTIONS.find((s) => s.id === section)?.label}</h2>
       <button type="button" class="icon-btn" aria-label="Close" onclick={onclose}>
         <Icon name="x" />
       </button>
@@ -302,7 +331,7 @@
 
     <!-- Windows Hello, or Touch ID on a Mac. Phones show their own settings;
          Linux has no such unlock yet. -->
-    {#if !status.mobile && (status.platform === "windows" || status.hello.available || status.hello.setup_needed || status.hello.enabled)}
+    {#if status.platform === "windows" || status.hello.available || status.hello.setup_needed || status.hello.enabled}
     <div class="setting">
       <div class="text">
         <span class="name"><Icon name="hello" size={18} />Unlock with {w.name}</span>
@@ -349,6 +378,20 @@
       <div class="pick">
         <Select id="clipboard-after" label="Clear copied passwords after" value={clipboardSeconds} options={CLIPBOARD} onchange={chooseClipboard} />
       </div>
+    </div>
+
+    <div class="setting">
+      <div class="text">
+        <span class="name"><Icon name="search" size={18} />Quick search from any app</span>
+        <span class="small">
+          {quickKeys} opens BlackBoxus ready to search all your vaults, whatever app you're in. In
+          BlackBoxus itself, {status.platform === "macos" ? "Cmd+K" : "Ctrl+K"} always does.
+        </span>
+      </div>
+      <label class="switch">
+        <span class="visually-hidden">Quick search from any app</span>
+        <input type="checkbox" role="switch" checked={quickSearch} onchange={toggleQuickSearch} />
+      </label>
     </div>
 
     {:else if section === "account"}
@@ -482,6 +525,21 @@
             </button>
           {/if}
         </div>
+      {/if}
+    </div>
+
+    <div class="setting column">
+      <div class="text">
+        <span class="name"><Icon name="users" size={18} />Accounts on this computer</span>
+        <span class="small">
+          Up to 5. Switching locks the one in use, and only the one in use fills in your browser.
+        </span>
+      </div>
+      {#if status.accounts.length > 1}
+        <AccountSelect id="accounts" label="Account in use" {status} onchange={(s) => onchange(s)} onerror={(t) => (error = t)} />
+      {/if}
+      {#if status.accounts.length < 5}
+        <button type="button" class="btn ghost sm start" disabled={busy} onclick={doAddAccount}>Add another account</button>
       {/if}
     </div>
 

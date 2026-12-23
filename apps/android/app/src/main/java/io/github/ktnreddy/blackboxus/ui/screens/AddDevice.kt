@@ -122,16 +122,17 @@ fun DeviceCodeStep(onBack: () -> Unit, onSignedIn: (AppStatus) -> Unit) {
     // Leaving the screen forgets the code.
     DisposableEffect(Unit) { onDispose { scope.launch { runCatching { Api.deviceCodeCancel() } } } }
 
-    fun signIn() {
+    /** [answer]: a security key's, in place of the code. */
+    fun send(answer: String?) {
         val asking = held != null
-        if (busy || (if (asking) code2.isBlank() else password.isEmpty())) return
+        if (busy || (answer == null && if (asking) code2.isBlank() else password.isEmpty())) return
         busy = true
         error = ""
         val pw = held ?: password
         password = ""
         scope.launch {
             try {
-                onSignedIn(Api.deviceCodeSignIn(pw, code2.takeIf { asking }))
+                onSignedIn(Api.deviceCodeSignIn(pw, answer ?: code2.takeIf { asking }))
                 held = null
             } catch (e: Exception) {
                 if (needsCode(e)) {
@@ -146,6 +147,7 @@ fun DeviceCodeStep(onBack: () -> Unit, onSignedIn: (AppStatus) -> Unit) {
             }
         }
     }
+    fun signIn() = send(null)
 
     val ready = email
     // Approved on the other device: the code gives way to the password.
@@ -170,7 +172,7 @@ fun DeviceCodeStep(onBack: () -> Unit, onSignedIn: (AppStatus) -> Unit) {
             FlowTitle("Approved")
             FlowLede("Type the master password for $ready to finish signing in on this phone.", Modifier.padding(bottom = 6.dp))
             if (held != null) {
-                CodeField(code2, { code2 = it }, enabled = !busy, onDone = ::signIn)
+                CodeField(code2, { code2 = it }, enabled = !busy, onKey = ::send, onDone = ::signIn)
             } else {
                 Field(password, { password = it }, label = "Master password", password = true, enabled = !busy, imeAction = ImeAction.Go, onDone = ::signIn)
             }

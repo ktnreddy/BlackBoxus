@@ -16,13 +16,18 @@ use crate::Result;
 use crate::http::{Method, Request, Response, Session};
 
 /// Whether two-step login is on, and backup codes left.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
     /// On.
     pub enabled: bool,
     /// Backup codes not yet used.
     pub backup_codes_left: u32,
+    /// Security keys, oldest first.
+    pub keys: Vec<wire::SecurityKeyJson>,
 }
+
+/// Security keys an account can have; more in an answer are left out.
+const MAX_KEYS: usize = 5;
 
 /// `GET /v1/two-step`.
 #[must_use]
@@ -40,6 +45,65 @@ pub fn status(response: &Response) -> Result<Status> {
     Ok(Status {
         enabled: answer.enabled,
         backup_codes_left: answer.backup_codes_left,
+        keys: answer.keys.into_iter().take(MAX_KEYS).collect(),
+    })
+}
+
+/// `POST /v1/two-step/keys/start`: asks for a challenge for adding a
+/// security key.
+#[must_use]
+pub fn key_start_request(session: &Session) -> Request {
+    Request {
+        method: Method::Post,
+        path: "/v1/two-step/keys/start".into(),
+        body: Some("{}".into()),
+        authorization: Some(session.authorization()),
+    }
+}
+
+/// Reads a challenge and the account's credential IDs. `None` when the
+/// account has no security key to sign in with.
+///
+/// # Errors
+///
+/// Returns a server error or [`crate::ClientError::InvalidResponse`].
+pub fn key_challenge(response: &Response) -> Result<Option<(String, Vec<String>)>> {
+    let answer: wire::KeyChallengeResponse = response.parse()?;
+    if answer.challenge.is_empty() {
+        return Ok(None);
+    }
+    // It goes into the client data as text, so only a real one is taken.
+    let right = wire::unb64_array::<32>(&answer.challenge).is_some()
+        && answer.keys.len() <= MAX_KEYS
+        && answer.keys.iter().all(|k| wire::unb64(k, 1023).is_some());
+    if !right {
+        return Err(crate::ClientError::InvalidResponse);
+    }
+    Ok(Some((answer.challenge, answer.keys)))
+}
+
+/// `POST /v1/two-step/keys`: adds the security key that answered.
+///
+/// # Errors
+///
+/// Returns [`crate::ClientError::InvalidResponse`] if it can't be encoded.
+pub fn key_add_request(session: &Session, key: &wire::KeyAddRequest) -> Result<Request> {
+    Request::json(Method::Post, "/v1/two-step/keys".into(), key, Some(session))
+}
+
+/// `DELETE /v1/two-step/keys/{hash}`, by the SHA-256 of its ID; check the answer with [`turned_off`].
+///
+/// # Errors
+///
+/// Returns [`crate::ClientError::InvalidResponse`] for an ID that isn't one.
+pub fn key_remove_request(session: &Session, id: &str) -> Result<Request> {
+    let id = wire::unb64(id, 1023).ok_or(crate::ClientError::InvalidResponse)?;
+    let hash = <sha2::Sha256 as sha2::Digest>::digest(id);
+    Ok(Request {
+        method: Method::Delete,
+        path: format!("/v1/two-step/keys/{}", b64(hash.as_slice())),
+        body: None,
+        authorization: Some(session.authorization()),
     })
 }
 

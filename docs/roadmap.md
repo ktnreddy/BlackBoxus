@@ -34,7 +34,7 @@ gap is planned. Updated 16 December 2026.
 | Logins listed under the field, fill in one tap | 0.2.1 | Yes | Yes | Yes | Yes |
 | Unlock inside the fill sheet with a fingerprint | 1.0 | Yes | Yes | Yes | Yes |
 | Trash / recently deleted | 0.3 | Yes | Yes | Yes | No |
-| Password history per login | 0.3 | Yes | Yes | Yes | No |
+| Password history per login | 0.3 (every field in 1.0) | Yes | Yes | Yes | No |
 | Favourites | 0.3 | Yes | Yes | Yes | No |
 | Folders or tags | 0.3 | Folders | Tags | Vaults | No |
 | Sort and filter the list | 0.3 | Yes | Yes | Yes | Partly |
@@ -136,6 +136,14 @@ All done, except what's marked as moved below.
   the notice and link. The native
   Android app keeps today's package name and signing key, so it installs
   over the current one and keeps everyone's data
+- Security keys as a second step, next to the authenticator app, on
+  Android and computers
+- Full history of each item, and acting on many items at once
+- Several accounts on one device, one open at a time
+- Quick search on computers, with an optional shortcut from any app; a
+  widget and a Quick Settings tile on Android
+- Usernames and PINs in the generator; expiring cards and plain-http
+  sites in Password health; a right-click menu in the browser extension
 - Toolchain: builds on Node 26 (the current long-term support version)
   with matching `@types/node`; the browser
   extension and the desktop app on TypeScript 7 (the desktop's Svelte
@@ -157,22 +165,16 @@ All done, except what's marked as moved below.
 - Passkeys on Windows, which needs the app packaged as MSIX; passkey
   upgrades on iPhone and in the browser extension
 
-- Right-click menu in the browser extension, and the browser's own
-  sign-in popups (HTTP basic authentication)
-- Password health: cards about to expire, saved sites still on plain
-  http
-- A security key or passkey as a second step for the account
-- Full history of each item (every field, not only the password), acting
-  on many items at once, image previews for attachments
-- Generator: usernames, PINs, and a site's own password rules
-- More than one account in the app
+- The browser's own sign-in popups (HTTP basic authentication) in the
+  extension
+- Image previews for attachments, and a site's own password rules in the
+  generator
+- Security keys on iPhone and iPad, after Apple signing
 
 ### 1.2: reach
 
 - Languages, starting with Hindi and other Indian languages
-- A widget and a Quick Settings tile; one-time codes on Wear OS and Apple
-  Watch
-- A quick-search shortcut on desktop
+- One-time codes on Wear OS and Apple Watch
 
 ### Later, or decided first
 

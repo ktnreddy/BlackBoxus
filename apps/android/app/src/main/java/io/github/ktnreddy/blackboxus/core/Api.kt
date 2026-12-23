@@ -64,11 +64,17 @@ data class HelloStatus(
     val kind: String = "fingerprint",
 )
 
+/** One of the accounts on this phone. */
+@Serializable
+data class AccountChoice(val id: String, val email: String, val active: Boolean = false)
+
 @Serializable
 data class AppStatus(
     val version: String = "",
     val server: String = "",
     val account: AccountView? = null,
+    /** Every account on this phone; none is in use while one is being added. */
+    val accounts: List<AccountChoice> = emptyList(),
     val locked: Boolean = true,
     val offline: Boolean = false,
     val hello: HelloStatus = HelloStatus(),
@@ -108,6 +114,10 @@ data class VaultSummary(
     val newer: Int = 0,
 )
 
+/** What moving items did: how many went, and how many stayed for their files. */
+@Serializable
+data class Moved(val moved: Int = 0, val with_files: Int = 0)
+
 @Serializable
 data class ItemSummary(
     val id: String,
@@ -137,6 +147,10 @@ data class FieldView(
     val concealed: Boolean = false,
 )
 
+/** What a field held before it was changed or removed. */
+@Serializable
+data class OldValue(val at_ms: Long, val kind: String, val label: String = "", val value: String? = null, val concealed: Boolean = false)
+
 @Serializable
 data class ItemView(
     val id: String,
@@ -153,7 +167,7 @@ data class ItemView(
     val trashed_ms: Long? = null,
     val archived_ms: Long? = null,
     /** When old passwords were replaced, newest first. */
-    val password_history: List<Long> = emptyList(),
+    val history: List<OldValue> = emptyList(),
     val attachments: List<AttachmentView> = emptyList(),
     /** The login's passkey: its site and account, never its key. */
     val passkey: PasskeyView? = null,
@@ -200,7 +214,11 @@ data class Finding(
 )
 
 @Serializable
-data class TwoStep(val vault: String, val vault_name: String = "", val item: String, val title: String, val subtitle: String = "", val site: String = "")
+data class SiteAdvice(val vault: String, val vault_name: String = "", val item: String, val title: String, val subtitle: String = "", val site: String = "")
+
+/** A card that has expired or soon will; [month] is the last it works, YYYY-MM. */
+@Serializable
+data class CardDue(val vault: String, val vault_name: String = "", val item: String, val title: String, val month: String = "", val expired: Boolean = false)
 
 @Serializable
 data class Health(
@@ -208,7 +226,9 @@ data class Health(
     val findings: List<Finding> = emptyList(),
     val leaks_checked: Boolean = false,
     val score: Int = 0,
-    val two_step: List<TwoStep> = emptyList(),
+    val two_step: List<SiteAdvice> = emptyList(),
+    val insecure: List<SiteAdvice> = emptyList(),
+    val cards: List<CardDue> = emptyList(),
 )
 
 @Serializable
@@ -234,7 +254,19 @@ data class DeviceCode(val code: String, val seconds: Long = 300)
 data class DeviceCodeProgress(val status: String, val email: String = "")
 
 @Serializable
-data class TwoStepStatus(val enabled: Boolean = false, val backup_codes_left: Int = 0)
+data class TwoStepStatus(
+    val enabled: Boolean = false,
+    val backup_codes_left: Int = 0,
+    /** Security keys, oldest first. */
+    val keys: List<SecurityKey> = emptyList(),
+)
+
+@Serializable
+data class SecurityKey(val id: String, val added_ms: Long)
+
+/** What a security key is asked; every value but [rp_id] is base64url. */
+@Serializable
+data class KeyAsk(val rp_id: String, val client_data: String, val client_data_hash: String, val keys: List<String> = emptyList())
 
 @Serializable
 data class TwoStepSetup(val secret: String, val link: String)
@@ -372,6 +404,10 @@ object Api {
 
     suspend fun lock(): AppStatus = request("lock")
 
+    /** Locks, and uses another account on this phone. */
+    suspend fun switchAccount(id: String): AppStatus = request("switch_account", args("id" to id))
+    /** Locks, and gets ready for another account to be signed in to or made. */
+    suspend fun addAccount(): AppStatus = request("add_account")
     suspend fun signOut(): AppStatus = request("sign_out")
 
     suspend fun sync(): Synced = request("sync_vaults")
@@ -390,11 +426,15 @@ object Api {
     suspend fun revealField(vault: String, item: String, index: Int, owner: String? = null): String =
         request("reveal_field", args("vault" to vault, "item" to item, "index" to index, "owner" to owner))
 
-    suspend fun revealOldPassword(vault: String, item: String, index: Int, owner: String? = null): String =
-        request("reveal_old_password", args("vault" to vault, "item" to item, "index" to index, "owner" to owner))
+    suspend fun revealOldValue(vault: String, item: String, index: Int, owner: String? = null): String =
+        request("reveal_old_value", args("vault" to vault, "item" to item, "index" to index, "owner" to owner))
 
-    suspend fun copyOldPassword(vault: String, item: String, index: Int, owner: String? = null) =
-        perform("copy_old_password", args("vault" to vault, "item" to item, "index" to index, "owner" to owner))
+    suspend fun copyOldValue(vault: String, item: String, index: Int, owner: String? = null) =
+        perform("copy_old_value", args("vault" to vault, "item" to item, "index" to index, "owner" to owner))
+
+    /** Puts an earlier value back in its field; what it holds now joins the history. */
+    suspend fun restoreOldValue(vault: String, item: String, index: Int) =
+        perform("restore_old_value", args("vault" to vault, "item" to item, "index" to index))
 
     suspend fun totpCode(vault: String, item: String, index: Int, owner: String? = null): TotpCode =
         request("totp_code", args("vault" to vault, "item" to item, "index" to index, "owner" to owner))
@@ -447,6 +487,22 @@ object Api {
                     "capitalise" to JsonPrimitive(false),
                     "number" to JsonPrimitive(number),
                 ),
+            ),
+        ),
+    )
+
+    /** Digits only. */
+    suspend fun pin(length: Int): Generated = request(
+        "generate_password",
+        args("options" to JsonObject(mapOf("kind" to JsonPrimitive("pin"), "length" to JsonPrimitive(length)))),
+    )
+
+    /** Two words that say nothing about the person. */
+    suspend fun username(separator: String, number: Boolean): Generated = request(
+        "generate_password",
+        args(
+            "options" to JsonObject(
+                mapOf("kind" to JsonPrimitive("username"), "separator" to JsonPrimitive(separator), "number" to JsonPrimitive(number)),
             ),
         ),
     )
@@ -523,6 +579,13 @@ object Api {
         request("two_step_turn_on", args("password" to password, "code" to code))
     suspend fun twoStepTurnOff(password: String) = perform("two_step_turn_off", args("password" to password))
     suspend fun twoStepNewCodes(password: String): List<String> = request("two_step_new_codes", args("password" to password))
+    /** What to ask a security key for the waiting sign-in; null when the account has none. */
+    suspend fun signInKeyAsk(): KeyAsk? = request("sign_in_key_ask")
+    suspend fun securityKeyStart(): KeyAsk = request("security_key_start")
+    suspend fun securityKeyAdd(password: String, clientData: String, authData: String) =
+        perform("security_key_add", args("password" to password, "client_data" to clientData, "auth_data" to authData))
+    suspend fun securityKeyRemove(password: String, id: String) =
+        perform("security_key_remove", args("password" to password, "id" to id))
     suspend fun signInHistory(): List<SignInEntry> = request("sign_in_history")
     suspend fun deviceCodeCancel() = perform("device_code_cancel")
 
@@ -628,6 +691,20 @@ object Api {
 
     suspend fun markItem(vault: String, item: String, action: String) =
         perform("mark_item", args("vault" to vault, "item" to item, "action" to action))
+
+    private fun ids(items: List<String>) = kotlinx.serialization.json.JsonArray(items.map { JsonPrimitive(it) })
+
+    /** [markItem] for several items. */
+    suspend fun markItems(vault: String, items: List<String>, action: String) =
+        perform("mark_items", args("vault" to vault, "items" to ids(items), "action" to action))
+
+    /** Adds a tag to several items. */
+    suspend fun tagItems(vault: String, items: List<String>, tag: String) =
+        perform("tag_items", args("vault" to vault, "items" to ids(items), "tag" to tag, "remove" to false))
+
+    /** Moves items to another vault; ones with files stay. */
+    suspend fun moveItems(vault: String, items: List<String>, to: String): Moved =
+        request("move_items", args("vault" to vault, "items" to ids(items), "to" to to))
 
     suspend fun deleteItem(vault: String, item: String) =
         perform("delete_item", args("vault" to vault, "item" to item))

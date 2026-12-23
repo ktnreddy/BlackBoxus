@@ -76,6 +76,10 @@ enum Api {
         try await Core.request("autofill", ["ask": ["kind": card ? "fill_card" : "fill_address", "vault": vault, "item": item] as [String: Any]])
     }
     static func lock() async throws -> AppStatus { try await Core.request("lock") }
+    /// Locks, and uses another account on this device.
+    static func switchAccount(_ id: String) async throws -> AppStatus { try await Core.request("switch_account", ["id": id]) }
+    /// Locks, and gets ready for another account to be signed in to or made.
+    static func addAccount() async throws -> AppStatus { try await Core.request("add_account") }
     static func signOut() async throws -> AppStatus { try await Core.request("sign_out") }
     static func helloEnable() async throws -> AppStatus { try await Core.request("hello_enable") }
     static func helloDisable() async throws -> AppStatus { try await Core.request("hello_disable") }
@@ -94,11 +98,15 @@ enum Api {
     static func copyField(_ vault: String, _ item: String, _ index: Int) async throws {
         try await Core.perform("copy_field", ["vault": vault, "item": item, "index": index])
     }
-    static func revealOldPassword(_ vault: String, _ item: String, _ index: Int) async throws -> String {
-        try await Core.request("reveal_old_password", ["vault": vault, "item": item, "index": index])
+    static func revealOldValue(_ vault: String, _ item: String, _ index: Int) async throws -> String {
+        try await Core.request("reveal_old_value", ["vault": vault, "item": item, "index": index])
     }
-    static func copyOldPassword(_ vault: String, _ item: String, _ index: Int) async throws {
-        try await Core.perform("copy_old_password", ["vault": vault, "item": item, "index": index])
+    /// Puts an earlier value back in its field; what it holds now joins the history.
+    static func restoreOldValue(_ vault: String, _ item: String, _ index: Int) async throws {
+        try await Core.perform("restore_old_value", ["vault": vault, "item": item, "index": index])
+    }
+    static func copyOldValue(_ vault: String, _ item: String, _ index: Int) async throws {
+        try await Core.perform("copy_old_value", ["vault": vault, "item": item, "index": index])
     }
     static func totpCode(_ vault: String, _ item: String, _ index: Int) async throws -> TotpCode {
         try await Core.request("totp_code", ["vault": vault, "item": item, "index": index])
@@ -110,6 +118,17 @@ enum Api {
     /// `favorite`, `unfavorite`, `trash`, `restore`, `archive` or `unarchive`.
     static func markItem(_ vault: String, _ item: String, _ action: String) async throws {
         try await Core.perform("mark_item", ["vault": vault, "item": item, "action": action])
+    }
+    /// `markItem` for several items.
+    static func markItems(_ vault: String, _ items: [String], _ action: String) async throws {
+        try await Core.perform("mark_items", ["vault": vault, "items": items, "action": action])
+    }
+    static func tagItems(_ vault: String, _ items: [String], _ tag: String) async throws {
+        try await Core.perform("tag_items", ["vault": vault, "items": items, "tag": tag, "remove": false])
+    }
+    /// Moves items to another vault; ones with files stay.
+    static func moveItems(_ vault: String, _ items: [String], to: String) async throws -> Moved {
+        try await Core.request("move_items", ["vault": vault, "items": items, "to": to])
     }
     static func deleteItem(_ vault: String, _ item: String) async throws {
         try await Core.perform("delete_item", ["vault": vault, "item": item])
@@ -159,6 +178,14 @@ enum Api {
             "kind": "random", "length": length, "digits": digits, "symbols": symbols,
         ]])
     }
+    /// Digits only.
+    static func pin(length: Int) async throws -> Generated {
+        try await Core.request("generate_password", ["options": ["kind": "pin", "length": length]])
+    }
+    /// Two words that say nothing about the person.
+    static func username(separator: String, number: Bool) async throws -> Generated {
+        try await Core.request("generate_password", ["options": ["kind": "username", "separator": separator, "number": number]])
+    }
     static func passwordHealth(checkLeaks: Bool) async throws -> Health {
         try await Core.request("password_health", ["check_leaks": checkLeaks])
     }
@@ -188,6 +215,9 @@ enum Api {
     }
     static func twoStepTurnOff(_ password: String) async throws { try await Core.perform("two_step_turn_off", ["password": password]) }
     static func twoStepNewCodes(_ password: String) async throws -> [String] { try await Core.request("two_step_new_codes", ["password": password]) }
+    static func securityKeyRemove(password: String, id: String) async throws {
+        try await Core.perform("security_key_remove", ["password": password, "id": id])
+    }
     static func signInHistory() async throws -> [SignInEntry] { try await Core.request("sign_in_history") }
     static func signInNotices() async throws -> [SignInNotice] { try await Core.request("sign_in_notices") }
     static func signInNoticesSeen(until ms: Int64) async throws { try await Core.perform("sign_in_notices_seen", ["until_ms": ms]) }

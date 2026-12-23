@@ -20,6 +20,7 @@ struct ItemScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var oldShown: [Int: String] = [:]
     @State private var historyOpen = false
+    @State private var clearingHistory = false
     @State private var code: TotpCode?
     @State private var picking = false
     @State private var saving: (url: URL, name: String)?
@@ -298,36 +299,73 @@ struct ItemScreen: View {
     }
 
     @ViewBuilder private func history(_ item: ItemView) -> some View {
-        if !item.passwordHistory.isEmpty {
+        if !item.history.isEmpty {
+            let mayChange = store.writable && item.trashedMs == nil
             Section {
                 DisclosureGroup(isExpanded: $historyOpen) {
-                    ForEach(Array(item.passwordHistory.enumerated()), id: \.offset) { n, at in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Used until \(Dates.day(at))").font(.footnote).foregroundStyle(Color.bbMuted)
-                                Text(oldShown[n] ?? "••••••••••••").font(oldShown[n] == nil ? .body : .body.monospaced())
+                    ForEach(Array(item.history.enumerated()), id: \.offset) { n, old in
+                        let name = !old.label.isEmpty ? old.label : old.kind == "title" ? "Name" : fieldLabels[old.kind] ?? "Field"
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("\(name) · until \(Dates.day(old.atMs))").font(.footnote).foregroundStyle(Color.bbMuted)
+                                    if old.concealed {
+                                        Text(oldShown[n] ?? "••••••••••••").font(oldShown[n] == nil ? .body : .body.monospaced())
+                                    } else {
+                                        Text(old.value ?? "")
+                                    }
+                                }
+                                Spacer()
+                                if old.concealed {
+                                    Button {
+                                        if oldShown[n] != nil { oldShown[n] = nil } else {
+                                            Task { oldShown[n] = try? await Api.revealOldValue(vault, itemId, n) }
+                                        }
+                                    } label: { Image(oldShown[n] == nil ? "eye" : "eye-off") }
+                                    .buttonStyle(.borderless).accessibilityLabel(oldShown[n] == nil ? "Show" : "Hide")
+                                }
+                                Button {
+                                    Task {
+                                        do { try await Api.copyOldValue(vault, itemId, n); Haptics.done(); store.notify("Copied · clears in 30 s") }
+                                        catch { store.notify(errorMessage(error)) }
+                                    }
+                                } label: { Image("copy").foregroundStyle(Color.bbAccent) }
+                                .buttonStyle(.glass).accessibilityLabel("Copy earlier \(name)")
                             }
-                            Spacer()
-                            Button {
-                                if oldShown[n] != nil { oldShown[n] = nil } else {
-                                    Task { oldShown[n] = try? await Api.revealOldPassword(vault, itemId, n) }
-                                }
-                            } label: { Image(oldShown[n] == nil ? "eye" : "eye-off") }
-                            .buttonStyle(.borderless).accessibilityLabel(oldShown[n] == nil ? "Show" : "Hide")
-                            Button {
-                                Task {
-                                    do { try await Api.copyOldPassword(vault, itemId, n); Haptics.done(); store.notify("Old password copied. It clears in 30 seconds.") }
-                                    catch { store.notify(errorMessage(error)) }
-                                }
-                            } label: { Image("copy").foregroundStyle(Color.bbAccent) }
-                            .buttonStyle(.glass).accessibilityLabel("Copy old password")
+                            if mayChange {
+                                Button("Put back") { changeHistory("Put back. What it replaced is in the history.") { try await Api.restoreOldValue(vault, itemId, n) } }
+                                    .buttonStyle(.borderless).font(.subheadline)
+                            }
+                        }
+                    }
+                    if mayChange {
+                        Button(clearingHistory ? "Tap again to clear for good" : "Clear history", role: .destructive) {
+                            if !clearingHistory { clearingHistory = true; return }
+                            clearingHistory = false
+                            changeHistory("History cleared") { try await Api.markItem(vault, itemId, "clear_history") }
                         }
                     }
                 } label: {
-                    Label("Password history · \(item.passwordHistory.count) old", image: "history")
+                    Label("History · \(item.history.count) earlier \(item.history.count == 1 ? "value" : "values")", image: "history")
                 }
             }
             .listRowBackground(Color.bbPanel)
+        }
+    }
+
+    private func changeHistory(_ done: String, _ change: @escaping () async throws -> Void) {
+        if Preview.isOn { return }
+        Task {
+            do {
+                try await change()
+                // Shown values are kept by their place, which moves.
+                oldShown = [:]
+                revealed = [:]
+                await load()
+                await store.changed()
+                Haptics.done()
+                store.notify(done)
+            } catch { store.notify(errorMessage(error)) }
         }
     }
 

@@ -1,4 +1,4 @@
-// The native Android app (docs/native-android.md).
+// The native Android app (docs/android.md).
 
 pluginManagement {
     repositories {

@@ -1,14 +1,34 @@
 <script lang="ts">
   import Icon from "../components/Icon.svelte";
   import TopNav from "../components/TopNav.svelte";
-  import type { AppStatus } from "../api";
+  import { errorMessage, switchAccount, type AppStatus } from "../api";
 
   let {
     status,
     onsignup,
     onsignin,
+    onback,
     notice = "",
-  }: { status: AppStatus; onsignup: () => void; onsignin: () => void; notice?: string } = $props();
+  }: {
+    status: AppStatus;
+    onsignup: () => void;
+    onsignin: () => void;
+    /** Went back to an account already on this computer. */
+    onback: (status: AppStatus) => void;
+    notice?: string;
+  } = $props();
+
+  let error = $state("");
+
+  async function back() {
+    const first = status.accounts[0];
+    if (!first) return;
+    try {
+      onback(await switchAccount(first.id));
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
 </script>
 
 <TopNav>
@@ -31,10 +51,17 @@
         <Icon name="key" />I already have an account
       </button>
     </div>
+    {#if status.accounts[0]}
+      <button type="button" class="link back" onclick={back}>Back to {status.accounts[0].email}</button>
+    {/if}
+    {#if error}<p class="note" role="alert"><Icon name="alert" />{error}</p>{/if}
   </section>
 </main>
 
 <style>
+  .back {
+    align-self: flex-start;
+  }
   .hero {
     max-width: 640px;
   }

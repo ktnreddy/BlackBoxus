@@ -615,13 +615,62 @@ pub struct LoginFinishResponse {
     pub two_step: bool,
 }
 
-/// `POST /v1/login/two-step`: the code from the authenticator app, or a
-/// backup code.
-#[derive(Debug, Serialize, Deserialize)]
+/// `POST /v1/login/two-step`: the code from the authenticator app or a
+/// backup code, or a security key's answer; one of the two.
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TwoStepCodeRequest {
     /// Six digits, or a ten-letter backup code.
-    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// What a security key answered to `POST /v1/login/two-step/key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<KeyAnswer>,
+}
+
+/// A security key's answer for a sign-in; every value is base64url.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyAnswer {
+    /// The key's credential ID.
+    pub id: String,
+    /// The client data it signed (Web Authentication's `clientDataJSON`).
+    pub client_data: String,
+    /// The authenticator data.
+    pub auth_data: String,
+    /// The signature, in DER.
+    pub signature: String,
+}
+
+/// Answer to `POST /v1/login/two-step/key` and `POST /v1/two-step/keys/start`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct KeyChallengeResponse {
+    /// 32 random bytes for the key to answer, base64url. Empty when the
+    /// account has no security key to sign in with.
+    pub challenge: String,
+    /// The credential IDs of the account's keys, base64url.
+    pub keys: Vec<String>,
+}
+
+/// `POST /v1/two-step/keys`: adds a security key.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyAddRequest {
+    /// The client data, base64url.
+    pub client_data: String,
+    /// The authenticator data with the new credential, base64url.
+    pub auth_data: String,
+}
+
+/// A security key on the account.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityKeyJson {
+    /// The credential ID, base64url.
+    pub id: String,
+    /// When it was added.
+    pub added_ms: u64,
 }
 
 /// Answer to `POST /v1/login/two-step`.
@@ -662,6 +711,9 @@ pub struct TwoStepStatusResponse {
     pub enabled: bool,
     /// Backup codes not yet used.
     pub backup_codes_left: u32,
+    /// Security keys, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<SecurityKeyJson>,
 }
 
 /// `GET /v1/sign-ins/history`: recent sign-ins and failed attempts.

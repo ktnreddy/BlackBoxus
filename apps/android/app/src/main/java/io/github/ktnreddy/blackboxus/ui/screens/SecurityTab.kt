@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.ktnreddy.blackboxus.core.Api
+import io.github.ktnreddy.blackboxus.core.CardDue
 import io.github.ktnreddy.blackboxus.core.Finding
 import io.github.ktnreddy.blackboxus.core.Health
 import io.github.ktnreddy.blackboxus.core.VaultSummary
@@ -57,6 +58,7 @@ import io.github.ktnreddy.blackboxus.ui.Palette
 import io.github.ktnreddy.blackboxus.ui.Type
 import java.text.DateFormat
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Date
 
@@ -66,7 +68,15 @@ private enum class Kind(val title: String, val icon: AppIcon, val tone: Tone) {
     Weak("Weak passwords", AppIcon.LockOpen, Tone.Amber),
     Due("Due for a change", AppIcon.Clock, Tone.Amber),
     TwoStep("Two-step login available", AppIcon.Phone, Tone.Soft),
+    Insecure("Websites without https", AppIcon.Link, Tone.Amber),
+    Cards("Cards expiring", AppIcon.Card, Tone.Amber),
 }
+
+/** Kinds listed only when there are some. */
+private val WHEN_ANY = setOf(Kind.Due, Kind.Insecure, Kind.Cards)
+
+/** One row of a kind's page: its item, and what's said and done about it. */
+private data class Entry(val vault: String, val item: String, val title: String, val sub: String)
 
 private enum class Tone(val fill: Color, val ink: Color, val countFill: Color) {
     Red(Color(0x1FFCA5A5), Colors.errorText, Color(0x29FCA5A5)),
@@ -79,12 +89,14 @@ private fun has(f: Finding, k: Kind) = when (k) {
     Kind.Reused -> f.reused > 0
     Kind.Due -> f.due != null
     Kind.Weak -> f.weak
-    Kind.TwoStep -> false
+    Kind.TwoStep, Kind.Insecure, Kind.Cards -> false
 }
 
 private fun count(h: Health?, k: Kind) = when {
     h == null -> 0
     k == Kind.TwoStep -> h.two_step.size
+    k == Kind.Insecure -> h.insecure.size
+    k == Kind.Cards -> h.cards.size
     else -> h.findings.count { has(it, k) }
 }
 
@@ -94,12 +106,20 @@ private fun desc(h: Health?, k: Kind, n: Int) = when (k) {
     Kind.TwoStep -> "Sites where you can add a one-time code"
     Kind.Due -> "Change-by dates that have come or come soon"
     Kind.Weak -> "Short or easy to guess"
+    Kind.Insecure -> "Others on the network can read what's sent"
+    Kind.Cards -> "Expired, or will be within two months"
 }
 
 private fun dueText(f: Finding): String {
     val due = f.due?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return ""
     val day = due.format(DateTimeFormatter.ofPattern("d MMM"))
     return if (f.overdue) "Was due $day" else "Change by $day"
+}
+
+private fun cardText(c: CardDue): String {
+    val month = runCatching { YearMonth.parse(c.month) }.getOrNull() ?: return ""
+    val name = month.format(DateTimeFormatter.ofPattern("MMM yyyy"))
+    return if (c.expired) "Expired in $name" else "Expires at the end of $name"
 }
 
 /** The score's colour: the app's orange, red only when it's poor. */
@@ -199,7 +219,7 @@ fun SecurityTab(
             ErrorText(error)
 
             BoxCard {
-                Kind.entries.filter { it != Kind.Due || count(h, Kind.Due) > 0 }.forEachIndexed { i, k ->
+                Kind.entries.filter { it !in WHEN_ANY || count(h, it) > 0 }.forEachIndexed { i, k ->
                     if (i > 0) Hair()
                     val n = count(h, k)
                     Row(
@@ -254,9 +274,21 @@ fun SecurityTab(
 
     val k = list
     if (k != null && h != null) {
-        val found = if (k == Kind.TwoStep) emptyList() else h.findings.filter { has(it, k) }
         // The phone's language, read so the screen follows a change to it.
         val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+        val rows = when (k) {
+            Kind.TwoStep -> h.two_step.map { Entry(it.vault, it.item, it.title, it.site) }
+            Kind.Insecure -> h.insecure.map { Entry(it.vault, it.item, it.title, it.site) }
+            Kind.Cards -> h.cards.map { Entry(it.vault, it.item, it.title, cardText(it)) }
+            else -> h.findings.filter { has(it, k) }.map { f ->
+                val sub = when (k) {
+                    Kind.Leaked -> "Seen ${String.format(locale, "%,d", f.leaked ?: 0)} times in breaches"
+                    Kind.Due -> dueText(f)
+                    else -> f.subtitle.ifEmpty { f.vault_name }
+                }
+                Entry(f.vault, f.item, f.title, sub)
+            }
+        }
         PageScreen(k.title, onBack = { list = null }, backLabel = "Security") {
             PageLede(
                 when (k) {
@@ -265,36 +297,36 @@ fun SecurityTab(
                     Kind.Leaked -> "These passwords are in lists attackers use. Change them first."
                     Kind.Due -> "You asked to change these passwords by a date that has come, or comes within 30 days."
                     Kind.Weak -> "These are short or easy to guess. A generated password is much stronger."
+                    Kind.Insecure -> "These websites are saved with http, so others on the network can read a password sent to them. If the site works with https, change the address."
+                    Kind.Cards -> "These cards have expired, or will within two months."
                 },
             )
             GroupLabel(
                 when (k) {
-                    Kind.TwoStep -> "${h.two_step.size} ${if (h.two_step.size == 1) "site" else "sites"}"
-                    Kind.Reused -> "These ${found.size} share passwords"
-                    else -> "${found.size} to fix"
+                    Kind.TwoStep, Kind.Insecure -> "${rows.size} ${if (rows.size == 1) "site" else "sites"}"
+                    Kind.Cards -> "${rows.size} ${if (rows.size == 1) "card" else "cards"}"
+                    Kind.Reused -> "These ${rows.size} share passwords"
+                    else -> "${rows.size} to fix"
                 },
             )
             BoxCard {
-                if (k == Kind.TwoStep) {
-                    h.two_step.forEachIndexed { i, t ->
-                        if (i > 0) Hair()
-                        FixRow(t.title, t.site, "Set up") { onOpen(t.vault, t.item) }
-                    }
-                } else {
-                    found.forEachIndexed { i, f ->
-                        if (i > 0) Hair()
-                        val sub = when (k) {
-                            Kind.Leaked -> "Seen ${String.format(locale, "%,d", f.leaked ?: 0)} times in breaches"
-                            Kind.Due -> dueText(f)
-                            else -> f.subtitle.ifEmpty { f.vault_name }
-                        }
-                        FixRow(f.title, sub, "Fix") { onOpen(f.vault, f.item) }
-                    }
+                val action = when (k) {
+                    Kind.TwoStep -> "Set up"
+                    Kind.Cards -> "Update"
+                    else -> "Fix"
+                }
+                rows.forEachIndexed { i, r ->
+                    if (i > 0) Hair()
+                    FixRow(r.title, r.sub, action) { onOpen(r.vault, r.item) }
                 }
             }
             PageNote(
-                if (k == Kind.TwoStep) "Set up opens the login for editing. Add one-time code, then paste the setup key the site shows."
-                else "Fix opens the login for editing. Change the password on the website first, then save the new one here.",
+                when (k) {
+                    Kind.TwoStep -> "Set up opens the login for editing. Add one-time code, then paste the setup key the site shows."
+                    Kind.Insecure -> "Fix opens the login for editing. Change http to https in its website."
+                    Kind.Cards -> "Update opens the card for editing. Type the new card's details, or delete it if you no longer use it."
+                    else -> "Fix opens the login for editing. Change the password on the website first, then save the new one here."
+                },
             )
         }
     }

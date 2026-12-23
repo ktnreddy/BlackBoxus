@@ -15,7 +15,8 @@ npm run build   # writes dist/ (Chrome, Edge, Brave) and dist-firefox/ (Firefox)
 
 Permissions: `nativeMessaging` (to reach the app), `activeTab` and
 `scripting` (to fill the current tab, only after you click or use the
-shortcut), and `storage` (session storage, in memory, for save offers and
+shortcut), `contextMenus` ("Fill with BlackBoxus" on a right-click), and
+`storage` (session storage, in memory, for save offers and
 the fill menu's one-time tokens; never passwords). Out of the box it has no
 content scripts and no access to any site.
 

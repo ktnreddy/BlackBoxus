@@ -107,7 +107,7 @@ jobs:
       - name: Install build libraries
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libudev-dev
       - name: Install build tools
         run: npm ci --no-audit --no-fund
       - name: Build the .deb and AppImage

@@ -89,10 +89,11 @@ On Android, a login saved from another app's sign-in screen also has the address
 
 ## 14.6 Filling
 
-Filling starts from one of three places:
+Filling starts from one of four places:
 
 - **The toolbar popup**, in the browser's own window, which pages can't cover or restyle.
 - **The keyboard shortcut**, which fills the page's only login or opens the popup.
+- **The right-click menu** on a text field, "Fill with BlackBoxus", which does the same. It is always there, so it does not show whether the page has a login.
 - **The fill menu** next to a login field, if the user turned it on. It is off until then (14.6.1).
 
 In each case, the extension first finds where the sign-in is: the page's top frame if it has visible sign-in fields, otherwise the first frame inside the page that does (many banks and shops put their sign-in in one). For a frame, the app checks that the login matches the frame's address and that the frame is the same site as the page, with the same registrable domain, and https if the page is; so another site can't embed a bank's sign-in frame and have the login filled there. The extension then runs one function in that frame, in the extension's isolated world, which:

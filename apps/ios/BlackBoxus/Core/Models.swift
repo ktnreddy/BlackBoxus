@@ -13,9 +13,18 @@ struct HelloStatus: Codable, Hashable {
     var kind = "face_id"
 }
 
+/// One of the accounts on this device.
+struct AccountChoice: Codable, Hashable, Identifiable {
+    var id: String
+    var email: String
+    var active = false
+}
+
 struct AppStatus: Codable, Hashable {
     var version = ""
     var account: AccountView?
+    /// Every account on this device; none is in use while one is being added.
+    var accounts: [AccountChoice] = []
     var locked = true
     var offline = false
     var hello = HelloStatus()
@@ -48,6 +57,12 @@ struct VaultSummary: Codable, Hashable, Identifiable {
     var owner = false
     var shared = false
     var newer = 0
+}
+
+/// What moving items did: how many went, and how many stayed for their files.
+struct Moved: Codable, Hashable {
+    var moved = 0
+    var withFiles = 0
 }
 
 struct ItemSummary: Codable, Hashable, Identifiable {
@@ -88,6 +103,15 @@ struct FieldView: Codable, Hashable {
 
 struct AttachmentView: Codable, Hashable { var name: String; var size: Int64 = 0 }
 
+/// What a field held before it was changed or removed.
+struct OldValue: Codable, Hashable {
+    var atMs: Int64
+    var kind: String
+    var label = ""
+    var value: String?
+    var concealed = false
+}
+
 struct ItemView: Codable, Hashable, Identifiable {
     var id: String
     var type: String
@@ -102,7 +126,7 @@ struct ItemView: Codable, Hashable, Identifiable {
     var expires: String?
     var trashedMs: Int64?
     var archivedMs: Int64?
-    var passwordHistory: [Int64] = []
+    var history: [OldValue] = []
     var attachments: [AttachmentView] = []
 }
 
@@ -161,11 +185,24 @@ struct Finding: Codable, Hashable, Identifiable {
     var id: String { vault + item }
 }
 
-struct TwoStep: Codable, Hashable, Identifiable {
+/// Advice about a login's website: it offers one-time codes the login
+/// doesn't have yet, or it is saved without https.
+struct SiteAdvice: Codable, Hashable, Identifiable {
     var vault: String
     var item: String
     var title: String
     var site = ""
+    var id: String { vault + item }
+}
+
+/// A card that has expired or soon will.
+struct CardDue: Codable, Hashable, Identifiable {
+    var vault: String
+    var item: String
+    var title: String
+    /// The last month it works, YYYY-MM.
+    var month = ""
+    var expired = false
     var id: String { vault + item }
 }
 
@@ -174,7 +211,9 @@ struct Health: Codable, Hashable {
     var findings: [Finding] = []
     var leaksChecked = false
     var score = 0
-    var twoStep: [TwoStep] = []
+    var twoStep: [SiteAdvice] = []
+    var insecure: [SiteAdvice] = []
+    var cards: [CardDue] = []
 }
 
 struct DeviceView: Codable, Hashable, Identifiable {
@@ -318,7 +357,13 @@ struct CardList: Codable { var cards: [CardChoice]?; var error: String? }
 struct AddressList: Codable { var addresses: [AddressChoice]?; var error: String? }
 
 // Account security (crates/app-core/src/api.rs).
-struct TwoStepStatus: Codable, Hashable { var enabled = false; var backupCodesLeft = 0 }
+struct TwoStepStatus: Codable, Hashable {
+    var enabled = false
+    var backupCodesLeft = 0
+    /// Security keys, oldest first.
+    var keys: [SecurityKey] = []
+}
+struct SecurityKey: Codable, Hashable, Identifiable { var id: String; var addedMs: Int64 }
 struct TwoStepSetup: Codable, Hashable { var secret: String; var link: String }
 struct SignInEntry: Codable, Hashable { var atMs: Int64; var device = ""; var outcome = "" }
 struct SignInNotice: Codable, Hashable, Identifiable { var id: String; var label = ""; var signedInMs: Int64 = 0 }
