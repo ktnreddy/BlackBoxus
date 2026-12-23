@@ -265,7 +265,7 @@ fun Main(
             emergencyRequest = synced.emergency_request
             waiting = synced.waiting
             conflicts = synced.conflicts
-            if (vaults.none { it.id == vaultId }) vaultId = vaults.firstOrNull()?.id
+            if (vaults.none { it.id == vaultId }) vaultId = startVault(vaults, LastVault.get(context))
             syncedAt = System.currentTimeMillis()
             refreshItems()
             // Items in the trash for 30 days are deleted for good.
@@ -287,6 +287,7 @@ fun Main(
     }
 
     if (preview == null) {
+        LaunchedEffect(vaultId) { vaultId?.let { LastVault.set(context, it) } }
         LaunchedEffect(Unit) {
             if (status.deletion_cancelled) {
                 notify("Signing in cancelled your account's deletion. Your account and vaults stay.", 12_000)
@@ -299,7 +300,7 @@ fun Main(
                     vaults = local.vaults
                     waiting = local.waiting
                     conflicts = local.conflicts
-                    if (vaults.none { it.id == vaultId }) vaultId = vaults.firstOrNull()?.id
+                    if (vaults.none { it.id == vaultId }) vaultId = startVault(vaults, LastVault.get(context))
                     refreshItems()
                 }
             }
@@ -606,7 +607,7 @@ fun Main(
                 val name = vault.name
                 DeleteVaultPage(vault, ::back) { left ->
                     vaults = left
-                    vaultId = left.firstOrNull { it.owner }?.id ?: left.firstOrNull()?.id
+                    vaultId = startVault(left, null)
                     scope.launch { refreshItems() }
                     back()
                     notify("$name deleted")

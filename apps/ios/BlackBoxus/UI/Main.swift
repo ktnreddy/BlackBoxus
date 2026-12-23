@@ -4,7 +4,11 @@ import SwiftUI
 @MainActor
 final class VaultStore: ObservableObject {
     @Published var vaults: [VaultSummary] = []
-    @Published var vaultId: String?
+    @Published var vaultId: String? {
+        didSet {
+            if let vaultId, !Preview.isOn { UserDefaults.standard.set(vaultId, forKey: Self.lastVaultKey) }
+        }
+    }
     @Published var items: [ItemSummary] = []
     @Published var syncing = false
     @Published var offline = false
@@ -22,6 +26,17 @@ final class VaultStore: ObservableObject {
     var vault: VaultSummary? { vaults.first { $0.id == vaultId } }
     var writable: Bool { vault?.writable ?? false }
 
+    /// The vault last open on this device: only its random ID, no secret.
+    private static let lastVaultKey = "vaults.last"
+
+    /// The vault to open first: the one last open here, else the account's
+    /// own "Personal", else the first in the list (its own ones come first).
+    static func startVault(_ vaults: [VaultSummary]) -> String? {
+        let last = UserDefaults.standard.string(forKey: lastVaultKey)
+        let start = vaults.first { $0.id == last } ?? vaults.first { $0.owner && $0.name == "Personal" }
+        return (start ?? vaults.first)?.id
+    }
+
     func notify(_ text: String, seconds: Double = 3.5) { toast.show(text, seconds: seconds) }
 
     func start() async {
@@ -35,7 +50,7 @@ final class VaultStore: ObservableObject {
             vaults = local.vaults
             waiting = local.waiting
             conflicts = local.conflicts
-            if vault == nil { vaultId = vaults.first?.id }
+            if vault == nil { vaultId = Self.startVault(vaults) }
             await refreshItems()
         }
         await sync()
@@ -152,7 +167,7 @@ final class VaultStore: ObservableObject {
             emergencyRequest = synced.emergencyRequest
             waiting = synced.waiting
             conflicts = synced.conflicts
-            if vault == nil { vaultId = vaults.first?.id }
+            if vault == nil { vaultId = Self.startVault(vaults) }
             syncedAt = Date()
             await refreshItems()
             // Items in the trash for 30 days are deleted for good.

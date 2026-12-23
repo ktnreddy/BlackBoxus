@@ -20,6 +20,8 @@
     lock,
     pendingChanges,
     purgeOldTrash,
+    rememberVault,
+    startVault,
     syncVaults,
     signInNotices,
     signInNoticesSeen,
@@ -320,7 +322,7 @@
       emergencyRequest = synced.emergency_request;
       waiting = synced.waiting;
       conflicts = synced.conflicts;
-      if (!vaults.some((v) => v.id === vaultId)) vaultId = vaults[0]?.id ?? null;
+      if (!vaults.some((v) => v.id === vaultId)) vaultId = startVault(vaults);
       syncedAt = Date.now();
       if (!offline) {
         signInNotices().then(
@@ -364,7 +366,7 @@
       vaults = local.vaults;
       waiting = local.waiting;
       conflicts = local.conflicts;
-      if (!vaults.some((v) => v.id === vaultId)) vaultId = vaults[0]?.id ?? null;
+      if (!vaults.some((v) => v.id === vaultId)) vaultId = startVault(vaults);
       await refreshItems();
     },
     () => {},
@@ -425,6 +427,10 @@
     if (status.deletion_cancelled) {
       showNotice("Signing in cancelled your account's deletion. Your account and vaults stay.", 12000);
     }
+  });
+
+  $effect(() => {
+    if (vaultId) rememberVault(vaultId);
   });
 
   function chooseVault(id: string) {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import Icon from "../../components/Icon.svelte";
   import GeneratorDialog from "./GeneratorDialog.svelte";
   import {
@@ -70,8 +71,30 @@
   /** Change-by date for a login's password, YYYY-MM-DD, or empty. */
   let expires = $state("");
   let values = $state<Record<string, string>>({});
-  /** Fields of the existing item that this form has no box for; kept as they are. */
-  let extra = $state<{ kind: string; label: string; value: string }[]>([]);
+  /** Custom fields, and others of the item this form has no box of its own for. */
+  let extra = $state<{ id: number; kind: string; label: string; value: string }[]>([]);
+  let nextId = 0;
+  /** Saving was tried while a custom field had no name. */
+  let askNames = $state(false);
+
+  /** The names of kinds that have one, for a second password or website. */
+  const KIND_LABELS: Record<string, string> = Object.fromEntries(
+    [...FORMS.login, ...FORMS.card].map((s) => [s.kind, s.label]),
+  );
+  const HIDDEN_KINDS = ["concealed", "password", "card_number", "card_code", "totp"];
+
+  type Extra = (typeof extra)[number];
+  /** Custom fields can be renamed and hidden; others keep their kind. */
+  const custom = (f: { kind: string }) => f.kind === "text" || f.kind === "concealed";
+  const unnamed = (f: Extra) => custom(f) && !f.label.trim() && f.value !== "";
+  const nameOf = (f: Extra) => f.label || (KIND_LABELS[f.kind] ?? "field");
+
+  async function addField() {
+    const id = nextId++;
+    extra.push({ id, kind: "text", label: "", value: "" });
+    await tick();
+    document.getElementById(`extra-name-${id}`)?.focus();
+  }
   let shown = $state<Record<string, boolean>>({});
   let busy = $state(false);
   let loading = $state(false);
@@ -98,7 +121,7 @@
         const rest: typeof extra = [];
         for (const { f, value } of all) {
           if (formKinds.has(f.kind) && !(f.kind in filled) && !f.label) filled[f.kind] = value;
-          else rest.push({ kind: f.kind, label: f.label, value });
+          else rest.push({ id: nextId++, kind: f.kind, label: f.label, value });
         }
         values = filled;
         extra = rest;
@@ -119,12 +142,23 @@
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (busy || !title.trim()) return;
+    // A custom field with a value needs a name to be found by.
+    const nameless = extra.find(unnamed);
+    if (nameless) {
+      askNames = true;
+      await tick();
+      document.getElementById(`extra-name-${nameless.id}`)?.focus();
+      return;
+    }
     busy = true;
     error = "";
     try {
       const fields = [
         ...FORMS[type].map((s) => ({ kind: s.kind, label: "", value: values[s.kind] ?? "" })),
-        ...extra,
+        // A custom field left empty altogether is dropped.
+        ...extra
+          .filter((f) => !custom(f) || f.label.trim() || f.value)
+          .map((f) => ({ kind: f.kind, label: f.label, value: f.value })),
       ];
       const id = await saveItem(vault, existing?.id ?? null, {
         type: existing && !(existing.type in FORMS) ? existing.type : (type as ItemType),
@@ -213,6 +247,86 @@
         {/if}
       </div>
     {/each}
+
+    {#each extra as f (f.id)}
+      {const hidden = $derived(HIDDEN_KINDS.includes(f.kind))}
+      {const key = $derived(`extra-${f.id}`)}
+      <div>
+        <div class="extra-head">
+          {#if custom(f)}
+            <input
+              id={`extra-name-${f.id}`}
+              class="extra-name"
+              placeholder="Field name"
+              aria-label="Field name"
+              aria-invalid={askNames && unnamed(f)}
+              aria-describedby={askNames && unnamed(f) ? `extra-ask-${f.id}` : undefined}
+              bind:value={f.label}
+              autocomplete="off"
+              disabled={busy || loading}
+            />
+            <label class="extra-hide">
+              <span>Hidden</span>
+              <input
+                type="checkbox"
+                role="switch"
+                checked={f.kind === "concealed"}
+                onchange={(e) => (f.kind = e.currentTarget.checked ? "concealed" : "text")}
+                disabled={busy || loading}
+              />
+            </label>
+          {:else}
+            <label class="extra-name" for={key}>{nameOf(f)}</label>
+          {/if}
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label={`Remove ${nameOf(f)}`}
+            onclick={() => (extra = extra.filter((x) => x.id !== f.id))}
+            disabled={busy || loading}
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+        {#if askNames && unnamed(f)}
+          <p class="small ask" id={`extra-ask-${f.id}`} role="alert">Give this field a name</p>
+        {/if}
+        {#if !hidden && (f.kind === "notes" || f.value.includes("\n"))}
+          <textarea id={key} class="area" rows="3" aria-label={nameOf(f)} bind:value={f.value} disabled={busy || loading}
+          ></textarea>
+        {:else}
+          <div class="field">
+            <input
+              id={key}
+              class={{ mono: hidden && shown[key] }}
+              type={hidden && !shown[key] ? "password" : "text"}
+              aria-label={nameOf(f)}
+              bind:value={f.value}
+              autocomplete="off"
+              spellcheck="false"
+              disabled={busy || loading}
+            />
+            {#if hidden}
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label={shown[key] ? `Hide ${nameOf(f)}` : `Show ${nameOf(f)}`}
+                aria-pressed={!!shown[key]}
+                onclick={() => (shown = { ...shown, [key]: !shown[key] })}
+              >
+                <Icon name={shown[key] ? "eyeOff" : "eye"} />
+              </button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/each}
+
+    <div>
+      <button type="button" class="btn ghost sm" onclick={addField} disabled={busy || loading}>
+        <Icon name="plus" size={15} />Add custom field
+      </button>
+    </div>
 
     {#if type === "login"}
       <div>
@@ -327,6 +441,64 @@
   }
   .area:focus {
     border-color: var(--accent);
+  }
+  .extra-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 4px;
+  }
+  .extra-name {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 0;
+    background: transparent;
+    border: 0;
+    outline: none;
+    color: var(--soft);
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .extra-hide {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .extra-hide input[type="checkbox"] {
+    appearance: none;
+    width: 40px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--line);
+    position: relative;
+    margin: 0;
+    cursor: pointer;
+    flex: none;
+  }
+  .extra-hide input[type="checkbox"]::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: left 0.12s;
+  }
+  .extra-hide input[type="checkbox"]:checked {
+    background: var(--accent);
+  }
+  .extra-hide input[type="checkbox"]:checked::after {
+    left: 19px;
+    background: var(--accent-ink);
+  }
+  .ask {
+    margin: 0 0 6px;
+    color: var(--danger);
   }
   .actions {
     justify-content: flex-end;

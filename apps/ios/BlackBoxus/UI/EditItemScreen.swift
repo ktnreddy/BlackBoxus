@@ -38,6 +38,11 @@ private struct Extra: Identifiable {
     var label: String
     var value: String
     var custom: Bool { kind == "text" || kind == "concealed" }
+    /// Has a value but no name to find it by.
+    var unnamed: Bool { custom && label.trimmingCharacters(in: .whitespaces).isEmpty && !value.isEmpty }
+    /// Where the keyboard is, for its name and its value.
+    var nameKey: String { "name-\(id)" }
+    var valueKey: String { "value-\(id)" }
 }
 
 /// A new item or changes to one (`EditItem.svelte`), as a sheet. Hidden
@@ -56,6 +61,8 @@ struct EditItemScreen: View {
     @State private var values: [String: String] = [:]
     @State private var extra: [Extra] = []
     @State private var added: Set<String> = []
+    /// Saving was tried while a custom field had no name.
+    @State private var askNames = false
     @State private var busy = false
     @State private var loading: Bool
     @State private var error = ""
@@ -122,15 +129,22 @@ struct EditItemScreen: View {
                     Section {
                         if x.custom {
                             TextField("Field name", text: $x.label)
+                                .textInputAutocapitalization(.sentences)
+                                .focused($focused, equals: x.nameKey)
+                                .submitLabel(.next).onSubmit { focused = x.valueKey }
+                            if askNames && x.unnamed {
+                                Text("Give this field a name").font(.footnote).foregroundStyle(Color.bbError)
+                            }
                             Toggle("Hidden", isOn: Binding(get: { x.kind == "concealed" }, set: { x.kind = $0 ? "concealed" : "text" }))
                         }
                         if x.kind == "notes" {
                             TextField(x.label.isEmpty ? "Notes" : x.label, text: $x.value, axis: .vertical).lineLimit(3...8)
                         } else if ["concealed", "password", "card_number", "card_code", "totp"].contains(x.kind) {
-                            SecretField(title: x.label.isEmpty ? fieldLabels[x.kind] ?? "Field" : x.label, text: $x.value, contentType: nil)
+                            SecretField(title: x.label.isEmpty ? fieldLabels[x.kind] ?? "Field" : x.label, text: $x.value, contentType: nil, focus: $focused, focusKey: x.valueKey)
                         } else {
                             TextField(x.label.isEmpty ? fieldLabels[x.kind] ?? "Field" : x.label, text: $x.value)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .focused($focused, equals: x.valueKey)
                         }
                         Button("Remove this field", role: .destructive) { extra.removeAll { $0.id == x.id } }
                     } header: {
@@ -147,7 +161,15 @@ struct EditItemScreen: View {
                             Label(s.kind == "totp" ? "Add one-time code" : "Add note", image: s.kind == "totp" ? "clock" : "plus")
                         }
                     }
-                    Button { extra.append(Extra(kind: "text", label: "", value: "")) } label: {
+                    Button {
+                        let field = Extra(kind: "text", label: "", value: "")
+                        extra.append(field)
+                        // The keyboard opens on its name, once the row is there.
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(100))
+                            focused = field.nameKey
+                        }
+                    } label: {
                         Label("Add custom field", image: "plus")
                     }
                 }
@@ -273,18 +295,18 @@ struct EditItemScreen: View {
 
     private func save() {
         guard enabled, !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        // A custom field with a value needs a name to be found by.
+        if let field = extra.first(where: \.unnamed) {
+            askNames = true
+            focused = field.nameKey
+            return
+        }
         busy = true
         error = ""
         var fields = specs.map { FieldInput(kind: $0.kind, label: "", value: values[$0.kind] ?? "") }
         fields += extra.map { FieldInput(kind: $0.kind, label: $0.label, value: $0.value) }
-        // A custom field needs a name; one left empty gets a plain one.
-        fields = fields
-            .filter { !($0.kind == "text" || $0.kind == "concealed") || !$0.label.trimmingCharacters(in: .whitespaces).isEmpty || !$0.value.isEmpty }
-            .map { f in
-                var f = f
-                if (f.kind == "text" || f.kind == "concealed") && f.label.trimmingCharacters(in: .whitespaces).isEmpty { f.label = "Field" }
-                return f
-            }
+        // A custom field left empty altogether is dropped.
+        fields = fields.filter { !($0.kind == "text" || $0.kind == "concealed") || !$0.label.trimmingCharacters(in: .whitespaces).isEmpty || !$0.value.isEmpty }
         let tags = tagText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"

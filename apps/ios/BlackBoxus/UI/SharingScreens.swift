@@ -194,7 +194,7 @@ struct DeleteVaultScreen: View {
                     let left = try await Api.deleteVault(vault.id, password: typed)
                     password = ""
                     store.vaults = left
-                    store.vaultId = left.first(where: \.owner)?.id ?? left.first?.id
+                    store.vaultId = VaultStore.startVault(left)
                     await store.refreshItems()
                     store.notify("\(vault.name) deleted")
                     onDone()

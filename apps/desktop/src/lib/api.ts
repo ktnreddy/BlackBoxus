@@ -1056,3 +1056,27 @@ export function deviceCodeSignIn(password: string, code?: string): Promise<AppSt
 export function deviceCodeCancel(): Promise<void> {
   return invoke<void>("device_code_cancel");
 }
+
+const LAST_VAULT_KEY = "last-vault";
+
+/** Notes the vault last open on this computer: only its random ID. */
+export function rememberVault(id: string) {
+  try {
+    localStorage.setItem(LAST_VAULT_KEY, id);
+  } catch {
+    // The next start opens "Personal".
+  }
+}
+
+/** The vault to open first: the one last open here, else the account's own
+ *  "Personal", else the first in the list (its own ones come first). */
+export function startVault(vaults: VaultSummary[]): string | null {
+  let last: string | null = null;
+  try {
+    last = localStorage.getItem(LAST_VAULT_KEY);
+  } catch {
+    // As if none was open before.
+  }
+  const start = vaults.find((v) => v.id === last) ?? vaults.find((v) => v.owner && v.name === "Personal") ?? vaults[0];
+  return start?.id ?? null;
+}

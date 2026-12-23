@@ -260,6 +260,16 @@ class ScreensTest {
         val vaults = listOf(vault, VaultSummary("v2", "Family", writable = true))
         shot("13b-new-address") { EditItem(vault, vaults, null, "identity", {}, { _, _ -> }, preview = emptyMap()) }
         shot("13-new-login") { EditItem(vault, vaults, null, "login", {}, { _, _ -> }, preview = emptyMap()) }
+        shot("13c-custom-fields") {
+            EditItem(
+                vault, vaults, null, "note", {}, { _, _ -> }, preview = mapOf("notes" to "Locker at the gym"),
+                previewExtra = listOf(
+                    io.github.ktnreddy.blackboxus.core.FieldInput("text", "Locker number", "214"),
+                    io.github.ktnreddy.blackboxus.core.FieldInput("text", "", ""),
+                    io.github.ktnreddy.blackboxus.core.FieldInput("text", "", "8841"),
+                ),
+            )
+        }
         shot("14-edit-login") {
             EditItem(
                 vault, vaults, login, "login", {}, { _, _ -> },

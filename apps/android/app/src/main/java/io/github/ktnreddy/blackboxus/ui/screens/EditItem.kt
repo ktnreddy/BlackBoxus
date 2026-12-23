@@ -41,8 +41,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -70,11 +74,11 @@ import io.github.ktnreddy.blackboxus.ui.Sheet
 import io.github.ktnreddy.blackboxus.ui.StrengthMeter
 import io.github.ktnreddy.blackboxus.ui.Switch
 import io.github.ktnreddy.blackboxus.ui.Type
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** One row of the edit form. */
 private data class Spec(
@@ -142,6 +146,11 @@ private class Extra(kind: String, label: String, value: String) {
     var kind by mutableStateOf(kind)
     var label by mutableStateOf(label)
     var value by mutableStateOf(value)
+    /** Just added: the keyboard opens on its name. */
+    var fresh = false
+    /** Saving was tried with a value but no name. */
+    var unnamed by mutableStateOf(false)
+    val nameFocus = FocusRequester()
 }
 
 /** Custom fields can be renamed and hidden; others keep their kind. */
@@ -163,6 +172,7 @@ fun EditItem(
     onSaved: (id: String, vault: String) -> Unit,
     /** For previews and tests: the form's values without fetching. */
     preview: Map<String, String>? = null,
+    previewExtra: List<FieldInput> = emptyList(),
 ) {
     val scope = rememberCoroutineScope()
     val initial = if (type in FORMS) type else "login"
@@ -172,7 +182,11 @@ fun EditItem(
     var tagText by remember { mutableStateOf(existing?.tags?.joinToString(", ") ?: "") }
     var expires by remember { mutableStateOf(existing?.expires ?: "") }
     val values = remember { mutableStateMapOf<String, String>().apply { preview?.let { putAll(it) } } }
-    val extra = remember { mutableStateListOf<Extra>() }
+    val extra = remember {
+        mutableStateListOf<Extra>().apply {
+            previewExtra.forEach { f -> add(Extra(f.kind, f.label, f.value).apply { unnamed = label.isEmpty() && value.isNotEmpty() }) }
+        }
+    }
     val added = remember { mutableStateMapOf<String, Boolean>() }
     var busy by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(existing != null && preview == null) }
@@ -221,6 +235,12 @@ fun EditItem(
 
     fun save() {
         if (!enabled || title.isBlank()) return
+        // A custom field with a value needs a name to be found by.
+        extra.forEach { it.unnamed = custom(it.kind) && it.label.isBlank() && it.value.isNotEmpty() }
+        extra.firstOrNull { it.unnamed }?.let {
+            it.nameFocus.requestFocus()
+            return
+        }
         busy = true
         error = ""
         scope.launch {
@@ -230,10 +250,8 @@ fun EditItem(
                 val input = ItemInput(
                     type = if (existing != null && existing.type !in FORMS) existing.type else kind,
                     title = title.trim(),
-                    // A custom field needs a name; one left empty gets a plain one.
-                    fields = fields
-                        .filter { !custom(it.kind) || it.label.isNotBlank() || it.value.isNotEmpty() }
-                        .map { if (custom(it.kind) && it.label.isBlank()) it.copy(label = "Field") else it },
+                    // A custom field left empty altogether is dropped.
+                    fields = fields.filter { !custom(it.kind) || it.label.isNotBlank() || it.value.isNotEmpty() },
                     tags = tagText.split(",").map { it.trim() }.filter { it.isNotEmpty() },
                     expires = if (kind == "login") expires else null,
                 )
@@ -350,7 +368,7 @@ fun EditItem(
                     Hair()
                 }
                 AddRow("Add custom field", AppIcon.Plus, hint = "PIN, account number…", enabled = enabled) {
-                    extra.add(Extra("text", "", ""))
+                    extra.add(Extra("text", "", "").apply { fresh = true })
                 }
             }
 
@@ -449,18 +467,11 @@ fun EditItem(
 
 @Composable
 private fun ExtraField(x: Extra, enabled: Boolean, onRemove: () -> Unit) {
+    val valueFocus = remember { FocusRequester() }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (custom(x.kind)) {
-                Box(Modifier.weight(1f).padding(start = 4.dp)) {
-                    if (x.label.isEmpty()) Text("Field name", style = Type.label.copy(color = Palette.dim))
-                    BasicTextField(
-                        x.label, { x.label = it }, enabled = enabled, singleLine = true,
-                        textStyle = Type.label.copy(color = Palette.soft), cursorBrush = SolidColor(Palette.accent),
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                FieldName(x, enabled, Modifier.weight(1f), onNext = { valueFocus.requestFocus() })
                 Text("Hidden", style = Type.label)
                 Switch(x.kind == "concealed", { on -> x.kind = if (on) "concealed" else "text" }, enabled = enabled)
             } else {
@@ -468,11 +479,38 @@ private fun ExtraField(x: Extra, enabled: Boolean, onRemove: () -> Unit) {
             }
             IconButton(AppIcon.X, "Remove ${x.label.ifEmpty { FIELD_LABELS[x.kind] ?: "field" }}", onRemove, tint = Palette.muted, enabled = enabled)
         }
+        if (x.unnamed) Text("Give this field a name", style = Type.small.copy(color = Palette.danger), modifier = Modifier.padding(start = 4.dp))
         if (x.kind == "notes") {
             AreaField(x.value, { x.value = it }, minLines = 3, mono = false)
         } else {
-            Field(x.value, { x.value = it }, password = x.kind in HIDDEN_KINDS, enabled = enabled)
+            Field(x.value, { x.value = it }, Modifier.focusRequester(valueFocus), password = x.kind in HIDDEN_KINDS, enabled = enabled)
         }
+    }
+}
+
+/** A custom field's name, written straight into its label. */
+@Composable
+private fun FieldName(x: Extra, enabled: Boolean, modifier: Modifier, onNext: () -> Unit) {
+    if (x.fresh) {
+        LaunchedEffect(Unit) {
+            x.fresh = false
+            x.nameFocus.requestFocus()
+        }
+    }
+    Box(modifier.padding(start = 4.dp)) {
+        if (x.label.isEmpty()) Text("Field name", style = Type.label.copy(color = Palette.dim))
+        BasicTextField(
+            x.label,
+            {
+                x.label = it
+                if (it.isNotBlank()) x.unnamed = false
+            },
+            enabled = enabled, singleLine = true,
+            textStyle = Type.label.copy(color = Palette.soft), cursorBrush = SolidColor(Palette.accent),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { onNext() }),
+            modifier = Modifier.fillMaxWidth().focusRequester(x.nameFocus).semantics { contentDescription = "Field name" },
+        )
     }
 }
 
