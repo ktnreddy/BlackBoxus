@@ -155,26 +155,26 @@
         </service>
         <!-- The home screen widgets: names and logos, never a secret. -->
         <receiver
-            android:name=".widgets.CodesWidget"
+            android:name=".widgets.PicksWidget"
             android:exported="false"
-            android:label="@string/widget_codes">
+            android:label="@string/widget_picks">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_codes" />
+                android:resource="@xml/widget_picks" />
         </receiver>
         <receiver
-            android:name=".widgets.FavouritesWidget"
+            android:name=".widgets.DetailsWidget"
             android:exported="false"
-            android:label="@string/widget_favourites">
+            android:label="@string/widget_details">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_favourites" />
+                android:resource="@xml/widget_details" />
         </receiver>
         <receiver
             android:name=".widgets.NewPasswordWidget"
@@ -205,7 +205,7 @@
         <!-- Choosing the widget's accounts. Home screens open it, so it's
              reachable from outside: it only ever does this, after unlocking. -->
         <activity
-            android:name=".widgets.WidgetSetupActivity"
+            android:name=".widgets.PicksSetupActivity"
             android:theme="@style/Theme.BlackBoxus.Sheet"
             android:excludeFromRecents="true"
             android:taskAffinity=""
@@ -216,7 +216,7 @@
             </intent-filter>
         </activity>
         <activity
-            android:name=".widgets.FavouritesSetupActivity"
+            android:name=".widgets.DetailsSetupActivity"
             android:theme="@style/Theme.BlackBoxus.Sheet"
             android:excludeFromRecents="true"
             android:taskAffinity=""

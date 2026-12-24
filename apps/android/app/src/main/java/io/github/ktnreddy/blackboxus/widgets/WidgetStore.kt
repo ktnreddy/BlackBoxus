@@ -3,6 +3,7 @@ package io.github.ktnreddy.blackboxus.widgets
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import io.github.ktnreddy.blackboxus.core.ItemView
 import java.io.File
 import java.security.KeyStore
 import java.security.SecureRandom
@@ -24,12 +25,20 @@ data class WidgetEntry(
     val logo: String? = null,
     /** A card: shown as one, whatever it's called. */
     val card: Boolean = false,
+    /** Opens straight at the login's one-time code. */
+    val code: Boolean = false,
+    /** My details: which field it copies ([DETAILS]). */
+    val field: String? = null,
+    /** My details: whose, when there's more than one person. */
+    val who: String? = null,
 )
 
 /** The widgets that show chosen items; each keeps a list of its own. */
 enum class WidgetKind(val file: String, val most: Int) {
-    Codes("widget", 4),
-    Favourites("widget-favourites", 5),
+    /** Quick picks: logins, one-time codes and cards. */
+    Picks("widget-picks", 8),
+    /** My details: an address, a passport number and the like. */
+    Details("widget-details", 8),
 }
 
 /** The accounts on the widget, and whose they are. */
@@ -129,8 +138,33 @@ private fun safeToShow(text: String, username: String): Boolean {
 fun numbered(entries: List<WidgetEntry>): List<WidgetEntry> {
     val seen = HashMap<String, Int>()
     return entries.map { e ->
-        val n = (seen[e.name] ?: 0) + 1
-        seen[e.name] = n
+        if (e.field != null) return@map e
+        // A login and its code share a name; the code has a clock on it.
+        val n = (seen[e.name + e.code] ?: 0) + 1
+        seen[e.name + e.code] = n
         if (n == 1) e else e.copy(name = "${e.name} $n")
     }
+}
+
+/**
+ * The details that can go on a widget, by the name their field has in an
+ * address. A closed list: a name someone made up could hold the number
+ * itself.
+ */
+val DETAILS = listOf(
+    "Full name", "Address", "Phone", "Email", "Passport number", "PAN number", "Licence number",
+)
+
+/** Which of [DETAILS] an address has. */
+fun detailsOf(item: ItemView): List<String> = DETAILS.filter { name -> detailField(item, name) >= 0 }
+
+/** Where the detail [name] is in [item]'s fields, or -1. */
+fun detailField(item: ItemView, name: String): Int =
+    item.fields.indexOfFirst { it.label == name && (it.concealed || !it.value.isNullOrBlank()) }
+
+/** The address on one line, as a form or a parcel label takes it. */
+fun addressLine(item: ItemView): String {
+    fun part(name: String) = item.fields.firstOrNull { it.label == name && !it.concealed }?.value?.trim().orEmpty()
+    val region = listOf(part("State or region"), part("Postal code")).filter { it.isNotEmpty() }.joinToString(" ")
+    return listOf(part("Address"), part("Address line 2"), part("City"), region, part("Country")).filter { it.isNotEmpty() }.joinToString(", ")
 }

@@ -25,7 +25,6 @@ import io.github.ktnreddy.blackboxus.ui.BlackBoxusTheme
 import io.github.ktnreddy.blackboxus.ui.OverSheet
 import java.io.File
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -67,15 +66,15 @@ class WidgetTest {
     @Test
     fun theWebsiteInPlaceOfAUsernameIsNotTakenForOne() {
         val item = ItemSummary("i", "login", "Mail", subtitle = "https://mail.example/login", site = "mail.example", has_code = true)
-        assertEquals("Mail", Widgets.entry(context, "v", item).name)
-        assertTrue(Widgets.fits(WidgetKind.Codes, item))
-        assertFalse(Widgets.fits(WidgetKind.Codes, item.copy(trashed_ms = 1)))
-        assertFalse(Widgets.fits(WidgetKind.Codes, item.copy(has_code = false)))
+        assertEquals("Mail", Widgets.pick(context, "v", item).name)
     }
 
     @Test
-    fun sameNamesAreNumbered() =
-        assertEquals(listOf("a", "b", "a 2"), numbered(listOf(entry("a"), entry("b"), entry("a"))).map { it.name })
+    fun sameNamesAreNumbered() {
+        // Not a login and its own code, which has a clock on it.
+        val names = numbered(listOf(entry("a"), entry("b"), entry("a").copy(code = true), entry("a"))).map { it.name }
+        assertEquals(listOf("a", "b", "a", "a 2"), names)
+    }
 
     /** Lays a widget out as a home screen would, and pictures it. */
     private fun picture(file: String, views: RemoteViews, wide: Int, tall: Int): View {
@@ -91,29 +90,88 @@ class WidgetTest {
         return view
     }
 
-    private fun draw(file: String, signedIn: Boolean, vararg names: String): View =
-        picture(file, Widgets.codes(context, signedIn, names.map(::entry), emptyMap()), 348, 178)
-
     @Test
     fun aCardIsOnlyEverCalledCard() {
-        val card = ItemSummary("i", "card", "Visa 4242 maya", subtitle = "4242")
-        val shown = Widgets.entry(context, "v", card)
+        val shown = Widgets.pick(context, "v", ItemSummary("i", "card", "Visa 4242 maya", subtitle = "4242"))
         assertEquals("Card", shown.name)
         assertTrue(shown.card)
-        assertTrue(Widgets.fits(WidgetKind.Favourites, card))
-        assertFalse(Widgets.fits(WidgetKind.Codes, card))
-        assertFalse(Widgets.fits(WidgetKind.Favourites, card.copy(archived_ms = 1)))
-        assertFalse(Widgets.fits(WidgetKind.Favourites, ItemSummary("n", "note", "Diary")))
     }
 
     @Test
-    fun theFavouritesWidgetShowsNoText() {
-        val five = listOf("GitHub", "Netflix", "Spotify", "Discord").map(::entry) + entry("Card").copy(card = true)
-        assertEquals(emptyList<String>(), texts(picture("63-favourites", Widgets.favourites(context, true, five, emptyMap()), 348, 82)))
-        assertEquals(
-            listOf("Tap to choose your favourites"),
-            texts(picture("63b-favourites-empty", Widgets.favourites(context, true, emptyList(), emptyMap()), 348, 82)),
-        )
+    fun oldPhonesPickTheLargestShapeThatFits() {
+        val shapes = Widgets.picks(context, true, emptyList(), emptyMap()).keys
+        assertEquals(Shape(56, 56), shapeFor(shapes, 75, 82))
+        assertEquals(Shape(210, 56), shapeFor(shapes, 344, 82))
+        assertEquals(Shape(126, 126), shapeFor(shapes, 165, 370))
+        assertEquals(Shape(230, 146), shapeFor(shapes, 344, 178))
+        assertEquals(Shape(276, 286), shapeFor(shapes, 344, 370))
+        // Smaller than any of them.
+        assertEquals(Shape(56, 56), shapeFor(shapes, 30, 30))
+    }
+
+    private val eight = listOf("GitHub", "Google", "Netflix").map(::entry) + entry("Card").copy(card = true) +
+        entry("GitHub").copy(key = "code", code = true) + listOf("Dropbox", "Spotify", "example.com").map(::entry)
+
+    @Test
+    fun quickPicksInEverySize() {
+        val all = Widgets.picks(context, true, eight, emptyMap())
+        fun at(file: String, wide: Int, tall: Int) = texts(picture(file, all.getValue(shapeFor(all.keys, wide, tall)), wide, tall))
+        // The small ones are logos only.
+        assertEquals(emptyList<String>(), at("80-picks-1x1", 75, 82))
+        assertEquals(emptyList<String>(), at("80-picks-2x1", 165, 82))
+        assertEquals(emptyList<String>(), at("80-picks-4x1", 344, 82))
+        assertEquals(emptyList<String>(), at("80-picks-2x2", 165, 178))
+        val four = listOf("Search vault", "GitHub", "Google", "Netflix", "Card")
+        assertEquals(four, at("80-picks-4x2", 344, 178))
+        assertEquals(four + listOf("GitHub", "Dropbox", "Spotify", "example.com"), at("80-picks-4x3", 344, 274))
+        assertEquals(four + listOf("GitHub", "Dropbox", "Spotify", "example.com", "New login", "New password"), at("80-picks-4x4", 344, 370))
+        // The least room each may be drawn in.
+        for ((shape, views) in all) picture("81-picks-least-${shape.wide}x${shape.tall}", views, shape.wide, shape.tall)
+    }
+
+    @Test
+    fun emptyWidgetsSayWhatToDo() {
+        fun at(all: Map<Shape, RemoteViews>, file: String) = texts(picture(file, all.getValue(shapeFor(all.keys, 344, 178)), 344, 178))
+        assertEquals(listOf("Search vault", "Tap to choose your quick picks"), at(Widgets.picks(context, true, emptyList(), emptyMap()), "82-picks-empty"))
+        assertEquals(listOf("Sign in to BlackBoxus first"), at(Widgets.picks(context, false, emptyList(), emptyMap()), "82-picks-signed-out"))
+        assertEquals(listOf("My details", "Tap to choose your details"), at(Widgets.details(context, true, emptyList()), "82-details-empty"))
+    }
+
+    private fun detail(name: String, who: String) = WidgetEntry(who + name, "v", who, name, field = name, who = who)
+
+    @Test
+    fun myDetailsInEverySize() {
+        val mine = listOf("Address", "Phone", "Email", "Passport number", "PAN number", "Licence number").map { detail(it, "Home") }
+        val both = mine.take(4) + listOf("Address", "Phone", "PAN number").map { detail(it, "Mum") }
+        fun at(file: String, list: List<WidgetEntry>, wide: Int, tall: Int): List<String> {
+            val all = Widgets.details(context, true, list)
+            return texts(picture(file, all.getValue(shapeFor(all.keys, wide, tall)), wide, tall))
+        }
+        assertEquals(listOf("Address"), at("83-details-2x1", mine, 165, 82))
+        assertEquals(listOf("My details", "Address", "Phone", "Email"), at("83-details-2x2", mine, 165, 178))
+        assertEquals(listOf("My details") + mine.map { it.name }, at("83-details-4x2", mine, 344, 178))
+        // Two people: each line says whose.
+        assertEquals(listOf("My details") + both.flatMap { listOf(it.name, it.who) }, at("83-details-4x3", both, 344, 274))
+        for ((shape, views) in Widgets.details(context, true, both)) picture("84-details-least-${shape.wide}x${shape.tall}", views, shape.wide, shape.tall)
+    }
+
+    private val address = ItemView(
+        "i", "identity", "Home",
+        fields = listOf(
+            FieldView("text", "Full name", "Maya Rao"), FieldView("text", "Address", "12 Lake Road"), FieldView("text", "Address line 2", ""),
+            FieldView("text", "City", "Pune"), FieldView("text", "Postal code", "411001"), FieldView("concealed", "Passport number", concealed = true),
+            FieldView("text", "PIN 4242", "x"), FieldView("text", "Phone", " "),
+        ),
+    )
+
+    @Test
+    fun onlyKnownDetailsCanBeChosen() {
+        // Not a name someone made up, nor an empty one.
+        assertEquals(listOf("Full name", "Address", "Passport number"), detailsOf(address))
+        assertEquals(5, detailField(address, "Passport number"))
+        assertEquals("12 Lake Road, Pune, 411001", addressLine(address))
+        val someone = Widgets.detail(context, "v", ItemSummary("i", "identity", "Z1234567"), "Passport number")
+        assertEquals("Passport number" to "Someone", someone.name to someone.who)
     }
 
     @Test
@@ -125,8 +183,8 @@ class WidgetTest {
     /** The shapes the home screen's widget picker shows. */
     @Test
     fun thePreviewsCanBeDrawn() {
-        for (layout in listOf(R.layout.widget_codes_preview, R.layout.widget_favourites_preview, R.layout.widget_new_password)) {
-            picture("65-preview", RemoteViews(context.packageName, layout), 348, 82)
+        for (layout in listOf(R.layout.widget_picks_preview, R.layout.widget_details_preview, R.layout.widget_new_password)) {
+            picture("65-preview-${context.resources.getResourceEntryName(layout)}", RemoteViews(context.packageName, layout), 344, 178)
         }
     }
 
@@ -143,11 +201,12 @@ class WidgetTest {
             fields = listOf(FieldView("url", value = "github.com"), FieldView("username", value = "maya@example.com"), FieldView("password", concealed = true)),
         )
         val copied = mutableListOf<Pair<Int, String>>()
-        sheet("66-favourite-login") { FieldsPart(login, "Password", 30) { i, n -> copied += i to n } }
+        sheet("66-pick-login") { FieldsPart(login, TotpCode("492817", 30, 18), "Password", 30, { i, n -> copied += i to n }, { copied += -1 to "code" }) }
         compose.onNodeWithText("Password copied. Clears after 30 seconds.").assertExists()
         compose.onNodeWithContentDescription("Copy password").performClick()
         // By its place in the item, not on the sheet.
-        assertEquals(listOf(2 to "Password"), copied)
+        compose.onNodeWithContentDescription("Copy one-time code").performClick()
+        assertEquals(listOf(2 to "Password", -1 to "code"), copied)
     }
 
     @Test
@@ -159,7 +218,7 @@ class WidgetTest {
                 FieldView("card_expiry", value = "08/29"), FieldView("card_code", concealed = true),
             ),
         )
-        sheet("67-favourite-card") { FieldsPart(card, null, 30) { _, _ -> } }
+        sheet("67-pick-card") { FieldsPart(card, null, null, 30, { _, _ -> }, {}) }
         compose.onNodeWithText("Tap to copy").assertExists()
         compose.onNodeWithContentDescription("Copy card number").assertExists()
     }
@@ -176,12 +235,18 @@ class WidgetTest {
     }
 
     @Test
-    fun theFavouritesPicker() {
-        val all = listOf("GitHub", "example.com", "Netflix").map(::entry) + entry("Card").copy(card = true)
-        val titles = mapOf("kGitHub" to "GitHub", "kexample.com" to "Work mail", "kNetflix" to "Netflix", "kCard" to "Visa 4242")
-        sheet("69-favourites-pick") { PickPart(WidgetKind.Favourites, all, titles, listOf("kGitHub", "kCard"), false, {}, {}, {}) }
-        compose.onNodeWithText("Shows a card icon").assertExists()
-        compose.onNodeWithText("Shows the letter E").assertExists()
+    fun aDetail() {
+        sheet("68-detail") { DetailPart(detail("Passport number", "Home"), "Z0000000", true, 30) {} }
+        compose.onNodeWithText("Z0000000").assertExists()
+        compose.onNodeWithText("Copied. Clears after 30 seconds.").assertExists()
+    }
+
+    @Test
+    fun choosingMyDetails() {
+        val all = listOf("Address", "Passport number").map { detail(it, "Home") } + detail("PAN number", "Mum")
+        sheet("69-details-pick") { PickPart(WidgetKind.Details, all, all.associate { it.key to it.who!! }, listOf(all[0].key), false, {}, {}, {}) }
+        compose.onNodeWithText("PAN number").assertExists()
+        compose.onNodeWithText("Mum").assertExists()
     }
 
     private fun texts(view: View): List<String> = when (view) {
@@ -197,18 +262,6 @@ class WidgetTest {
             v = v.parent as? View
         }
         return true
-    }
-
-    @Test
-    fun theWidget() {
-        val dots = "••• •••"
-        assertEquals(
-            listOf("One-time codes", "GitHub", dots, "Google", dots, "Dropbox", dots, "example.com", dots),
-            texts(draw("60-widget", true, "GitHub", "Google", "Dropbox", "example.com")),
-        )
-        assertEquals(listOf("One-time codes", "A", dots, "B", dots, "C", dots), texts(draw("60b-widget-three", true, "A", "B", "C")))
-        assertEquals(listOf("One-time codes", "Tap to choose accounts"), texts(draw("60c-widget-empty", true)))
-        assertEquals(listOf("One-time codes", "Sign in to BlackBoxus first"), texts(draw("60d-widget-signed-out", false)))
     }
 
     @Test
@@ -234,14 +287,12 @@ class WidgetTest {
     }
 
     @Test
-    fun theAccountPicker() {
-        val all = listOf("GitHub", "google.com", "Dropbox", "Discord", "Login").map(::entry)
-        val titles = all.associate { it.key to it.name } + ("kgoogle.com" to "Google maya") + ("kLogin" to "maya's server")
-        compose.setContent {
-            BlackBoxusTheme { OverSheet({}) { PickPart(WidgetKind.Codes, all, titles, all.take(4).map { it.key }, false, {}, {}, {}) } }
-        }
-        compose.waitForIdle()
-        captureScreenRoboImage("build/screens/62-widget-pick.png")
+    fun choosingQuickPicks() {
+        val all = listOf(entry("GitHub"), entry("GitHub").copy(key = "code", code = true), entry("google.com"), entry("Card").copy(card = true))
+        val titles = mapOf("kGitHub" to "GitHub", "code" to "GitHub", "kgoogle.com" to "Google maya", "kCard" to "Visa 4242")
+        sheet("69-picks-pick") { PickPart(WidgetKind.Picks, all, titles, listOf("kGitHub", "code"), false, {}, {}, {}) }
         compose.onNodeWithText("Shows as google.com").assertExists()
+        compose.onNodeWithText("Shows as Card").assertExists()
+        compose.onNodeWithText("One-time code, copied at once").assertExists()
     }
 }

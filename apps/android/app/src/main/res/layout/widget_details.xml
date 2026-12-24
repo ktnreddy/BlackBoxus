@@ -1,16 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The one-time codes widget (widgets/CodesWidget.kt fills it in). -->
+<!-- My details: a line for each, never its number (widgets/Widgets.kt). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_panel"
     android:orientation="vertical"
-    android:padding="14dp"
+    android:padding="12dp"
     android:theme="@android:style/Theme.DeviceDefault">
 
     <LinearLayout
-        android:id="@+id/widget_head"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
@@ -22,31 +21,26 @@
             android:layout_width="18dp"
             android:layout_height="18dp"
             android:importantForAccessibility="no"
-            android:src="@drawable/widget_clock" />
+            android:src="@drawable/widget_identity" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:maxLines="1"
-            android:text="@string/widget_codes"
+            android:text="@string/widget_details"
             android:textColor="#FFD4D4D8"
             android:textSize="14sp" />
     </LinearLayout>
 
-    <LinearLayout android:id="@+id/widget_row_1" style="@style/WidgetRow" />
-
-    <LinearLayout android:id="@+id/widget_row_2" style="@style/WidgetRow" />
+    <LinearLayout
+        android:id="@+id/widget_rows"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical" />
 
     <TextView
         android:id="@+id/widget_empty"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="10dp"
-        android:layout_weight="1"
-        android:background="@drawable/widget_cell"
-        android:gravity="center"
-        android:padding="12dp"
-        android:textColor="#FFD4D4D8"
-        android:textSize="14sp" />
+        style="@style/WidgetEmpty" />
 </LinearLayout>

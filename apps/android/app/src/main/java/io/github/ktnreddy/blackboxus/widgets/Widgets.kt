@@ -14,22 +14,34 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import io.github.ktnreddy.blackboxus.MainActivity
 import io.github.ktnreddy.blackboxus.R
 import io.github.ktnreddy.blackboxus.core.Api
 import io.github.ktnreddy.blackboxus.core.AppStatus
 import io.github.ktnreddy.blackboxus.core.ItemSummary
 import io.github.ktnreddy.blackboxus.ui.DrawnLogo
+import io.github.ktnreddy.blackboxus.ui.QuickActions
 import io.github.ktnreddy.blackboxus.ui.SiteLogos
 import io.github.ktnreddy.blackboxus.ui.tintFor
 import kotlinx.coroutines.runBlocking
 
 /** Draws a widget off the main thread; what each shows is in [Widgets]. */
 abstract class DrawnWidget(private val draw: (Context) -> Unit) : AppWidgetProvider() {
-    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = later(context)
+
+    /** Resized: Android 12 and later pick the layout themselves. */
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+        if (Build.VERSION.SDK_INT < 31) later(context)
+    }
+
+    private fun later(context: Context) {
         val pending = goAsync()
         Thread {
             try {
@@ -42,26 +54,33 @@ abstract class DrawnWidget(private val draw: (Context) -> Unit) : AppWidgetProvi
 }
 
 /**
- * The one-time codes widget: up to four accounts, by logo and name. A tap
- * asks for the fingerprint and shows the code in a sheet over the home
- * screen ([WidgetActivity]).
+ * Quick picks: up to eight chosen logins, one-time codes and cards. It
+ * grows from a single logo to a small way into the vault, with search and
+ * a new login. A tap asks for the fingerprint, then opens a sheet over the
+ * home screen that copies ([WidgetActivity]).
  */
-class CodesWidget : DrawnWidget({ Widgets.draw(it, WidgetKind.Codes) })
+class PicksWidget : DrawnWidget({ Widgets.draw(it, WidgetKind.Picks) })
 
-/**
- * The favourites widget: up to five logins and cards, as logos. A tap asks
- * for the fingerprint and opens a sheet that copies their username,
- * password or card number.
- */
-class FavouritesWidget : DrawnWidget({ Widgets.draw(it, WidgetKind.Favourites) })
+/** My details: copies one detail at a time, for filling in forms. */
+class DetailsWidget : DrawnWidget({ Widgets.draw(it, WidgetKind.Details) })
 
 /** One button: a tap makes a password in a sheet ([NewPasswordActivity]). */
 class NewPasswordWidget : DrawnWidget({ Widgets.drawNewPassword(it) })
 
+/** A layout and the smallest space it fits in, in dp. */
+data class Shape(val wide: Int, val tall: Int)
+
 /**
- * What the widgets show. None ever holds a password, code, username or
- * card number: the home screen draws them, where nothing of ours can hide
- * it.
+ * The largest of [shapes] that fits, as Android 12 and later choose; the
+ * smallest if none does.
+ */
+fun shapeFor(shapes: Collection<Shape>, wide: Int, tall: Int): Shape =
+    shapes.filter { it.wide <= wide && it.tall <= tall }.maxByOrNull { it.wide * it.tall } ?: shapes.minBy { it.wide * it.tall }
+
+/**
+ * What the widgets show. None ever holds a password, code, username, card
+ * number or the like: the home screen draws them, where nothing of ours
+ * can hide it.
  */
 object Widgets {
     private fun ids(context: Context, provider: Class<out DrawnWidget>): IntArray = runCatching {
@@ -71,62 +90,132 @@ object Widgets {
     /** Whether it's on a home screen. */
     fun placed(context: Context, provider: Class<out DrawnWidget>): Boolean = ids(context, provider).isNotEmpty()
 
-    private fun provider(kind: WidgetKind) = when (kind) {
-        WidgetKind.Codes -> CodesWidget::class.java
-        WidgetKind.Favourites -> FavouritesWidget::class.java
-    }
-
     /** Draws every copy of a widget again. Not on the main thread. */
     fun draw(context: Context, kind: WidgetKind) {
-        val ids = ids(context, provider(kind))
+        val ids = ids(context, if (kind == WidgetKind.Picks) PicksWidget::class.java else DetailsWidget::class.java)
         if (ids.isEmpty()) return
-        val status = runBlocking { runCatching { Api.status() }.getOrNull() }
-        val account = activeId(status)
+        val account = activeId(runBlocking { runCatching { Api.status() }.getOrNull() })
         val mine = WidgetStore.read(context, kind).takeIf { it.account == account }?.entries.orEmpty()
-        val logos = runBlocking { mine.associate { e -> e.key to e.logo?.let { SiteLogos.load(it) } } }
-        AppWidgetManager.getInstance(context).updateAppWidget(
-            ids,
-            when (kind) {
-                WidgetKind.Codes -> codes(context, account != null, mine, logos)
-                WidgetKind.Favourites -> favourites(context, account != null, mine, logos)
-            },
-        )
+        val shapes = if (kind == WidgetKind.Picks) {
+            val logos = runBlocking { mine.associate { e -> e.key to e.logo?.let { SiteLogos.load(it) } } }
+            picks(context, account != null, mine, logos)
+        } else {
+            details(context, account != null, mine)
+        }
+        val manager = AppWidgetManager.getInstance(context)
+        if (Build.VERSION.SDK_INT >= 31) {
+            manager.updateAppWidget(ids, RemoteViews(shapes.mapKeys { (s, _) -> SizeF(s.wide.toFloat(), s.tall.toFloat()) }))
+        } else {
+            for (id in ids) {
+                val options = manager.getAppWidgetOptions(id)
+                // Upright, a widget is its least width and its most height.
+                val shape = shapeFor(
+                    shapes.keys, options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250),
+                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 150),
+                )
+                manager.updateAppWidget(id, shapes.getValue(shape))
+            }
+        }
     }
 
     fun activeId(status: AppStatus?): String? = status?.accounts?.firstOrNull { it.active }?.id
 
-    /** The one-time codes widget with [entries] on it. */
-    fun codes(context: Context, signedIn: Boolean, entries: List<WidgetEntry>, logos: Map<String, DrawnLogo?>): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_codes)
-        val rows = listOf(R.id.widget_row_1, R.id.widget_row_2)
-        rows.forEachIndexed { r, row ->
-            val pair = entries.drop(r * 2).take(2)
-            views.removeAllViews(row)
-            views.setViewVisibility(row, if (pair.isEmpty()) View.GONE else View.VISIBLE)
-            pair.forEach { views.addView(row, cell(context, it, logos[it.key])) }
-            // Keeps a single account as wide as the others.
-            if (pair.size == 1 && entries.size > 1) {
-                views.addView(row, RemoteViews(context.packageName, R.layout.widget_code_cell).apply { setViewVisibility(R.id.cell, View.INVISIBLE) })
+    /** Quick picks in every size. */
+    fun picks(context: Context, signedIn: Boolean, entries: List<WidgetEntry>, logos: Map<String, DrawnLogo?>): Map<Shape, RemoteViews> {
+        // One picture each, shared by all the sizes.
+        val pictures = entries.associate { it.key to badge(context, it, logos[it.key], 48) }
+        fun cell(layout: Int, entry: WidgetEntry) = RemoteViews(context.packageName, layout).apply {
+            setImageViewBitmap(R.id.cell_logo, pictures.getValue(entry.key))
+            setContentDescription(R.id.cell, context.getString(if (entry.code) R.string.widget_get else R.string.widget_open, entry.name))
+            setOnClickPendingIntent(R.id.cell, open(context, item(context, WidgetActivity.PICK, entry)))
+        }
+        fun frame(layout: Int) = RemoteViews(context.packageName, layout).also {
+            empty(context, it, signedIn, entries, R.string.widget_choose_picks, PicksSetupActivity::class.java)
+        }
+        fun strip(most: Int) = frame(R.layout.widget_strip).apply {
+            row(R.id.widget_row_1, entries.take(most).map { cell(R.layout.widget_strip_cell, it) })
+        }
+        fun named(entry: WidgetEntry) = cell(R.layout.widget_named_cell, entry).apply { setTextViewText(R.id.cell_name, entry.name) }
+        fun vault(rows: Int, buttons: Boolean) = frame(R.layout.widget_picks).apply {
+            for (r in 0..1) {
+                val four = if (r < rows) entries.drop(r * 4).take(4) else emptyList()
+                // Blank ones keep a short row in line with a full one.
+                val blanks = if (four.isEmpty() || (r == 0 && entries.size < 4)) 0 else 4 - four.size
+                row(
+                    if (r == 0) R.id.widget_row_1 else R.id.widget_row_2,
+                    four.map(::named) + List(blanks) {
+                        RemoteViews(context.packageName, R.layout.widget_named_cell).apply { setViewVisibility(R.id.cell, View.INVISIBLE) }
+                    },
+                )
+            }
+            setViewVisibility(R.id.widget_actions, if (buttons && signedIn) View.VISIBLE else View.GONE)
+            setViewVisibility(R.id.widget_search, if (signedIn) View.VISIBLE else View.GONE)
+            setOnClickPendingIntent(R.id.widget_search, open(context, app(context, QuickActions.SEARCH)))
+            setOnClickPendingIntent(R.id.widget_add, open(context, app(context, QuickActions.ADD)))
+            setOnClickPendingIntent(R.id.widget_make, open(context, Intent(context, NewPasswordActivity::class.java)))
+        }
+        val grid = frame(R.layout.widget_grid).apply {
+            for (r in 0..1) {
+                row(if (r == 0) R.id.widget_row_1 else R.id.widget_row_2, entries.drop(r * 2).take(2).map { cell(R.layout.widget_grid_cell, it) })
             }
         }
-        empty(context, views, signedIn, entries, R.string.widget_choose, WidgetSetupActivity::class.java)
-        return views
+        return mapOf(
+            Shape(56, 56) to strip(1),
+            Shape(110, 56) to strip(2),
+            Shape(210, 56) to strip(4),
+            Shape(126, 126) to grid,
+            Shape(230, 146) to vault(1, buttons = false),
+            Shape(230, 226) to vault(2, buttons = false),
+            Shape(276, 286) to vault(2, buttons = true),
+        )
     }
 
-    /** The favourites widget with [entries] on it. */
-    fun favourites(context: Context, signedIn: Boolean, entries: List<WidgetEntry>, logos: Map<String, DrawnLogo?>): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_favourites)
-        views.removeAllViews(R.id.widget_row_1)
-        views.setViewVisibility(R.id.widget_row_1, if (entries.isEmpty()) View.GONE else View.VISIBLE)
-        for (entry in entries) {
-            val cell = RemoteViews(context.packageName, R.layout.widget_favourite_cell)
-            cell.setImageViewBitmap(R.id.cell_logo, badge(context, entry, logos[entry.key], 48))
-            cell.setContentDescription(R.id.cell, context.getString(R.string.widget_open, entry.name))
-            cell.setOnClickPendingIntent(R.id.cell, open(context, item(context, WidgetActivity.ITEM, entry)))
-            views.addView(R.id.widget_row_1, cell)
+    /** My details in every size. */
+    fun details(context: Context, signedIn: Boolean, entries: List<WidgetEntry>): Map<Shape, RemoteViews> {
+        val several = entries.map { it.who }.distinct().size > 1
+        fun line(layout: Int, entry: WidgetEntry) = RemoteViews(context.packageName, layout).apply {
+            setTextViewText(R.id.cell_name, entry.name)
+            setTextViewText(R.id.cell_who, entry.who.orEmpty())
+            setViewVisibility(R.id.cell_who, if (several && entry.who != null) View.VISIBLE else View.GONE)
+            val whose = if (several && entry.who != null) "${entry.name}, ${entry.who}" else entry.name
+            setContentDescription(R.id.cell, context.getString(R.string.widget_copy_detail, whose))
+            setOnClickPendingIntent(R.id.cell, open(context, item(context, WidgetActivity.DETAIL, entry)))
         }
-        empty(context, views, signedIn, entries, R.string.widget_choose_favourites, FavouritesSetupActivity::class.java)
-        return views
+        fun list(columns: Int, most: Int) = RemoteViews(context.packageName, R.layout.widget_details).apply {
+            empty(context, this, signedIn, entries, R.string.widget_choose_details, DetailsSetupActivity::class.java)
+            removeAllViews(R.id.widget_rows)
+            setViewVisibility(R.id.widget_rows, if (entries.isEmpty()) View.GONE else View.VISIBLE)
+            for (pair in entries.take(most).chunked(columns)) {
+                val row = RemoteViews(context.packageName, R.layout.widget_details_row)
+                pair.forEach { row.addView(R.id.widget_row_1, line(R.layout.widget_detail_cell, it)) }
+                if (pair.size < columns) {
+                    row.addView(
+                        R.id.widget_row_1,
+                        RemoteViews(context.packageName, R.layout.widget_detail_cell).apply { setViewVisibility(R.id.cell, View.INVISIBLE) },
+                    )
+                }
+                addView(R.id.widget_rows, row)
+            }
+        }
+        val one = RemoteViews(context.packageName, R.layout.widget_strip).apply {
+            empty(context, this, signedIn, entries, R.string.widget_choose_details, DetailsSetupActivity::class.java)
+            row(R.id.widget_row_1, entries.take(1).map { line(R.layout.widget_detail_one, it) })
+        }
+        return mapOf(
+            Shape(110, 56) to one,
+            Shape(130, 124) to list(1, 2),
+            Shape(130, 164) to list(1, 3),
+            Shape(130, 290) to list(1, 6),
+            Shape(250, 124) to list(2, 4),
+            Shape(250, 164) to list(2, 6),
+            Shape(250, 208) to list(2, 8),
+        )
+    }
+
+    private fun RemoteViews.row(id: Int, cells: List<RemoteViews>) {
+        removeAllViews(id)
+        setViewVisibility(id, if (cells.isEmpty()) View.GONE else View.VISIBLE)
+        cells.forEach { addView(id, it) }
     }
 
     fun drawNewPassword(context: Context) {
@@ -143,25 +232,15 @@ object Widgets {
     private fun empty(context: Context, views: RemoteViews, signedIn: Boolean, entries: List<WidgetEntry>, choose: Int, chooser: Class<*>) {
         views.setViewVisibility(R.id.widget_empty, if (entries.isEmpty()) View.VISIBLE else View.GONE)
         views.setTextViewText(R.id.widget_empty, context.getString(if (signedIn) choose else R.string.widget_signed_out))
-        val setup = if (signedIn) {
-            Intent(context, chooser)
-        } else {
-            Intent(context, io.github.ktnreddy.blackboxus.MainActivity::class.java)
-        }
-        views.setOnClickPendingIntent(R.id.widget_empty, open(context, setup))
+        views.setOnClickPendingIntent(R.id.widget_empty, open(context, Intent(context, if (signedIn) chooser else MainActivity::class.java)))
     }
-
-    private fun cell(context: Context, entry: WidgetEntry, logo: DrawnLogo?): RemoteViews =
-        RemoteViews(context.packageName, R.layout.widget_code_cell).apply {
-            setTextViewText(R.id.cell_name, entry.name)
-            setImageViewBitmap(R.id.cell_logo, badge(context, entry, logo, 36))
-            setContentDescription(R.id.cell, context.getString(R.string.widget_get, entry.name))
-            setOnClickPendingIntent(R.id.cell, open(context, item(context, WidgetActivity.CODE, entry)))
-        }
 
     /** Opens the sheet for [entry]: its key in the address, so each tap is its own. */
     private fun item(context: Context, action: String, entry: WidgetEntry) =
         Intent(context, WidgetActivity::class.java).setAction(action).setData(Uri.fromParts("widget", entry.key, null))
+
+    /** Opens the app itself for a shortcut; it unlocks first (ui/QuickActions.kt). */
+    private fun app(context: Context, action: String) = Intent(context, MainActivity::class.java).setAction(action)
 
     private fun open(context: Context, intent: Intent): PendingIntent = PendingIntent.getActivity(
         context, 0, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -182,6 +261,7 @@ object Widgets {
             else -> 0xFF2A2A2E.toInt()
         }
         canvas.drawRoundRect(tile, radius, radius, paint)
+        val whole = canvas.save()
         if (logo != null) {
             canvas.clipPath(Path().apply { addRoundRect(tile, radius, radius, Path.Direction.CW) })
             val side = if (logo.full) s else s * 0.62f
@@ -201,16 +281,38 @@ object Widgets {
             paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             canvas.drawText(name.take(1).uppercase(), s / 2, s / 2 - (paint.ascent() + paint.descent()) / 2, paint)
         }
+        canvas.restoreToCount(whole)
+        if (entry.code) {
+            // A clock in the corner tells a code from its login.
+            val r = s * 0.21f
+            paint.color = 0xFF151517.toInt()
+            canvas.drawCircle(s - r, s - r, r, paint)
+            context.getDrawable(R.drawable.widget_clock)?.run {
+                val edge = (r * 0.72f).toInt()
+                val middle = (s - r).toInt()
+                setBounds(middle - edge, middle - edge, middle + edge, middle + edge)
+                draw(canvas)
+            }
+        }
         return made
     }
 
     /** What [item] shows on a widget. A card's own name could give its number away. */
-    fun entry(context: Context, vault: String, item: ItemSummary, key: String = WidgetStore.newKey()): WidgetEntry =
+    fun pick(context: Context, vault: String, item: ItemSummary, code: Boolean = false, key: String = WidgetStore.newKey()): WidgetEntry =
         if (item.type == "card") {
             WidgetEntry(key, vault, item.id, context.getString(R.string.widget_card), card = true)
         } else {
-            WidgetEntry(key, vault, item.id, widgetName(item.title, usernameOf(item), item.site, context.getString(R.string.widget_login)), item.logo)
+            WidgetEntry(
+                key, vault, item.id, widgetName(item.title, usernameOf(item), item.site, context.getString(R.string.widget_login)), item.logo,
+                code = code,
+            )
         }
+
+    /** One detail of an address; the address's own label says whose it is. */
+    fun detail(context: Context, vault: String, item: ItemSummary, field: String, key: String = WidgetStore.newKey()) = WidgetEntry(
+        key, vault, item.id, field, field = field,
+        who = widgetName(item.title, "", null, context.getString(R.string.widget_someone)),
+    )
 
     /** A login's second line is its username, or its website without one. */
     private fun usernameOf(item: ItemSummary): String {
@@ -218,11 +320,26 @@ object Widgets {
         return if ('@' !in item.subtitle && site in item.subtitle) "" else item.subtitle
     }
 
-    /** Whether [item] can be on the widget. */
-    fun fits(kind: WidgetKind, item: ItemSummary) = item.trashed_ms == null && item.archived_ms == null && when (kind) {
-        WidgetKind.Codes -> item.has_code
-        WidgetKind.Favourites -> item.type == "login" || item.type == "card"
-    }
+    private fun inUse(item: ItemSummary) = item.trashed_ms == null && item.archived_ms == null
+
+    /** Everything in [vault] that can be on a widget. */
+    suspend fun choices(context: Context, kind: WidgetKind, vault: String): List<Pair<ItemSummary, WidgetEntry>> =
+        Api.listItems(vault).filter(::inUse).flatMap { item ->
+            when (kind) {
+                WidgetKind.Picks -> when (item.type) {
+                    "login" -> listOfNotNull(
+                        pick(context, vault, item), if (item.has_code) pick(context, vault, item, code = true) else null,
+                    )
+                    "card" -> listOf(pick(context, vault, item))
+                    else -> emptyList()
+                }
+                WidgetKind.Details -> if (item.type != "identity") emptyList()
+                else detailsOf(Api.getItem(vault, item.id)).map { detail(context, vault, item, it) }
+            }.map { item to it }
+        }
+
+    /** The same thing on the widget, whatever it's called now. */
+    fun same(a: WidgetEntry, b: WidgetEntry) = a.vault == b.vault && a.item == b.item && a.code == b.code && a.field == b.field
 
     /** Puts [entries] of [account] on the widget. Not on the main thread. */
     fun save(context: Context, kind: WidgetKind, account: String, entries: List<WidgetEntry>) {
@@ -232,9 +349,9 @@ object Widgets {
 
     /**
      * Brings the widgets in line with the vaults: signed out or in as
-     * someone else, they're emptied; with the vaults open, items deleted
-     * or left without a code are taken off and new names are taken
-     * over. Not on the main thread.
+     * someone else, they're emptied; with the vaults open, what was
+     * deleted is taken off and new names are taken over. Not on the main
+     * thread.
      */
     fun reconcile(context: Context) = WidgetKind.entries.forEach { reconcile(context, it) }
 
@@ -254,19 +371,17 @@ object Widgets {
         }
         if (status.locked) return
         val vaults = runBlocking { runCatching { Api.localVaults().vaults }.getOrNull() } ?: return
-        val items = HashMap<String, List<ItemSummary>>()
+        val now = mutableListOf<WidgetEntry>()
+        val there = HashMap<String, List<WidgetEntry>>()
         for (id in kept.entries.map { it.vault }.toSet()) {
             if (vaults.none { it.id == id }) continue
             // Couldn't be read: nothing is taken off for that.
-            items[id] = runBlocking { runCatching { Api.listItems(id) }.getOrNull() } ?: return
+            there[id] = runBlocking { runCatching { choices(context, kind, id) }.getOrNull() }?.map { it.second } ?: return
         }
-        val now = numbered(
-            kept.entries.mapNotNull { e ->
-                items[e.vault]?.firstOrNull { it.id == e.item && fits(kind, it) }?.let { entry(context, e.vault, it, e.key) }
-            },
-        )
-        if (now != kept.entries) {
-            WidgetStore.write(context, kind, WidgetEntries(kept.account, now))
+        for (e in kept.entries) there[e.vault]?.firstOrNull { same(it, e) }?.let { now += it.copy(key = e.key) }
+        val named = numbered(now)
+        if (named != kept.entries) {
+            WidgetStore.write(context, kind, WidgetEntries(kept.account, named))
             draw(context, kind)
         }
     }

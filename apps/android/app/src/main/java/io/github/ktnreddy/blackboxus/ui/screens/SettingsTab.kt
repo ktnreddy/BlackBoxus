@@ -65,13 +65,13 @@ import io.github.ktnreddy.blackboxus.ui.Palette
 import io.github.ktnreddy.blackboxus.ui.Sheet
 import io.github.ktnreddy.blackboxus.ui.Switch
 import io.github.ktnreddy.blackboxus.ui.Type
-import io.github.ktnreddy.blackboxus.widgets.CodesWidget
+import io.github.ktnreddy.blackboxus.widgets.DetailsSetupActivity
+import io.github.ktnreddy.blackboxus.widgets.DetailsWidget
 import io.github.ktnreddy.blackboxus.widgets.DrawnWidget
-import io.github.ktnreddy.blackboxus.widgets.FavouritesSetupActivity
-import io.github.ktnreddy.blackboxus.widgets.FavouritesWidget
 import io.github.ktnreddy.blackboxus.widgets.LockTile
 import io.github.ktnreddy.blackboxus.widgets.NewPasswordWidget
-import io.github.ktnreddy.blackboxus.widgets.WidgetSetupActivity
+import io.github.ktnreddy.blackboxus.widgets.PicksSetupActivity
+import io.github.ktnreddy.blackboxus.widgets.PicksWidget
 import io.github.ktnreddy.blackboxus.widgets.Widgets
 import kotlinx.coroutines.launch
 
@@ -419,7 +419,7 @@ fun SettingsTab(
                 Hair()
                 AreaRow(AppIcon.Shield, "Account", "Email, password, Emergency Kit, recovery") { area = Area.Account }
                 Hair()
-                AreaRow(AppIcon.Clock, "Widgets", "One-time codes, favourites, lock tile") { area = Area.Widgets }
+                AreaRow(AppIcon.Clock, "Widgets", "Quick picks, my details, lock tile") { area = Area.Widgets }
                 Hair()
                 AreaRow(AppIcon.File, "Data", "Import, export, shared links") { area = Area.Data }
                 Hair()
@@ -507,8 +507,9 @@ fun SettingsTab(
         Area.Widgets -> PageScreen("Widgets", { area = null }, backLabel = "Settings") {
             WidgetGroups(onNotice)
             SetNote(
-                "No widget ever shows a password, code, username or card number. BlackBoxus keeps the names and logos of the items " +
-                    "you choose on this phone, encrypted, and forgets them when you sign out or switch account.",
+                "No widget ever shows a password, code, username, card or document number. BlackBoxus keeps the names and logos of the items " +
+                    "you choose on this phone, encrypted, and forgets them when you sign out or switch account. " +
+                    "Press and hold a widget to change its size.",
             )
         }
         Area.Autofill -> PageScreen("Autofill & passkeys", { area = null }, backLabel = "Settings") {
@@ -788,7 +789,7 @@ private fun WidgetGroups(onNotice: (String) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val manager = remember { android.appwidget.AppWidgetManager.getInstance(context) }
     var placed by remember { mutableStateOf(emptySet<Class<*>>()) }
-    val all = listOf(CodesWidget::class.java, FavouritesWidget::class.java, NewPasswordWidget::class.java)
+    val all = listOf(PicksWidget::class.java, DetailsWidget::class.java, NewPasswordWidget::class.java)
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         placed = all.filter { Widgets.placed(context, it) }.toSet()
     }
@@ -804,17 +805,17 @@ private fun WidgetGroups(onNotice: (String) -> Unit) {
     }
 
     Group {
-        widget("One-time codes", "Get a code in two touches, without opening the app", CodesWidget::class.java)
+        widget("Quick picks", "Logins, one-time codes and cards you use often", PicksWidget::class.java)
         Hair()
-        SetRow("Accounts on it", "Choose up to 4 logins with a one-time code") {
-            context.startActivity(android.content.Intent(context, WidgetSetupActivity::class.java))
+        SetRow("What's on Quick picks", "Choose up to 8") {
+            context.startActivity(android.content.Intent(context, PicksSetupActivity::class.java))
         }
     }
     Group {
-        widget("Favourites", "Copy a username, password or card number", FavouritesWidget::class.java)
+        widget("My details", "Copy an address or passport number into forms", DetailsWidget::class.java)
         Hair()
-        SetRow("Items on it", "Choose up to 5 logins and cards") {
-            context.startActivity(android.content.Intent(context, FavouritesSetupActivity::class.java))
+        SetRow("What's on My details", "Choose up to 8, from your addresses") {
+            context.startActivity(android.content.Intent(context, DetailsSetupActivity::class.java))
         }
     }
     Group {

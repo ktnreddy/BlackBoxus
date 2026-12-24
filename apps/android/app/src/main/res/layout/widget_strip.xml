@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The favourites widget (widgets/Widgets.kt fills it in). -->
+<!-- A widget one row tall (widgets/Widgets.kt fills it in). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_panel"
     android:orientation="vertical"
-    android:padding="8dp"
+    android:padding="4dp"
     android:theme="@android:style/Theme.DeviceDefault">
 
     <LinearLayout

@@ -144,7 +144,8 @@ All done, except what's marked as moved below.
 - Expiring cards and plain-http sites in Password health; a right-click
   menu in the browser extension
 - Android: a lock tile in Quick Settings, and home screen widgets for
-  one-time codes, favourites and new passwords that never show a secret
+  quick picks (logins, codes and cards), form details and new
+  passwords that never show a secret
 - Toolchain: builds on Node 26 (the current long-term support version)
   with matching `@types/node`; the browser
   extension and the desktop app on TypeScript 7 (the desktop's Svelte

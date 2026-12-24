@@ -159,12 +159,14 @@ class WidgetActivity : UnlockingSheet() {
     /** The field last copied, by name. */
     private var said by mutableStateOf<String?>(null)
     private var clears by mutableStateOf(30)
-    private val kind get() = if (intent.action == CODE) WidgetKind.Codes else WidgetKind.Favourites
+    /** A detail's value, once it may be shown. */
+    private var value by mutableStateOf("")
+    private val kind get() = if (intent.action == DETAIL) WidgetKind.Details else WidgetKind.Picks
     private lateinit var entry: WidgetEntry
     private var clearing: Job? = null
 
     override suspend fun opened(status: AppStatus) {
-        if (intent.action != CODE && intent.action != ITEM) return finish()
+        if (intent.action != PICK && intent.action != DETAIL) return finish()
         val key = intent.data?.schemeSpecificPart
         val kept = withContext(Dispatchers.IO) { WidgetStore.read(this@WidgetActivity, kind) }
         val found = kept.entries.firstOrNull { it.key == key }
@@ -181,32 +183,35 @@ class WidgetActivity : UnlockingSheet() {
         }
         if (now.trashed_ms != null || now.archived_ms != null) return gone()
         clears = runCatching { Api.settings().clipboard_seconds }.getOrDefault(30)
-        item = now
-        if (kind == WidgetKind.Codes) showCode(now) else showFields()
-    }
-
-    private suspend fun showCode(now: ItemView) {
-        val index = now.fields.indexOfFirst { it.kind == "totp" }
-        if (index < 0) return gone()
+        val totp = now.fields.indexOfFirst { it.kind == "totp" }
         try {
-            code = Api.totpCode(entry.vault, entry.item, index)
+            if (kind == WidgetKind.Details) {
+                val name = entry.field.orEmpty()
+                val index = detailField(now, name)
+                if (index < 0) return gone()
+                value = when {
+                    name == "Address" -> addressLine(now)
+                    now.fields[index].concealed -> Api.revealField(entry.vault, entry.item, index)
+                    else -> now.fields[index].value.orEmpty()
+                }
+                Api.copyText(value)
+                saidFor(name)
+            } else if (totp >= 0) {
+                code = Api.totpCode(entry.vault, entry.item, totp)
+                if (entry.code) copyCode()
+            } else if (entry.code) {
+                return gone()
+            }
         } catch (e: Exception) {
             return fail(errorMessage(e))
         }
-        copyCode()
+        item = now
         show()
         while (true) {
             delay(1000)
             // Locked meanwhile (from the tile): nothing stays on screen.
-            code = runCatching { Api.totpCode(entry.vault, entry.item, index) }.getOrElse { return finish() }
-        }
-    }
-
-    private suspend fun showFields() {
-        show()
-        while (true) {
-            delay(1000)
             if (runCatching { Api.status().locked }.getOrDefault(true)) return finish()
+            if (code != null) code = runCatching { Api.totpCode(entry.vault, entry.item, totp) }.getOrElse { return finish() }
         }
     }
 
@@ -215,25 +220,31 @@ class WidgetActivity : UnlockingSheet() {
             Widgets.reconcile(applicationContext, kind)
             Widgets.draw(applicationContext, kind)
         }
-        fail(getString(if (kind == WidgetKind.Codes) R.string.widget_gone else R.string.widget_item_gone))
+        fail(getString(R.string.widget_item_gone))
     }
 
     private suspend fun copyCode() {
         val now = code?.code ?: return
-        runCatching { Api.copyText(now) }.onSuccess { copied = now }
+        runCatching { Api.copyText(now) }.onSuccess {
+            copied = now
+            saidFor("One-time code")
+        }
+    }
+
+    /** Says what was copied, until its time is up. */
+    private fun saidFor(name: String) {
+        said = name
+        clearing?.cancel()
+        clearing = lifecycleScope.launch {
+            delay(clears * 1000L)
+            said = null
+        }
     }
 
     private fun copyField(index: Int, name: String) {
         lifecycleScope.launch {
             runCatching { Api.copyField(entry.vault, entry.item, index) }
-                .onSuccess {
-                    said = name
-                    clearing?.cancel()
-                    clearing = lifecycleScope.launch {
-                        delay(clears * 1000L)
-                        said = null
-                    }
-                }
+                .onSuccess { saidFor(name) }
                 .onFailure { fail(errorMessage(it)) }
         }
     }
@@ -253,7 +264,7 @@ class WidgetActivity : UnlockingSheet() {
         )
         prompt.authenticate(
             BiometricPrompt.PromptInfo.Builder()
-                .setTitle(getString(if (kind == WidgetKind.Codes) R.string.widget_verify else R.string.widget_verify_item))
+                .setTitle(getString(if (kind == WidgetKind.Details) R.string.widget_verify_detail else if (entry.code) R.string.widget_verify else R.string.widget_verify_item))
                 .setSubtitle(getString(R.string.widget_verify_sub))
                 .setNegativeButtonText(getString(R.string.widget_cancel))
                 .setAllowedAuthenticators(BIOMETRIC_STRONG)
@@ -265,21 +276,25 @@ class WidgetActivity : UnlockingSheet() {
     @Composable
     override fun ColumnScope.Content() {
         val shown = item ?: return
-        if (kind == WidgetKind.Codes) {
+        if (kind == WidgetKind.Details) {
+            DetailPart(entry, value, said != null, clears) {
+                lifecycleScope.launch { runCatching { Api.copyText(value) }.onSuccess { saidFor(entry.name) } }
+            }
+        } else if (entry.code) {
             val username = shown.fields.firstOrNull { it.kind == "username" }?.value.orEmpty()
             CodePart(shown.title, username, shown.logo, code, copied, clears) { lifecycleScope.launch { copyCode() } }
         } else {
-            FieldsPart(shown, said, clears, ::copyField)
+            FieldsPart(shown, code, said, clears, ::copyField) { lifecycleScope.launch { copyCode() } }
         }
     }
 
     companion object {
         /** Unlock, and nothing more (the lock tile). */
         const val UNLOCK = "io.github.ktnreddy.blackboxus.UNLOCK"
-        /** Show and copy a code; which one is in the data. */
-        const val CODE = "io.github.ktnreddy.blackboxus.CODE"
-        /** Copy a favourite's username, password or card number. */
-        const val ITEM = "io.github.ktnreddy.blackboxus.ITEM"
+        /** Open a quick pick; which one is in the data. */
+        const val PICK = "io.github.ktnreddy.blackboxus.PICK"
+        /** Copy one of My details. */
+        const val DETAIL = "io.github.ktnreddy.blackboxus.DETAIL"
     }
 }
 
@@ -313,18 +328,17 @@ abstract class SetupSheet(private val kind: WidgetKind) : UnlockingSheet() {
             val names = HashMap<String, String>()
             val starred = HashSet<String>()
             for (vault in Api.localVaults().vaults) {
-                for (item in Api.listItems(vault.id).filter { Widgets.fits(kind, it) }) {
-                    val old = kept.firstOrNull { it.vault == vault.id && it.item == item.id }
-                    val entry = Widgets.entry(this, vault.id, item, old?.key ?: WidgetStore.newKey())
+                for ((item, fresh) in Widgets.choices(this, kind, vault.id)) {
+                    val entry = kept.firstOrNull { Widgets.same(it, fresh) }?.let { fresh.copy(key = it.key) } ?: fresh
                     found += entry
                     names[entry.key] = item.title
-                    if (item.favorite) starred += entry.key
+                    if (item.favorite && !entry.code) starred += entry.key
                 }
             }
             titles = names
             // Starred ones first, and already ticked the first time.
-            val stars = if (kind == WidgetKind.Favourites) starred else emptySet()
-            choices = found.sortedWith(compareBy({ it.key !in stars }, { names[it.key]?.lowercase() }))
+            val stars = if (kind == WidgetKind.Picks) starred else emptySet()
+            choices = found.sortedWith(compareBy({ it.key !in stars }, { names[it.key]?.lowercase() }, { it.code }, { DETAILS.indexOf(it.field) }))
             chosen = if (kept.isEmpty()) {
                 choices.map { it.key }.filter { it in stars }.take(kind.most)
             } else {
@@ -362,8 +376,8 @@ abstract class SetupSheet(private val kind: WidgetKind) : UnlockingSheet() {
     )
 }
 
-/** The accounts on the one-time codes widget. */
-class WidgetSetupActivity : SetupSheet(WidgetKind.Codes)
+/** What's on Quick picks. */
+class PicksSetupActivity : SetupSheet(WidgetKind.Picks)
 
-/** The items on the favourites widget. */
-class FavouritesSetupActivity : SetupSheet(WidgetKind.Favourites)
+/** What's on My details. */
+class DetailsSetupActivity : SetupSheet(WidgetKind.Details)

@@ -105,6 +105,9 @@ private data class Spec(
 private fun address(name: String, keyboard: KeyboardType = KeyboardType.Text, optional: Boolean = false, placeholder: String? = null) =
     Spec("text", name, keyboard = keyboard, optional = optional, savedAs = name, placeholder = placeholder)
 
+/** An identity document's number: hidden, and only there once added. */
+private fun document(name: String) = Spec("concealed", name, concealed = true, optional = true, savedAs = name)
+
 private val FORMS = mapOf(
     "login" to listOf(
         Spec("username", "Username or email", keyboard = KeyboardType.Email),
@@ -133,6 +136,10 @@ private val FORMS = mapOf(
         address("State or region"),
         address("Postal code"),
         address("Country"),
+        // Concealed, and named as the imports name them.
+        document("Passport number"),
+        document("PAN number"),
+        document("Licence number"),
         Spec("notes", "Notes", multiline = true, optional = true),
     ),
 )

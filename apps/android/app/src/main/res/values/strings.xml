@@ -111,38 +111,47 @@
     <string name="tile_locked">Locked</string>
     <string name="tile_signed_out">Signed out</string>
 
-    <!-- The one-time codes widget -->
+    <!-- The Quick picks widget -->
+    <string name="widget_picks">Quick picks</string>
+    <string name="widget_picks_about">The logins, codes and cards you use most. Shows logos and names, never a password.</string>
+    <string name="widget_choose_picks">Tap to choose your quick picks</string>
     <string name="widget_codes">One-time codes</string>
-    <string name="widget_codes_about">Get a code in two touches. Shows names and logos, never a code.</string>
-    <string name="widget_choose">Tap to choose accounts</string>
+    <string name="widget_search">Search vault</string>
+    <string name="widget_new_login">New login</string>
     <string name="widget_signed_out">Sign in to BlackBoxus first</string>
     <string name="widget_get">Get the %1$s code</string>
+    <string name="widget_open">Open %1$s</string>
     <string name="widget_login">Login</string>
-    <string name="widget_gone">This login isn\'t in your vault any more, or has no one-time code. It\'s been taken off the widget.</string>
+    <string name="widget_card">Card</string>
+    <string name="widget_item_gone">This isn\'t in your vault any more. It\'s been taken off the widget.</string>
     <string name="widget_verify">Get a one-time code</string>
+    <string name="widget_verify_item">Open a quick pick</string>
+    <string name="widget_verify_detail">Copy one of your details</string>
     <string name="widget_verify_sub">Confirm it\'s you</string>
     <string name="widget_cancel">Cancel</string>
     <string name="widget_copied">Copied. Clears %1$s.</string>
     <string name="widget_copy_again">New code. Tap to copy it.</string>
-    <string name="widget_pick_title">Accounts on the widget</string>
-    <string name="widget_pick_note">Choose up to 4. Their website names and logos will show on your home screen, never a code or username.</string>
-    <string name="widget_pick_none">None of your logins has a one-time code yet. Add one by editing a login.</string>
-    <string name="widget_save">Save</string>
-
-    <!-- The favourites widget -->
-    <string name="widget_favourites">Favourites</string>
-    <string name="widget_favourites_about">Your most used logins and cards. Shows logos, never a password or card number.</string>
-    <string name="widget_choose_favourites">Tap to choose your favourites</string>
-    <string name="widget_open">Open %1$s</string>
-    <string name="widget_card">Card</string>
-    <string name="widget_item_gone">This item isn\'t in your vault any more. It\'s been taken off the widget.</string>
-    <string name="widget_verify_item">Open a favourite</string>
     <string name="widget_tap_to_copy">Tap to copy</string>
     <string name="widget_field_copied">%1$s copied. Clears %2$s.</string>
     <string name="widget_nothing">There\'s nothing to copy in this item.</string>
-    <string name="widget_pick_items_title">Items on the widget</string>
-    <string name="widget_pick_items_note">Choose up to 5. Only their logos show on your home screen, but anyone who sees it can tell which sites you use.</string>
-    <string name="widget_pick_items_none">You have no logins or cards yet. Add one in the app first.</string>
+    <string name="widget_pick_title">Quick picks</string>
+    <string name="widget_pick_note">Choose up to 8. Their logos and names show on your home screen, so anyone who sees it can tell which sites you use.</string>
+    <string name="widget_pick_none">You have no logins or cards yet. Add one in the app first.</string>
+    <string name="widget_save">Save</string>
+
+    <!-- The My details widget -->
+    <string name="widget_details">My details</string>
+    <string name="widget_details_about">Copy your address or a passport number into forms. Never shows the number itself.</string>
+    <string name="widget_choose_details">Tap to choose your details</string>
+    <string name="widget_copy_detail">Copy: %1$s</string>
+    <string name="widget_someone">Someone</string>
+    <string name="widget_pick_details_title">My details</string>
+    <string name="widget_pick_details_note">Choose up to 8. Only what they are shows on your home screen, like Passport number, never the number.</string>
+    <string name="widget_pick_details_none">There\'s nothing to choose yet. In the app, add an address with the details you fill in most, such as a passport number.</string>
+    <string name="widget_sample_address">Address</string>
+    <string name="widget_sample_phone">Phone</string>
+    <string name="widget_sample_email">Email</string>
+    <string name="widget_sample_passport">Passport number</string>
 
     <!-- The new password widget -->
     <string name="widget_new_password">New password</string>

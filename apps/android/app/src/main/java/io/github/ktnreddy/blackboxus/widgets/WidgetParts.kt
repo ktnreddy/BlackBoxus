@@ -66,6 +66,14 @@ internal fun ColumnScope.CodePart(
 ) {
     Who(name, username, logo)
     Gap(4.dp)
+    CodeRow(code, onCopy)
+    val current = copied != null && copied == code?.code
+    Said(if (current) stringResource(R.string.widget_copied, clipboardLabel(clears).lowercase()) else stringResource(R.string.widget_copy_again), current)
+}
+
+/** A one-time code with the safe dial. */
+@Composable
+private fun CodeRow(code: TotpCode?, onCopy: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(Palette.bg).border(1.dp, Palette.line, shape).padding(horizontal = 16.dp, vertical = 14.dp),
@@ -80,8 +88,27 @@ internal fun ColumnScope.CodePart(
         }
         CopyButton("Copy one-time code", onCopy, enabled = code != null)
     }
-    val current = copied != null && copied == code?.code
-    Said(if (current) stringResource(R.string.widget_copied, clipboardLabel(clears).lowercase()) else stringResource(R.string.widget_copy_again), current)
+}
+
+/** One detail, already copied, and shown so it can be checked. */
+@Composable
+internal fun ColumnScope.DetailPart(entry: WidgetEntry, value: String, copied: Boolean, clears: Int, onCopy: () -> Unit) {
+    Who(entry.name, entry.who ?: stringResource(R.string.widget_details), null, AppIcon.Identity)
+    Gap(4.dp)
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(Palette.bg).border(1.dp, Palette.line, shape)
+            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(value, style = Type.body, modifier = Modifier.weight(1f))
+        CopyButton("Copy ${entry.name.lowercase()}", onCopy)
+    }
+    Said(
+        if (copied) stringResource(R.string.widget_copied, clipboardLabel(clears).lowercase()) else stringResource(R.string.widget_not_copied),
+        copied,
+    )
 }
 
 /** Whose sheet it is: the logo, the title and a second line. */
@@ -115,9 +142,16 @@ private val COPIED = listOf(
     "card_number" to "Card number", "card_expiry" to "Expiry date", "card_code" to "Security code",
 )
 
-/** A favourite's fields with copy buttons. Hidden ones stay hidden. */
+/** A pick's fields with copy buttons. Hidden ones stay hidden. */
 @Composable
-internal fun ColumnScope.FieldsPart(item: ItemView, said: String?, clears: Int, onCopy: (index: Int, name: String) -> Unit) {
+internal fun ColumnScope.FieldsPart(
+    item: ItemView,
+    code: TotpCode?,
+    said: String?,
+    clears: Int,
+    onCopy: (index: Int, name: String) -> Unit,
+    onCode: () -> Unit,
+) {
     val card = item.type == "card"
     Who(item.title, if (card) "Card" else "Login", item.logo, if (card) AppIcon.Card else null)
     Gap(4.dp)
@@ -125,7 +159,7 @@ internal fun ColumnScope.FieldsPart(item: ItemView, said: String?, clears: Int, 
         val index = item.fields.indexOfFirst { it.kind == kind }
         item.fields.getOrNull(index)?.takeIf { it.concealed || !it.value.isNullOrEmpty() }?.let { Triple(index, name, it) }
     }
-    if (rows.isEmpty()) {
+    if (rows.isEmpty() && code == null) {
         Text(stringResource(R.string.widget_nothing), style = Type.note)
         Gap(8.dp)
         return
@@ -145,6 +179,7 @@ internal fun ColumnScope.FieldsPart(item: ItemView, said: String?, clears: Int, 
             CopyButton("Copy ${name.lowercase()}", { onCopy(index, name) })
         }
     }
+    if (code != null) CodeRow(code, onCode)
     Said(
         if (said == null) stringResource(R.string.widget_tap_to_copy) else stringResource(R.string.widget_field_copied, said, clipboardLabel(clears).lowercase()),
         said != null,
@@ -203,14 +238,14 @@ internal fun ColumnScope.PickPart(
     onSave: () -> Unit,
     onClose: () -> Unit,
 ) {
-    Text(stringResource(if (kind == WidgetKind.Codes) R.string.widget_pick_title else R.string.widget_pick_items_title), style = Type.rowMain.copy(fontSize = 18.sp))
+    Text(stringResource(if (kind == WidgetKind.Picks) R.string.widget_pick_title else R.string.widget_pick_details_title), style = Type.rowMain.copy(fontSize = 18.sp))
     if (choices.isEmpty()) {
-        Text(stringResource(if (kind == WidgetKind.Codes) R.string.widget_pick_none else R.string.widget_pick_items_none), style = Type.note)
+        Text(stringResource(if (kind == WidgetKind.Picks) R.string.widget_pick_none else R.string.widget_pick_details_none), style = Type.note)
         Gap(6.dp)
         BigButton(stringResource(R.string.passkeys_close), onClose, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost)
         return
     }
-    Text(stringResource(if (kind == WidgetKind.Codes) R.string.widget_pick_note else R.string.widget_pick_items_note), style = Type.note)
+    Text(stringResource(if (kind == WidgetKind.Picks) R.string.widget_pick_note else R.string.widget_pick_details_note), style = Type.note)
     var query by remember { mutableStateOf("") }
     if (choices.size > 8) {
         Field(query, { query = it }, Modifier.fillMaxWidth(), placeholder = "Search ${choices.size} items", imeAction = ImeAction.Done)
@@ -228,15 +263,14 @@ internal fun ColumnScope.PickPart(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                LetterBadge(titles[e.key] ?: e.name, icon = if (e.card) AppIcon.Card else null, logo = e.logo)
+                LetterBadge(titles[e.key] ?: e.name, icon = if (e.card) AppIcon.Card else if (e.field != null) AppIcon.Identity else null, logo = e.logo)
                 Column(Modifier.weight(1f)) {
-                    Text(titles[e.key] ?: e.name, style = Type.rowMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(e.field ?: titles[e.key] ?: e.name, style = Type.rowMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         when {
-                            kind == WidgetKind.Codes -> "Shows as ${e.name}"
-                            e.card -> "Shows a card icon"
-                            e.logo != null -> "Shows its logo"
-                            else -> "Shows the letter ${e.name.take(1).uppercase()}"
+                            e.field != null -> titles[e.key].orEmpty()
+                            e.code -> "One-time code, copied at once"
+                            else -> "Shows as ${e.name}"
                         }, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Checkbox(on, { if (able && !busy) onToggle(e.key) })

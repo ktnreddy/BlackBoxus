@@ -191,14 +191,18 @@ All are in `widgets/`, and offered in Settings › Widgets.
   opens a sheet that unlocks with the fingerprint or master password. With
   "Lock after" set to straight away it opens the app instead, because the
   vaults would lock again as the sheet closes.
-- **The one-time codes widget** shows up to four logins
-  by logo and name. A tap asks for the fingerprint, then shows the code in
-  a sheet over the home screen, already copied.
-- **The favourites widget** shows up to five logins and cards as logos. A
-  tap asks for the fingerprint, then opens a sheet that copies the
-  username, password or card number. Starred items are ticked the first
-  time. A card only ever shows a card icon, because its name may hold its
-  number.
+- **Quick picks** shows up to eight logins, one-time codes and cards. It
+  goes from one logo (1 by 1) to a small way into the vault (4 by 4), with
+  search, a new login and a new password. A tap asks for the fingerprint,
+  then opens a sheet that copies the username, password, code or card
+  number; a pick that is a code (with a clock on its logo) is already
+  copied. Starred items are ticked the first time. A card is only ever
+  called "Card", because its name may hold its number.
+- **My details** copies one detail of an address at a time into forms: the
+  address on one line, a phone number, a passport, PAN or licence number.
+  It shows only what a detail is, from a closed list (`DETAILS`), because a
+  field someone named may hold the number itself. With more than one
+  person, each line adds the address's label.
 - **The new password widget** is one button. It makes a password in a sheet
   and copies it, without unlocking, since the vaults aren't touched. "Save
   as a login" opens the app's own form with it filled in. The password is
@@ -206,14 +210,16 @@ All are in `widgets/`, and offered in Settings › Widgets.
   if the app isn't unlocked.
 
 The home screen draws a widget, so `FLAG_SECURE` can't hide it, and anyone
-holding the phone can read it. No password, code, username or card number
-is ever on one. A login's title may hold any of those, so the widget shows
+holding the phone can read it. No password, code, username, card or
+document number is ever on one. A login's title may hold any of those, so the widget shows
 the website's name, and keeps the title only when it's the same name
 written properly ("GitHub" for github.com); `widgetName` decides, with
 tests. The names, logos and item IDs are kept outside the vault, encrypted
 with a Keystore key of their own (`WidgetStore.kt`), and deleted on signing
 out or switching account. Items deleted or without a code are taken off
-the next time the app is left. The widgets stay off Android 16's lock
+the next time the app is left. Each size is a layout of its own
+(`Widgets.picks`, `Widgets.details`): Android 12 and later switch between
+them, and the app does it on older ones. The widgets stay off Android 16's lock
 screen (`not_keyguard`).
 
 To check on a real phone, because no test here can:
@@ -223,8 +229,8 @@ To check on a real phone, because no test here can:
 2. Set "Lock after" to 1 minute, leave the app for two, then tap a
    sign-in field elsewhere: autofill must ask to unlock.
 3. Add the tile. Lock from another app and from the lock screen; unlock.
-4. Add the widget, choose accounts, get a code locked and unlocked, then
-   sign out: the widget must be empty. The same with favourites.
+4. Add Quick picks and My details, resize both, copy from each locked and
+   unlocked, then sign out: both must be empty.
 5. Add the new password widget. While locked, make one, save it as a
    login, unlock: the form must open with the password in it.
 
