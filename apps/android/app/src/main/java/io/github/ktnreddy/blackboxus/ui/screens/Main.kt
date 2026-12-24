@@ -81,7 +81,7 @@ private enum class Tab(val label: String, val icon: AppIcon) {
 /** A page over the tabs. */
 private sealed interface Page {
     data class Item(val id: String) : Page
-    data class Edit(val item: ItemView?, val type: String) : Page
+    data class Edit(val item: ItemView?, val type: String, /** For a new item. */ val password: String? = null) : Page
     data object Share : Page
     data class Name(val rename: Boolean) : Page
     data object DeleteVault : Page
@@ -196,6 +196,28 @@ fun Main(
         } catch (e: Exception) {
             notify(errorMessage(e))
         }
+    }
+
+    // A password made from the home screen's widget: the form for a new
+    // login, filled in, once there's a vault to save it in.
+    val waitingLogin by io.github.ktnreddy.blackboxus.ui.QuickActions.newLogin.collectAsState()
+    LaunchedEffect(waitingLogin, vaults) {
+        val waiting = waitingLogin ?: return@LaunchedEffect
+        if (vaults.isEmpty()) return@LaunchedEffect
+        io.github.ktnreddy.blackboxus.ui.QuickActions.newLogin.value = null
+        if (!waiting.fresh()) return@LaunchedEffect
+        val into = vaults.firstOrNull { it.id == vaultId && it.writable } ?: vaults.firstOrNull { it.writable }
+        if (into == null) {
+            notify("You can't add items to any of your vaults.")
+            return@LaunchedEffect
+        }
+        if (vaultId != into.id) {
+            vaultId = into.id
+            scope.launch { refreshItems() }
+        }
+        tab = Tab.Vaults
+        sheet = null
+        show(Page.Edit(null, "login", waiting.password))
     }
 
     fun listed(all: List<ItemSummary>) = all.count { it.trashed_ms == null && it.archived_ms == null }
@@ -617,6 +639,7 @@ fun Main(
                         vaults = vaults,
                         existing = page.item,
                         type = page.type,
+                        preview = page.password?.let { mapOf("password" to it) },
                         onClose = ::back,
                         onSaved = { id, target -> scope.launch { saved(id, target, page.item == null) } },
                     )

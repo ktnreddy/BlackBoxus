@@ -182,18 +182,28 @@ Pressing and holding the icon offers New password (the generator) and
 Search (the vault list, ready to type). They wait until the vaults are
 unlocked (`ui/QuickActions.kt`, `res/xml/shortcuts.xml`).
 
-## The lock tile and the one-time codes widget
+## The lock tile and the widgets
 
-Both are in `widgets/`, and offered in Settings › Widgets.
+All are in `widgets/`, and offered in Settings › Widgets.
 
 - **The lock tile** (`LockTile.kt`) in Quick Settings says Open or Locked.
   Open, a tap locks at once, also from the phone's lock screen. Locked, it
   opens a sheet that unlocks with the fingerprint or master password. With
   "Lock after" set to straight away it opens the app instead, because the
   vaults would lock again as the sheet closes.
-- **The one-time codes widget** (`CodesWidget.kt`) shows up to four logins
+- **The one-time codes widget** shows up to four logins
   by logo and name. A tap asks for the fingerprint, then shows the code in
   a sheet over the home screen, already copied.
+- **The favourites widget** shows up to five logins and cards as logos. A
+  tap asks for the fingerprint, then opens a sheet that copies the
+  username, password or card number. Starred items are ticked the first
+  time. A card only ever shows a card icon, because its name may hold its
+  number.
+- **The new password widget** is one button. It makes a password in a sheet
+  and copies it, without unlocking, since the vaults aren't touched. "Save
+  as a login" opens the app's own form with it filled in. The password is
+  handed over in memory, never in an intent, and dropped after five minutes
+  if the app isn't unlocked.
 
 The home screen draws a widget, so `FLAG_SECURE` can't hide it, and anyone
 holding the phone can read it. No password, code, username or card number
@@ -202,8 +212,8 @@ the website's name, and keeps the title only when it's the same name
 written properly ("GitHub" for github.com); `widgetName` decides, with
 tests. The names, logos and item IDs are kept outside the vault, encrypted
 with a Keystore key of their own (`WidgetStore.kt`), and deleted on signing
-out or switching account. Logins deleted or without a code are taken off
-the next time the app is left. The widget stays off Android 16's lock
+out or switching account. Items deleted or without a code are taken off
+the next time the app is left. The widgets stay off Android 16's lock
 screen (`not_keyguard`).
 
 To check on a real phone, because no test here can:
@@ -214,7 +224,9 @@ To check on a real phone, because no test here can:
    sign-in field elsewhere: autofill must ask to unlock.
 3. Add the tile. Lock from another app and from the lock screen; unlock.
 4. Add the widget, choose accounts, get a code locked and unlocked, then
-   sign out: the widget must be empty.
+   sign out: the widget must be empty. The same with favourites.
+5. Add the new password widget. While locked, make one, save it as a
+   login, unlock: the form must open with the password in it.
 
 ## Update over the Tauri app: checking on a real phone
 

@@ -153,7 +153,7 @@
                 android:name="android.service.quicksettings.TOGGLEABLE_TILE"
                 android:value="true" />
         </service>
-        <!-- The home screen widget: names and logos, never a code. -->
+        <!-- The home screen widgets: names and logos, never a secret. -->
         <receiver
             android:name=".widgets.CodesWidget"
             android:exported="false"
@@ -165,9 +165,38 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_codes" />
         </receiver>
+        <receiver
+            android:name=".widgets.FavouritesWidget"
+            android:exported="false"
+            android:label="@string/widget_favourites">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_favourites" />
+        </receiver>
+        <receiver
+            android:name=".widgets.NewPasswordWidget"
+            android:exported="false"
+            android:label="@string/widget_new_password">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_new_password" />
+        </receiver>
         <!-- What the tile and the widget open, as a sheet over the screen. -->
         <activity
             android:name=".widgets.WidgetActivity"
+            android:theme="@style/Theme.BlackBoxus.Sheet"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".widgets.NewPasswordActivity"
             android:theme="@style/Theme.BlackBoxus.Sheet"
             android:excludeFromRecents="true"
             android:taskAffinity=""
@@ -177,6 +206,17 @@
              reachable from outside: it only ever does this, after unlocking. -->
         <activity
             android:name=".widgets.WidgetSetupActivity"
+            android:theme="@style/Theme.BlackBoxus.Sheet"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".widgets.FavouritesSetupActivity"
             android:theme="@style/Theme.BlackBoxus.Sheet"
             android:excludeFromRecents="true"
             android:taskAffinity=""

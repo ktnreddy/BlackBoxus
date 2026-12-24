@@ -121,7 +121,7 @@ private fun Screens(events: kotlinx.coroutines.flow.Flow<io.github.ktnreddy.blac
     LaunchedEffect(s?.accounts) {
         if (s != null) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                io.github.ktnreddy.blackboxus.widgets.CodesWidget.reconcile(context)
+                io.github.ktnreddy.blackboxus.widgets.Widgets.reconcile(context)
             }
         }
     }

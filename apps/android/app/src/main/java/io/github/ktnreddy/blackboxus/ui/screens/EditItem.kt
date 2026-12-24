@@ -170,7 +170,7 @@ fun EditItem(
     type: String,
     onClose: () -> Unit,
     onSaved: (id: String, vault: String) -> Unit,
-    /** For previews and tests: the form's values without fetching. */
+    /** The form's values without fetching: a new password, previews, tests. */
     preview: Map<String, String>? = null,
     previewExtra: List<FieldInput> = emptyList(),
 ) {

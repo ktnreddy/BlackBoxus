@@ -65,6 +65,14 @@ import io.github.ktnreddy.blackboxus.ui.Palette
 import io.github.ktnreddy.blackboxus.ui.Sheet
 import io.github.ktnreddy.blackboxus.ui.Switch
 import io.github.ktnreddy.blackboxus.ui.Type
+import io.github.ktnreddy.blackboxus.widgets.CodesWidget
+import io.github.ktnreddy.blackboxus.widgets.DrawnWidget
+import io.github.ktnreddy.blackboxus.widgets.FavouritesSetupActivity
+import io.github.ktnreddy.blackboxus.widgets.FavouritesWidget
+import io.github.ktnreddy.blackboxus.widgets.LockTile
+import io.github.ktnreddy.blackboxus.widgets.NewPasswordWidget
+import io.github.ktnreddy.blackboxus.widgets.WidgetSetupActivity
+import io.github.ktnreddy.blackboxus.widgets.Widgets
 import kotlinx.coroutines.launch
 
 /** The pages Settings opens. */
@@ -411,7 +419,7 @@ fun SettingsTab(
                 Hair()
                 AreaRow(AppIcon.Shield, "Account", "Email, password, Emergency Kit, recovery") { area = Area.Account }
                 Hair()
-                AreaRow(AppIcon.Clock, "Widgets", "One-time codes, lock tile") { area = Area.Widgets }
+                AreaRow(AppIcon.Clock, "Widgets", "One-time codes, favourites, lock tile") { area = Area.Widgets }
                 Hair()
                 AreaRow(AppIcon.File, "Data", "Import, export, shared links") { area = Area.Data }
                 Hair()
@@ -497,10 +505,10 @@ fun SettingsTab(
             }
         }
         Area.Widgets -> PageScreen("Widgets", { area = null }, backLabel = "Settings") {
-            Group { WidgetRows(onNotice) }
+            WidgetGroups(onNotice)
             SetNote(
-                "No widget ever shows a password, code or username. The one-time codes widget keeps the website names and logos " +
-                    "of the logins you choose on this phone, encrypted, and forgets them when you sign out or switch account.",
+                "No widget ever shows a password, code, username or card number. BlackBoxus keeps the names and logos of the items " +
+                    "you choose on this phone, encrypted, and forgets them when you sign out or switch account.",
             )
         }
         Area.Autofill -> PageScreen("Autofill & passkeys", { area = null }, backLabel = "Settings") {
@@ -774,33 +782,48 @@ private fun SetNote(text: String) = Text(text, style = Type.small.copy(lineHeigh
 @Composable
 private fun Group(content: @Composable ColumnScope.() -> Unit) = BoxCard(content)
 
-/** Settings › Widgets: the home screen widget and the Quick Settings tile. */
+/** Settings › Widgets: the home screen widgets and the Quick Settings tile. */
 @Composable
-private fun ColumnScope.WidgetRows(onNotice: (String) -> Unit) {
+private fun WidgetGroups(onNotice: (String) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val manager = remember { android.appwidget.AppWidgetManager.getInstance(context) }
-    var placed by remember { mutableStateOf(false) }
+    var placed by remember { mutableStateOf(emptySet<Class<*>>()) }
+    val all = listOf(CodesWidget::class.java, FavouritesWidget::class.java, NewPasswordWidget::class.java)
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-        placed = io.github.ktnreddy.blackboxus.widgets.CodesWidget.placed(context)
+        placed = all.filter { Widgets.placed(context, it) }.toSet()
     }
-    SetRow(
-        "One-time codes",
-        if (placed) "On your home screen. Tap to add another." else "Get a code in two touches, without opening the app",
-        value = if (placed) "On" else "Add",
+
+    @Composable
+    fun widget(name: String, about: String, provider: Class<out DrawnWidget>) = SetRow(
+        name, if (provider in placed) "On your home screen. Tap to add another." else about,
+        value = if (provider in placed) "On" else "Add",
     ) {
-        val asked = manager?.isRequestPinAppWidgetSupported == true && manager.requestPinAppWidget(
-            android.content.ComponentName(context, io.github.ktnreddy.blackboxus.widgets.CodesWidget::class.java), null, null,
-        )
+        val asked = manager?.isRequestPinAppWidgetSupported == true &&
+            manager.requestPinAppWidget(android.content.ComponentName(context, provider), null, null)
         if (!asked) onNotice("Press and hold your home screen, tap Widgets, then find BlackBoxus.")
     }
-    Hair()
-    SetRow("Accounts on the widget", "Choose up to 4 logins with a one-time code") {
-        context.startActivity(android.content.Intent(context, io.github.ktnreddy.blackboxus.widgets.WidgetSetupActivity::class.java))
+
+    Group {
+        widget("One-time codes", "Get a code in two touches, without opening the app", CodesWidget::class.java)
+        Hair()
+        SetRow("Accounts on it", "Choose up to 4 logins with a one-time code") {
+            context.startActivity(android.content.Intent(context, WidgetSetupActivity::class.java))
+        }
     }
-    Hair()
-    SetRow("Lock tile", "Lock from any app, or unlock, in Quick Settings", value = "Add") {
-        val asked = io.github.ktnreddy.blackboxus.widgets.LockTile.offer(context) { added -> if (added) onNotice("The tile is in Quick Settings.") }
-        if (!asked) onNotice("Swipe down twice, tap the pencil, then drag the BlackBoxus tile up.")
+    Group {
+        widget("Favourites", "Copy a username, password or card number", FavouritesWidget::class.java)
+        Hair()
+        SetRow("Items on it", "Choose up to 5 logins and cards") {
+            context.startActivity(android.content.Intent(context, FavouritesSetupActivity::class.java))
+        }
+    }
+    Group {
+        widget("New password", "Make and copy a strong password", NewPasswordWidget::class.java)
+        Hair()
+        SetRow("Lock tile", "Lock from any app, or unlock, in Quick Settings", value = "Add") {
+            val asked = LockTile.offer(context) { added -> if (added) onNotice("The tile is in Quick Settings.") }
+            if (!asked) onNotice("Swipe down twice, tap the pencil, then drag the BlackBoxus tile up.")
+        }
     }
 }
 

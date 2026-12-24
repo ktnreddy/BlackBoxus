@@ -128,4 +128,26 @@
     <string name="widget_pick_note">Choose up to 4. Their website names and logos will show on your home screen, never a code or username.</string>
     <string name="widget_pick_none">None of your logins has a one-time code yet. Add one by editing a login.</string>
     <string name="widget_save">Save</string>
+
+    <!-- The favourites widget -->
+    <string name="widget_favourites">Favourites</string>
+    <string name="widget_favourites_about">Your most used logins and cards. Shows logos, never a password or card number.</string>
+    <string name="widget_choose_favourites">Tap to choose your favourites</string>
+    <string name="widget_open">Open %1$s</string>
+    <string name="widget_card">Card</string>
+    <string name="widget_item_gone">This item isn\'t in your vault any more. It\'s been taken off the widget.</string>
+    <string name="widget_verify_item">Open a favourite</string>
+    <string name="widget_tap_to_copy">Tap to copy</string>
+    <string name="widget_field_copied">%1$s copied. Clears %2$s.</string>
+    <string name="widget_nothing">There\'s nothing to copy in this item.</string>
+    <string name="widget_pick_items_title">Items on the widget</string>
+    <string name="widget_pick_items_note">Choose up to 5. Only their logos show on your home screen, but anyone who sees it can tell which sites you use.</string>
+    <string name="widget_pick_items_none">You have no logins or cards yet. Add one in the app first.</string>
+
+    <!-- The new password widget -->
+    <string name="widget_new_password">New password</string>
+    <string name="widget_new_password_tap">Tap to make one</string>
+    <string name="widget_new_password_about">Make a strong password and copy it, without unlocking.</string>
+    <string name="widget_not_copied">Not on the clipboard. Tap Copy.</string>
+    <string name="widget_save_login">Save as a login</string>
 </resources>

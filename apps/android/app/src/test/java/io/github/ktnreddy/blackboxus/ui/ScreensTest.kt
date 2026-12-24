@@ -112,6 +112,20 @@ class ScreensTest {
         }
     }
 
+    /** A password made from the home screen opens the form, once, filled in. */
+    @Test
+    fun passwordFromTheWidget() {
+        val synced = Synced(
+            vaults = listOf(
+                VaultSummary("v1", "Shared with me", writable = false),
+                VaultSummary("v2", "Personal", writable = true, owner = true),
+            ),
+        )
+        QuickActions.newLogin("harvest-canyon-violet-7-lantern")
+        shot("70-new-login-from-widget") { Main(locked.copy(locked = false), { _, _ -> }, preview = synced) }
+        org.junit.Assert.assertNull(QuickActions.newLogin.value)
+    }
+
     /** Lots of items, in A–Z order: letter sections and the index. */
     @Test
     fun lots() {

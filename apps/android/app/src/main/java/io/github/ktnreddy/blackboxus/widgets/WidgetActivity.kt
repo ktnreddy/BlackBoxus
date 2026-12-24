@@ -25,6 +25,7 @@ import io.github.ktnreddy.blackboxus.R
 import io.github.ktnreddy.blackboxus.core.Api
 import io.github.ktnreddy.blackboxus.core.AppStatus
 import io.github.ktnreddy.blackboxus.core.CoreException
+import io.github.ktnreddy.blackboxus.core.ItemView
 import io.github.ktnreddy.blackboxus.core.TotpCode
 import io.github.ktnreddy.blackboxus.core.errorMessage
 import io.github.ktnreddy.blackboxus.hideOverlays
@@ -37,6 +38,7 @@ import io.github.ktnreddy.blackboxus.ui.Type
 import io.github.ktnreddy.blackboxus.ui.UnlockPart
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -93,7 +95,7 @@ abstract class UnlockingSheet : FragmentActivity() {
         step = Step.Failed(message)
     }
 
-    private suspend fun begin() {
+    protected open suspend fun begin() {
         val now = if (app.started) runCatching { Api.status() }.getOrNull() else null
         when {
             now?.account == null -> fail(getString(R.string.widget_signed_out))
@@ -148,43 +150,50 @@ abstract class UnlockingSheet : FragmentActivity() {
     }
 }
 
-/** What the lock tile and the one-time codes widget open. */
+/** What the lock tile, and an item on a widget, open. */
 class WidgetActivity : UnlockingSheet() {
-    private var name by mutableStateOf("")
-    private var logo by mutableStateOf<String?>(null)
-    private var username by mutableStateOf("")
+    private var item by mutableStateOf<ItemView?>(null)
     private var code by mutableStateOf<TotpCode?>(null)
     /** The code last copied; a newer one shows a button to copy it. */
     private var copied by mutableStateOf<String?>(null)
+    /** The field last copied, by name. */
+    private var said by mutableStateOf<String?>(null)
     private var clears by mutableStateOf(30)
+    private val kind get() = if (intent.action == CODE) WidgetKind.Codes else WidgetKind.Favourites
+    private lateinit var entry: WidgetEntry
+    private var clearing: Job? = null
 
     override suspend fun opened(status: AppStatus) {
-        if (intent.action != CODE) return finish()
+        if (intent.action != CODE && intent.action != ITEM) return finish()
         val key = intent.data?.schemeSpecificPart
-        val kept = withContext(Dispatchers.IO) { WidgetStore.read(this@WidgetActivity) }
-        val entry = kept.entries.firstOrNull { it.key == key }
-        if (entry == null || kept.account != CodesWidget.activeId(status)) return gone()
+        val kept = withContext(Dispatchers.IO) { WidgetStore.read(this@WidgetActivity, kind) }
+        val found = kept.entries.firstOrNull { it.key == key }
+        if (found == null || kept.account != Widgets.activeId(status)) return gone()
+        entry = found
         // The vaults were still open: check who's holding the phone anyway,
         // since the home screen is a tap away for anyone.
         if (!unlockedHere && fingerprintOn(status) && !verify()) return finish()
-        val item = try {
+        val now = try {
             Api.getItem(entry.vault, entry.item)
         } catch (e: Exception) {
             val there = runCatching { Api.listItems(entry.vault).any { it.id == entry.item } }.getOrDefault(false)
             return if (there) fail(errorMessage(e)) else gone()
         }
-        val index = item.fields.indexOfFirst { it.kind == "totp" }
-        if (index < 0 || item.trashed_ms != null || item.archived_ms != null) return gone()
-        name = item.title
-        logo = item.logo
-        username = item.fields.firstOrNull { it.kind == "username" }?.value.orEmpty()
+        if (now.trashed_ms != null || now.archived_ms != null) return gone()
         clears = runCatching { Api.settings().clipboard_seconds }.getOrDefault(30)
+        item = now
+        if (kind == WidgetKind.Codes) showCode(now) else showFields()
+    }
+
+    private suspend fun showCode(now: ItemView) {
+        val index = now.fields.indexOfFirst { it.kind == "totp" }
+        if (index < 0) return gone()
         try {
             code = Api.totpCode(entry.vault, entry.item, index)
         } catch (e: Exception) {
             return fail(errorMessage(e))
         }
-        copy()
+        copyCode()
         show()
         while (true) {
             delay(1000)
@@ -193,15 +202,40 @@ class WidgetActivity : UnlockingSheet() {
         }
     }
 
-    private suspend fun gone() {
-        withContext(Dispatchers.IO) { CodesWidget.reconcile(applicationContext) }
-        withContext(Dispatchers.IO) { CodesWidget.draw(applicationContext) }
-        fail(getString(R.string.widget_gone))
+    private suspend fun showFields() {
+        show()
+        while (true) {
+            delay(1000)
+            if (runCatching { Api.status().locked }.getOrDefault(true)) return finish()
+        }
     }
 
-    private suspend fun copy() {
+    private suspend fun gone() {
+        withContext(Dispatchers.IO) {
+            Widgets.reconcile(applicationContext, kind)
+            Widgets.draw(applicationContext, kind)
+        }
+        fail(getString(if (kind == WidgetKind.Codes) R.string.widget_gone else R.string.widget_item_gone))
+    }
+
+    private suspend fun copyCode() {
         val now = code?.code ?: return
         runCatching { Api.copyText(now) }.onSuccess { copied = now }
+    }
+
+    private fun copyField(index: Int, name: String) {
+        lifecycleScope.launch {
+            runCatching { Api.copyField(entry.vault, entry.item, index) }
+                .onSuccess {
+                    said = name
+                    clearing?.cancel()
+                    clearing = lifecycleScope.launch {
+                        delay(clears * 1000L)
+                        said = null
+                    }
+                }
+                .onFailure { fail(errorMessage(it)) }
+        }
     }
 
     private suspend fun verify(): Boolean = suspendCancellableCoroutine { done ->
@@ -219,7 +253,7 @@ class WidgetActivity : UnlockingSheet() {
         )
         prompt.authenticate(
             BiometricPrompt.PromptInfo.Builder()
-                .setTitle(getString(R.string.widget_verify))
+                .setTitle(getString(if (kind == WidgetKind.Codes) R.string.widget_verify else R.string.widget_verify_item))
                 .setSubtitle(getString(R.string.widget_verify_sub))
                 .setNegativeButtonText(getString(R.string.widget_cancel))
                 .setAllowedAuthenticators(BIOMETRIC_STRONG)
@@ -229,21 +263,31 @@ class WidgetActivity : UnlockingSheet() {
     }
 
     @Composable
-    override fun ColumnScope.Content() = CodePart(name, username, logo, code, copied, clears) { lifecycleScope.launch { copy() } }
+    override fun ColumnScope.Content() {
+        val shown = item ?: return
+        if (kind == WidgetKind.Codes) {
+            val username = shown.fields.firstOrNull { it.kind == "username" }?.value.orEmpty()
+            CodePart(shown.title, username, shown.logo, code, copied, clears) { lifecycleScope.launch { copyCode() } }
+        } else {
+            FieldsPart(shown, said, clears, ::copyField)
+        }
+    }
 
     companion object {
         /** Unlock, and nothing more (the lock tile). */
         const val UNLOCK = "io.github.ktnreddy.blackboxus.UNLOCK"
-        /** Show and copy a code (the widget); which one is in the data. */
+        /** Show and copy a code; which one is in the data. */
         const val CODE = "io.github.ktnreddy.blackboxus.CODE"
+        /** Copy a favourite's username, password or card number. */
+        const val ITEM = "io.github.ktnreddy.blackboxus.ITEM"
     }
 }
 
 /**
- * Chooses the accounts on the widget. The home screen opens it when the
- * widget is added or changed, and Settings does too.
+ * Chooses what's on a widget. The home screen opens it when the widget is
+ * added or changed, and Settings does too.
  */
-class WidgetSetupActivity : UnlockingSheet() {
+abstract class SetupSheet(private val kind: WidgetKind) : UnlockingSheet() {
     private var choices by mutableStateOf<List<WidgetEntry>>(emptyList())
     private var titles by mutableStateOf<Map<String, String>>(emptyMap())
     private var chosen by mutableStateOf<List<String>>(emptyList())
@@ -262,22 +306,30 @@ class WidgetSetupActivity : UnlockingSheet() {
     )
 
     override suspend fun opened(status: AppStatus) {
-        account = CodesWidget.activeId(status) ?: return fail(getString(R.string.widget_signed_out))
-        val kept = withContext(Dispatchers.IO) { WidgetStore.read(this@WidgetSetupActivity) }.takeIf { it.account == account }?.entries.orEmpty()
+        account = Widgets.activeId(status) ?: return fail(getString(R.string.widget_signed_out))
+        val kept = withContext(Dispatchers.IO) { WidgetStore.read(this@SetupSheet, kind) }.takeIf { it.account == account }?.entries.orEmpty()
         try {
             val found = mutableListOf<WidgetEntry>()
             val names = HashMap<String, String>()
+            val starred = HashSet<String>()
             for (vault in Api.localVaults().vaults) {
-                for (item in Api.listItems(vault.id).filter(CodesWidget::fits)) {
+                for (item in Api.listItems(vault.id).filter { Widgets.fits(kind, it) }) {
                     val old = kept.firstOrNull { it.vault == vault.id && it.item == item.id }
-                    val entry = CodesWidget.entry(this, vault.id, item, old?.key ?: WidgetStore.newKey())
+                    val entry = Widgets.entry(this, vault.id, item, old?.key ?: WidgetStore.newKey())
                     found += entry
                     names[entry.key] = item.title
+                    if (item.favorite) starred += entry.key
                 }
             }
             titles = names
-            choices = found.sortedBy { names[it.key]?.lowercase() }
-            chosen = kept.map { it.key }.filter { k -> found.any { it.key == k } }
+            // Starred ones first, and already ticked the first time.
+            val stars = if (kind == WidgetKind.Favourites) starred else emptySet()
+            choices = found.sortedWith(compareBy({ it.key !in stars }, { names[it.key]?.lowercase() }))
+            chosen = if (kept.isEmpty()) {
+                choices.map { it.key }.filter { it in stars }.take(kind.most)
+            } else {
+                kept.map { it.key }.filter { k -> found.any { it.key == k } }
+            }
             show()
         } catch (e: Exception) {
             fail(errorMessage(e))
@@ -289,7 +341,7 @@ class WidgetSetupActivity : UnlockingSheet() {
         saving = true
         lifecycleScope.launch {
             val picked = chosen.mapNotNull { k -> choices.firstOrNull { it.key == k } }
-            withContext(Dispatchers.IO) { runCatching { CodesWidget.save(applicationContext, account, picked) } }
+            withContext(Dispatchers.IO) { runCatching { Widgets.save(applicationContext, kind, account, picked) } }
                 .onSuccess {
                     setResult(Activity.RESULT_OK, answer())
                     finish()
@@ -303,9 +355,15 @@ class WidgetSetupActivity : UnlockingSheet() {
 
     @Composable
     override fun ColumnScope.Content() = PickPart(
-        choices, titles, chosen, saving,
-        onToggle = { k -> chosen = if (k in chosen) chosen - k else if (chosen.size < WidgetStore.MOST) chosen + k else chosen },
+        kind, choices, titles, chosen, saving,
+        onToggle = { k -> chosen = if (k in chosen) chosen - k else if (chosen.size < kind.most) chosen + k else chosen },
         onSave = ::save,
         onClose = ::finish,
     )
 }
+
+/** The accounts on the one-time codes widget. */
+class WidgetSetupActivity : SetupSheet(WidgetKind.Codes)
+
+/** The items on the favourites widget. */
+class FavouritesSetupActivity : SetupSheet(WidgetKind.Favourites)

@@ -5,7 +5,7 @@ import io.crates.keyring.Keyring
 import io.github.ktnreddy.blackboxus.core.AndroidPlatform
 import io.github.ktnreddy.blackboxus.core.Away
 import io.github.ktnreddy.blackboxus.core.Core
-import io.github.ktnreddy.blackboxus.widgets.CodesWidget
+import io.github.ktnreddy.blackboxus.widgets.Widgets
 
 /** Starts the shared Rust code once per process, before any screen. */
 class BlackBoxusApp : Application() {
@@ -28,7 +28,7 @@ class BlackBoxusApp : Application() {
         Core.started = started
         if (started) {
             registerActivityLifecycleCallbacks(
-                Away(this).apply { beforeLeaving = { CodesWidget.reconcile(this@BlackBoxusApp) } },
+                Away(this).apply { beforeLeaving = { Widgets.reconcile(this@BlackBoxusApp) } },
             )
         }
     }

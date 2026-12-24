@@ -15,6 +15,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -24,10 +28,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.ktnreddy.blackboxus.R
+import io.github.ktnreddy.blackboxus.core.Generated
+import io.github.ktnreddy.blackboxus.core.ItemView
 import io.github.ktnreddy.blackboxus.core.TotpCode
 import io.github.ktnreddy.blackboxus.ui.AppIcon
 import io.github.ktnreddy.blackboxus.ui.AppIconView
@@ -35,11 +42,15 @@ import io.github.ktnreddy.blackboxus.ui.BigButton
 import io.github.ktnreddy.blackboxus.ui.ButtonKind
 import io.github.ktnreddy.blackboxus.ui.Checkbox
 import io.github.ktnreddy.blackboxus.ui.CopyButton
+import io.github.ktnreddy.blackboxus.ui.Field
 import io.github.ktnreddy.blackboxus.ui.Gap
 import io.github.ktnreddy.blackboxus.ui.LetterBadge
 import io.github.ktnreddy.blackboxus.ui.Palette
 import io.github.ktnreddy.blackboxus.ui.Type
+import io.github.ktnreddy.blackboxus.ui.colouredSecret
 import io.github.ktnreddy.blackboxus.ui.screens.CodeDial
+import io.github.ktnreddy.blackboxus.ui.screens.Segments
+import io.github.ktnreddy.blackboxus.ui.screens.WideButton
 import io.github.ktnreddy.blackboxus.ui.screens.clipboardLabel
 
 /** The code, already copied, with the safe dial beside it. */
@@ -53,13 +64,7 @@ internal fun ColumnScope.CodePart(
     clears: Int,
     onCopy: () -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        LetterBadge(name, logo = logo)
-        Column(Modifier.weight(1f)) {
-            Text(name, style = Type.rowMain.copy(fontSize = 18.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (username.isNotEmpty()) Text(username, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
+    Who(name, username, logo)
     Gap(4.dp)
     val shape = RoundedCornerShape(20.dp)
     Row(
@@ -76,22 +81,120 @@ internal fun ColumnScope.CodePart(
         CopyButton("Copy one-time code", onCopy, enabled = code != null)
     }
     val current = copied != null && copied == code?.code
+    Said(if (current) stringResource(R.string.widget_copied, clipboardLabel(clears).lowercase()) else stringResource(R.string.widget_copy_again), current)
+}
+
+/** Whose sheet it is: the logo, the title and a second line. */
+@Composable
+private fun Who(name: String, second: String, logo: String?, icon: AppIcon? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        LetterBadge(name, icon = icon, logo = logo)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = Type.rowMain.copy(fontSize = 18.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (second.isNotEmpty()) Text(second, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** What just happened, under the rows; read out by a screen reader. */
+@Composable
+private fun Said(text: String, done: Boolean) {
     Row(
         Modifier.padding(horizontal = 4.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        AppIconView(if (current) AppIcon.Check else AppIcon.Copy, size = 18.dp, tint = Palette.accent)
-        Text(
-            if (current) stringResource(R.string.widget_copied, clipboardLabel(clears).lowercase()) else stringResource(R.string.widget_copy_again),
-            style = Type.note,
-        )
+        AppIconView(if (done) AppIcon.Check else AppIcon.Copy, size = 18.dp, tint = Palette.accent)
+        Text(text, style = Type.note)
     }
 }
 
-/** The logins with a one-time code, to choose the widget's four from. */
+/** What a favourite offers to copy, by field kind, in this order. */
+private val COPIED = listOf(
+    "username" to "Username", "password" to "Password",
+    "card_number" to "Card number", "card_expiry" to "Expiry date", "card_code" to "Security code",
+)
+
+/** A favourite's fields with copy buttons. Hidden ones stay hidden. */
+@Composable
+internal fun ColumnScope.FieldsPart(item: ItemView, said: String?, clears: Int, onCopy: (index: Int, name: String) -> Unit) {
+    val card = item.type == "card"
+    Who(item.title, if (card) "Card" else "Login", item.logo, if (card) AppIcon.Card else null)
+    Gap(4.dp)
+    val rows = COPIED.mapNotNull { (kind, name) ->
+        val index = item.fields.indexOfFirst { it.kind == kind }
+        item.fields.getOrNull(index)?.takeIf { it.concealed || !it.value.isNullOrEmpty() }?.let { Triple(index, name, it) }
+    }
+    if (rows.isEmpty()) {
+        Text(stringResource(R.string.widget_nothing), style = Type.note)
+        Gap(8.dp)
+        return
+    }
+    val shape = RoundedCornerShape(20.dp)
+    for ((index, name, field) in rows) {
+        Row(
+            Modifier.fillMaxWidth().clip(shape).background(Palette.bg).border(1.dp, Palette.line, shape)
+                .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(name, style = Type.small)
+                Text(if (field.concealed) "••••••••" else field.value.orEmpty(), style = Type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            CopyButton("Copy ${name.lowercase()}", { onCopy(index, name) })
+        }
+    }
+    Said(
+        if (said == null) stringResource(R.string.widget_tap_to_copy) else stringResource(R.string.widget_field_copied, said, clipboardLabel(clears).lowercase()),
+        said != null,
+    )
+}
+
+/** A new password, already copied, with a way to keep it. */
+@Composable
+internal fun ColumnScope.NewPasswordPart(
+    made: Generated?,
+    kind: String,
+    copied: Boolean,
+    clears: Int,
+    canSave: Boolean,
+    onKind: (String) -> Unit,
+    onNew: () -> Unit,
+    onCopy: () -> Unit,
+    onSave: () -> Unit,
+) {
+    Text(stringResource(R.string.widget_new_password), style = Type.rowMain.copy(fontSize = 18.sp))
+    Segments(listOf("passphrase" to "Passphrase", "random" to "Random"), kind, onKind)
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(Palette.bg).border(1.dp, Palette.line, shape).padding(horizontal = 18.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        val pw = made?.password.orEmpty()
+        // Breaks between the words of a passphrase, not inside them.
+        val shown = if (kind == "passphrase") androidx.compose.ui.text.AnnotatedString(pw.replace("-", "-\u200B")) else colouredSecret(pw)
+        Text(shown, style = Type.mono(20), modifier = Modifier.heightIn(min = 56.dp).fillMaxWidth())
+        Text(
+            made?.let { "${it.label} · ${if (kind == "passphrase") "4 words" else "${NewPasswordActivity.LENGTH} characters"}" }.orEmpty(),
+            style = Type.small,
+        )
+    }
+    Said(
+        if (copied) stringResource(R.string.widget_copied, clipboardLabel(clears).lowercase()) else stringResource(R.string.widget_not_copied),
+        copied,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        WideButton("New one", AppIcon.Refresh, accent = false, modifier = Modifier.weight(1f), onClick = onNew)
+        WideButton("Copy", AppIcon.Copy, accent = !canSave, modifier = Modifier.weight(1f), enabled = made != null, onClick = onCopy)
+    }
+    if (canSave) BigButton(stringResource(R.string.widget_save_login), onSave, Modifier.fillMaxWidth(), enabled = made != null)
+}
+
+/** What can be on a widget, to choose from; it says how each will show. */
 @Composable
 internal fun ColumnScope.PickPart(
+    kind: WidgetKind,
     choices: List<WidgetEntry>,
     titles: Map<String, String>,
     chosen: List<String>,
@@ -100,18 +203,24 @@ internal fun ColumnScope.PickPart(
     onSave: () -> Unit,
     onClose: () -> Unit,
 ) {
-    Text(stringResource(R.string.widget_pick_title), style = Type.rowMain.copy(fontSize = 18.sp))
+    Text(stringResource(if (kind == WidgetKind.Codes) R.string.widget_pick_title else R.string.widget_pick_items_title), style = Type.rowMain.copy(fontSize = 18.sp))
     if (choices.isEmpty()) {
-        Text(stringResource(R.string.widget_pick_none), style = Type.note)
+        Text(stringResource(if (kind == WidgetKind.Codes) R.string.widget_pick_none else R.string.widget_pick_items_none), style = Type.note)
         Gap(6.dp)
         BigButton(stringResource(R.string.passkeys_close), onClose, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost)
         return
     }
-    Text(stringResource(R.string.widget_pick_note), style = Type.note)
+    Text(stringResource(if (kind == WidgetKind.Codes) R.string.widget_pick_note else R.string.widget_pick_items_note), style = Type.note)
+    var query by remember { mutableStateOf("") }
+    if (choices.size > 8) {
+        Field(query, { query = it }, Modifier.fillMaxWidth(), placeholder = "Search ${choices.size} items", imeAction = ImeAction.Done)
+    }
+    val words = query.trim()
+    val shown = if (words.isEmpty()) choices else choices.filter { titles[it.key].orEmpty().contains(words, true) || it.name.contains(words, true) }
     LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 380.dp)) {
-        items(choices, key = { it.key }) { e ->
+        items(shown, key = { it.key }) { e ->
             val on = e.key in chosen
-            val able = on || chosen.size < WidgetStore.MOST
+            val able = on || chosen.size < kind.most
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                     .clickable(enabled = able && !busy, role = Role.Checkbox) { onToggle(e.key) }
@@ -119,10 +228,16 @@ internal fun ColumnScope.PickPart(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                LetterBadge(titles[e.key] ?: e.name, logo = e.logo)
+                LetterBadge(titles[e.key] ?: e.name, icon = if (e.card) AppIcon.Card else null, logo = e.logo)
                 Column(Modifier.weight(1f)) {
                     Text(titles[e.key] ?: e.name, style = Type.rowMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Shows as ${e.name}", style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        when {
+                            kind == WidgetKind.Codes -> "Shows as ${e.name}"
+                            e.card -> "Shows a card icon"
+                            e.logo != null -> "Shows its logo"
+                            else -> "Shows the letter ${e.name.take(1).uppercase()}"
+                        }, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Checkbox(on, { if (able && !busy) onToggle(e.key) })
             }

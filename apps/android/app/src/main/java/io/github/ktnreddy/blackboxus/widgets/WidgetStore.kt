@@ -22,47 +22,54 @@ data class WidgetEntry(
     val item: String,
     val name: String,
     val logo: String? = null,
+    /** A card: shown as one, whatever it's called. */
+    val card: Boolean = false,
 )
+
+/** The widgets that show chosen items; each keeps a list of its own. */
+enum class WidgetKind(val file: String, val most: Int) {
+    Codes("widget", 4),
+    Favourites("widget-favourites", 5),
+}
 
 /** The accounts on the widget, and whose they are. */
 @Serializable
 data class WidgetEntries(val account: String = "", val entries: List<WidgetEntry> = emptyList())
 
 /**
- * What the widget needs while the vaults are locked: names, logos and item
- * IDs of the logins chosen for it. Never a code, its secret, a password or
- * a username. It's encrypted with a Keystore key of its own, isn't backed
+ * What a widget needs while the vaults are locked: names, logos and item
+ * IDs of the items chosen for it. Never a code, its secret, a password, a
+ * username or a card number. It's encrypted with a Keystore key of its own, isn't backed
  * up, and is deleted on signing out or switching to another account.
  */
 object WidgetStore {
-    const val MOST = 4
     private const val ALIAS = "blackboxus-widget"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val IV_BYTES = 12
 
-    private fun file(context: Context) = File(context.noBackupFilesDir, "widget")
+    private fun file(context: Context, kind: WidgetKind) = File(context.noBackupFilesDir, kind.file)
 
     @Synchronized
-    fun read(context: Context): WidgetEntries = runCatching {
-        val sealed = file(context).readBytes()
+    fun read(context: Context, kind: WidgetKind): WidgetEntries = runCatching {
+        val sealed = file(context, kind).readBytes()
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV_BYTES))
         Json.decodeFromString<WidgetEntries>(String(cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES), Charsets.UTF_8))
     }.getOrDefault(WidgetEntries())
 
     @Synchronized
-    fun write(context: Context, entries: WidgetEntries) {
+    fun write(context: Context, kind: WidgetKind, entries: WidgetEntries) {
         if (entries.entries.isEmpty()) {
-            file(context).delete()
+            file(context, kind).delete()
             return
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val data = cipher.doFinal(Json.encodeToString(entries).toByteArray(Charsets.UTF_8))
         // Whole or not at all: written beside the old one, then swapped in.
-        val next = File(context.noBackupFilesDir, "widget.new")
+        val next = File(context.noBackupFilesDir, "${kind.file}.new")
         next.writeBytes(cipher.iv + data)
-        if (!next.renameTo(file(context))) next.delete()
+        if (!next.renameTo(file(context, kind))) next.delete()
     }
 
     fun newKey(): String = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
