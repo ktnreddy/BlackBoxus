@@ -2689,7 +2689,7 @@ pub fn sync_vaults(host: &impl Host) -> Result<Synced, AppError> {
                 .filter(|c| c.stage == "requested")
         }
     };
-    state.set_offline(offline);
+    state.set_offline_in(id, offline);
     state.read_session(|s| {
         // Locked meanwhile, and perhaps unlocked again: the synced copy
         // belongs to a session that has ended.
@@ -2779,6 +2779,8 @@ pub fn sign_out(state: &AppState) -> Result<AppStatus, AppError> {
             .device
             .disable(&vault_core::AccountId::from_bytes(account))?;
     }
+    // A sync still running would write its copies back after they're gone.
+    let _gate = state.sync_gate();
     state.storage.remove_account(&record)?;
     state.forget_account();
     Ok(state.status())

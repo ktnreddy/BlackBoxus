@@ -142,6 +142,12 @@ impl Bridge {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Drops the logins waiting to be saved. They were typed while one
+    /// account was in use, and mustn't end up in another's vault.
+    pub(crate) fn forget_offers(&self) {
+        self.offers().clear();
+    }
+
     /// The save offers still waiting, with expired ones dropped.
     fn offers(&self) -> MutexGuard<'_, Vec<Offer>> {
         let mut offers = self

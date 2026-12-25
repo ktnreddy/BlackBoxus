@@ -185,6 +185,11 @@ async fn cleanup(db: &D1Database, now: u64) -> Result<(), ApiError> {
             ],
         )?,
         stmt(db, "DELETE FROM links WHERE expires_ms <= ?1", &[num(now)])?,
+        stmt(
+            db,
+            "DELETE FROM key_challenges WHERE at_ms <= ?1",
+            &[num(now.saturating_sub(security_key::CHALLENGE_MS))],
+        )?,
         // Attached files whose upload didn't finish within a day.
         stmt(
             db,
@@ -316,7 +321,7 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
             Ok("{}".into())
         }
         Route::RecoveryStart => recovery_start_handler(req, &db, &ip, now).await,
-        Route::RecoveryFinish => recovery_finish_handler(req, &db, &ip, now).await,
+        Route::RecoveryFinish => recovery_finish_handler(req, &db, env, &ip, now).await,
         Route::Password => password_change(req, &db, api, env, now).await,
         Route::Email => email_change(req, &db, api, env, now).await,
         Route::TwoStepCode => two_step_code(req, &db, api, now).await,
@@ -697,13 +702,24 @@ async fn two_step_code(req: &mut Request, db: &D1Database, api: &Api, now: u64) 
         max: server_core::two_step::MAX_TRIES,
         window_ms: TWO_STEP_WAIT_MS,
     };
-    check_under(
+    // Counted before the code is looked at, and given back if it was right,
+    // so many sent at once can't all be tried.
+    limit(
         db,
         &http::TWO_STEP_FAILURES,
         session.account_id.as_bytes(),
         now,
     )
     .await?;
+    if limit(db, &tries, &session.token_hash, now).await.is_err() {
+        exec(
+            db,
+            "DELETE FROM sessions WHERE token_hash = ?1",
+            &[text(&token)],
+        )
+        .await?;
+        return Err(UNAUTHENTICATED);
+    }
     let state = two_step_row(db, &account).await?;
     let secret = state
         .two_step
@@ -733,13 +749,15 @@ async fn two_step_code(req: &mut Request, db: &D1Database, api: &Api, now: u64) 
     } else if let Some(secret) = secret {
         match server_core::two_step::check_code(&secret, &code, now / 1000, state.two_step_last) {
             Some(step) => {
-                exec(
+                // Only if no other sign-in used it a moment ago.
+                let used: Option<CountOnly> = first(
                     db,
-                    "UPDATE accounts SET two_step_last = ?2 WHERE account_id = ?1",
+                    "UPDATE accounts SET two_step_last = ?2 WHERE account_id = ?1 \
+                     AND (two_step_last IS NULL OR two_step_last < ?2) RETURNING 1 AS n",
                     &[text(&account), num(step)],
                 )
                 .await?;
-                true
+                used.is_some()
             }
             None => false,
         }
@@ -748,24 +766,16 @@ async fn two_step_code(req: &mut Request, db: &D1Database, api: &Api, now: u64) 
     };
     if !accepted {
         log_sign_in(db, &account, &row.device, 3, now).await;
-        let _ = limit(
-            db,
-            &http::TWO_STEP_FAILURES,
-            session.account_id.as_bytes(),
-            now,
-        )
-        .await;
-        if limit(db, &tries, &session.token_hash, now).await.is_err() {
-            let _ = exec(
-                db,
-                "DELETE FROM sessions WHERE token_hash = ?1",
-                &[text(&token)],
-            )
-            .await;
-            return Err(UNAUTHENTICATED);
-        }
         return Err(ApiError::WrongCode);
     }
+    exec(
+        db,
+        "UPDATE limits SET count = count - 1 WHERE key = ?1 AND count > 0",
+        &[text(
+            &http::TWO_STEP_FAILURES.key(session.account_id.as_bytes()),
+        )],
+    )
+    .await?;
     exec(
         db,
         "UPDATE sessions SET two_step_pending = 0 WHERE token_hash = ?1",
@@ -936,13 +946,20 @@ async fn key_answered(
     else {
         return Ok(false);
     };
-    exec(
+    // Unchanged since it was read, so its count can't be used twice.
+    let counted: Option<CountOnly> = first(
         db,
-        "UPDATE security_keys SET uses = ?3 WHERE account_id = ?1 AND key_id = ?2",
-        &[text(account), text(&key.key_id), num(u64::from(uses))],
+        "UPDATE security_keys SET uses = ?3 WHERE account_id = ?1 AND key_id = ?2 \
+         AND uses = ?4 RETURNING 1 AS n",
+        &[
+            text(account),
+            text(&key.key_id),
+            num(u64::from(uses)),
+            num(u64::from(key.uses)),
+        ],
     )
     .await?;
-    Ok(true)
+    Ok(counted.is_some())
 }
 
 /// `POST /v1/two-step/keys/start`: a challenge for adding a security key,
@@ -1449,7 +1466,13 @@ async fn recovery_start_handler(req: &mut Request, db: &D1Database, ip: &str, no
     })
 }
 
-async fn recovery_finish_handler(req: &mut Request, db: &D1Database, ip: &str, now: u64) -> Answer {
+async fn recovery_finish_handler(
+    req: &mut Request,
+    db: &D1Database,
+    env: &Env,
+    ip: &str,
+    now: u64,
+) -> Answer {
     let r: RecoveryFinishRequest = body(req).await?;
     let found = recovery_for(db, &r.email, ip, now).await?;
     let upload = unb64(&r.upload, MAX_OPAQUE_BYTES)?;
@@ -1511,6 +1534,7 @@ async fn recovery_finish_handler(req: &mut Request, db: &D1Database, ip: &str, n
         )?,
     ];
     db.batch(statements).await.map_err(storage)?;
+    crate::notify::close(env, &record.account_id, crate::notify::Close::All).await;
     Ok("{}".into())
 }
 
@@ -1778,12 +1802,21 @@ async fn emergency_request(
         .ok_or(ApiError::Core(CoreError::NotAllowed))?;
     let mut grant = row.grant()?;
     grant.request(&session.account_id, now)?;
-    exec(
+    // The grant that was checked, not one the owner replaced it with.
+    let asked: Option<CountOnly> = first(
         db,
-        "UPDATE emergency SET state = 1, requested_ms = ?2 WHERE owner_id = ?1 AND state = 0",
-        &[text(&b64(owner.as_bytes())), num(now)],
+        "UPDATE emergency SET state = 1, requested_ms = ?2 \
+         WHERE owner_id = ?1 AND state = 0 AND grant_data = ?3 RETURNING 1 AS n",
+        &[
+            text(&b64(owner.as_bytes())),
+            num(now),
+            text(&row.grant_data),
+        ],
     )
     .await?;
+    if asked.is_none() {
+        return Err(ApiError::Core(CoreError::Conflict));
+    }
     json(&EmergencyRequestResponse {
         release_at_ms: grant.release_at_ms().ok_or(ApiError::Storage)?,
     })
@@ -1830,25 +1863,38 @@ async fn emergency_release(
     let (token, emergency) = emergency_session(owner, now)?;
     let token = Zeroizing::new(token);
     let owner_text = text(&b64(owner.as_bytes()));
+    // Only while the grant is as it was checked: an owner who turned the
+    // request down or chose someone else a moment ago gave no access.
+    let grant_text = text(&row.grant_data);
     let statements = vec![
         stmt(
             db,
-            "UPDATE emergency SET state = 2 WHERE owner_id = ?1",
-            core::slice::from_ref(&owner_text),
+            "UPDATE emergency SET state = 2 \
+             WHERE owner_id = ?1 AND grant_data = ?2 AND state != 0",
+            &[owner_text.clone(), grant_text.clone()],
         )?,
         stmt(
             db,
             "INSERT INTO sessions (token_hash, account_id, created_ms, last_used_ms, read_only) \
-             VALUES (?1, ?2, ?3, ?4, 1)",
+             SELECT ?1, ?2, ?3, ?4, 1 WHERE EXISTS (SELECT 1 FROM emergency \
+             WHERE owner_id = ?2 AND grant_data = ?5 AND state = 2)",
             &[
                 text(&b64(&emergency.token_hash)),
                 owner_text.clone(),
                 num(emergency.created_ms),
                 num(emergency.last_used_ms),
+                grant_text,
             ],
         )?,
     ];
-    db.batch(statements).await.map_err(storage)?;
+    let results = db.batch(statements).await.map_err(storage)?;
+    let given = results
+        .last()
+        .and_then(|r| r.meta().ok().flatten())
+        .and_then(|m| m.changes);
+    if given != Some(1) {
+        return Err(ApiError::Core(CoreError::NotAllowed));
+    }
     json(&EmergencyReleaseResponse {
         grant: b64(&grant_bytes),
         wrapped_key_set: row.wrapped_key_set,
@@ -2801,16 +2847,8 @@ async fn account_delete(
             "DELETE FROM known_devices WHERE account_id = ?1",
             core::slice::from_ref(&text(&me)),
         )?,
-        stmt(
-            db,
-            "DELETE FROM two_step_backup WHERE account_id = ?1",
-            core::slice::from_ref(&text(&me)),
-        )?,
-        stmt(
-            db,
-            "DELETE FROM security_keys WHERE account_id = ?1",
-            core::slice::from_ref(&text(&me)),
-        )?,
+        // Backup codes and security keys stay until the account goes:
+        // signing in to keep it may need them.
         stmt(
             db,
             "DELETE FROM key_challenges WHERE account_id = ?1",
@@ -3456,7 +3494,16 @@ async fn authenticate(
     // An emergency session can only read the owner's vaults and keys.
     if session.read_only {
         let path = req.path();
-        let reading = req.method() == worker::Method::Get && !path.starts_with("/v1/emergency");
+        // Not who else signs in and where, or what the owner shares.
+        let private = [
+            "/v1/emergency",
+            "/v1/sessions",
+            "/v1/sign-ins",
+            "/v1/two-step",
+            "/v1/links",
+        ];
+        let reading =
+            req.method() == worker::Method::Get && !private.iter().any(|p| path.starts_with(p));
         // A batch runs only reads, each checked again on its own.
         if !reading && path != "/v1/logout" && path != "/v1/batch" {
             return Err(ApiError::Core(CoreError::NotAllowed));

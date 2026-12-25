@@ -58,7 +58,7 @@ The server MUST apply at least these limits, per window of 15 minutes:
 |---|---|
 | `prelogin` and `login/start` | 10 each per email address (each sign-in counts once against each), 100 together per client IP address |
 | `login/finish` failures | 5 per email address; then the address is locked for 15 minutes |
-| `login/two-step` failures | 5 per sign-in, which then ends; 10 per account in 15 minutes, after which codes are refused until the window ends |
+| `login/two-step` failures | 5 per sign-in, which then ends; 10 per account in 15 minutes, after which codes are refused until the window ends. Each try MUST be counted before it is checked, and given back to the account if it was right, so that many sent at once cannot all be tried |
 | `recovery/start` and `recovery/finish` | 5 together per email address per hour, and the per-IP limit of `login/start`. A successful `recovery/finish` lifts any lock from failed logins. |
 | `enrolment` downloads | 240 per client IP address in 15 minutes (a new device asks every few seconds while its code is shown) |
 | `links/{id}/open` | 60 per client IP address |
@@ -128,7 +128,7 @@ Limits per email address apply equally to addresses without an account, so they 
 | `GET /v1/emergency` | → `{granted, received: [...]}`, each `{owner_id, contact_id, wait_days, state, requested_ms, release_at_ms}` | The grant this account made, and grants naming it as the contact. Clients read it on every sync (11.6). |
 | `POST /v1/emergency/{owner_id}/request` | → `{release_at_ms}` | This account is the grant's contact and it is idle. |
 | `POST /v1/emergency/{contact_id}/deny` | → `{}` | This account is the grant's owner, `contact_id` is its contact, and a request is pending. |
-| `GET /v1/emergency/{owner_id}` | → `{grant, wrapped_key_set, session_token}` | This account is the contact, and the waiting period has passed (`too_early` before). Marks the grant released and issues a read-only session for the owner's account, valid for at most a day (11.5). |
+| `GET /v1/emergency/{owner_id}` | → `{grant, wrapped_key_set, session_token}` | This account is the contact, and the waiting period has passed (`too_early` before). Marks the grant released and issues a read-only session for the owner's account, valid for at most a day (11.5). That session reads vaults and keys only: not the owner's `sessions`, `sign-ins`, `two-step` or `links` (`not_allowed`). Asking and releasing MUST apply only to the grant that was checked, in the same statement, so a denial or a new grant sent at the same moment wins. |
 | `POST /v1/links` | `{id, sealed, expires_ms, max_views}` → `{}` | Stores a share link (section 6.10). `sealed` is at most 32 KiB plus 28 bytes; `expires_ms` within 30 days; `max_views` 1 to 100; at most 100 live links per account. `conflict` for an ID already used or too many links. |
 | `GET /v1/links` | → `{links: [{id, created_ms, expires_ms, views, max_views}, ...]}` | The account's live links, newest first, without their contents. |
 | `DELETE /v1/links/{id}` | → `{}` | Stops one of the account's links. `not_found` if it isn't one. |
@@ -204,7 +204,7 @@ An account is deleted 7 days after it asks, so that a mistake, or someone else a
 
 1. The client syncs, then checks the vaults it is in. If it is the only owner of a vault someone else is also in, it stops: the user makes another member an owner, or removes the others, first. A shared vault is never deleted with the account, and never left without an owner.
 2. It signs in again for a fresh session (12.4), leaves every other shared vault with a log entry it signs (Section 8), and sends `POST /v1/account/delete`. The server refuses if any vault is still shared.
-3. The server ends every session and enrolment of the account, and its devices forget it. Until the date, the account is otherwise kept as it was.
+3. The server ends every session and enrolment of the account, and its devices forget it. Until the date, the account is otherwise kept as it was, with its backup codes and security keys: signing in to keep it may need one.
 4. While it waits, its key lookups answer `deleted: true`, so no one can share a vault with it; its trusted contact cannot ask for or get access to it (11.4); and it cannot be registered again.
 5. Signing in with its password before the date cancels the deletion, and the client says so. Recovering it with its recovery key (11.3) and then signing in does too.
 6. On the date, the server's daily job deletes its vaults, items, files, logs, shares, recovery and emergency records, links, sessions and pending logins. The email address, salt, KDF parameters, OPAQUE record and wrapped key set are erased, so nothing can sign in to it or unlock it, and the address can be registered again as a new account.

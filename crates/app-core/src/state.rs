@@ -360,6 +360,15 @@ impl AppState {
         self.inner().offline = offline;
     }
 
+    /// The same, unless the session that synced has ended: another one, of
+    /// another account perhaps, may have begun.
+    pub fn set_offline_in(&self, session: u64, offline: bool) {
+        let mut inner = self.inner();
+        if inner.session.as_ref().is_some_and(|s| s.id == session) {
+            inner.offline = offline;
+        }
+    }
+
     /// Whether the last sync failed to reach the server.
     pub fn is_offline(&self) -> bool {
         self.inner().offline

@@ -185,10 +185,11 @@ async fn post(env: &Env, account: &AccountId, path: &str, body: String) -> Resul
     let mut init = RequestInit::new();
     init.with_method(Method::Post).with_body(Some(body.into()));
     let req = Request::new_with_init(&format!("https://notifier{path}"), &init)?;
-    stub(env, account)?
-        .fetch_with_request(req)
-        .await
-        .map(|_| ())
+    let answer = stub(env, account)?.fetch_with_request(req).await?;
+    if answer.status_code() >= 400 {
+        return Err(worker::Error::RustError("notifier refused".into()));
+    }
+    Ok(())
 }
 
 /// Hands an authenticated WebSocket upgrade to the account's object.
@@ -239,6 +240,8 @@ pub enum Close<'a> {
     AllBut(&'a str),
     /// Those of emergency sessions.
     ReadOnly,
+    /// Every one.
+    All,
 }
 
 /// Closes some of an account's connections. Best effort, since every
@@ -253,6 +256,11 @@ pub async fn close(env: &Env, account: &AccountId, which: Close<'_>) {
         Close::AllBut(tag) => CloseRequest {
             only: None,
             keep: Some(tag.to_owned()),
+            read_only: false,
+        },
+        Close::All => CloseRequest {
+            only: None,
+            keep: None,
             read_only: false,
         },
         Close::ReadOnly => CloseRequest {
