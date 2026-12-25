@@ -65,9 +65,12 @@ The recipient:
 3. Fetches the sender's public key bundle, verified through key transparency (Section 9), and MUST check that the sender account ID and key-set version in the header match it.
 4. MUST verify the sender's hybrid signature over `body` **before** decrypting anything.
 5. Decapsulates `enc` with its X-Wing secret key, derives `wrap_key`, and decrypts `sealed`.
-6. MUST check the vault's revision log (Section 8) to confirm that the sender was allowed to add it to the vault, and with which role.
+6. MUST verify the vault's revision log (Section 8) and check in it that the recipient is a member, and that the sender was an owner while the vault key had the share's version. A share that fails this MUST NOT be stored.
+7. MUST NOT replace a vault key it already holds for that version.
 
 Step 4 stops a malicious server from slipping a key for a vault it controls into a user's account: without the signature, a user could be tricked into saving new passwords into a vault the attacker can read.
+
+Steps 6 and 7 stop the same trick with a valid signature: anyone can register an account, and without them a malicious server could pass on that account's share for a vault it was never part of, replacing the key of the user's own vault.
 
 ## 7.6 Removing members and replacing keys
 
@@ -77,6 +80,8 @@ When a member is removed, or a vault key may have been exposed, a member with th
 2. wraps it for themselves (7.3) and shares it with every remaining member (7.4);
 3. records the change in the revision log (Section 8);
 4. encrypts all new revisions with the new key, and SHOULD re-encrypt existing items with it.
+
+The client sends the log entry first, then the shares, and its own wrapped copy last. If it is cut off in between, its next sync finds that the log's current key was made by this account but that it holds no copy, and replaces the key again with the next version.
 
 A removed member may still have copies of the old key and of items they could read while they were a member. No system can take that back. Users SHOULD change any password a removed member could have seen.
 

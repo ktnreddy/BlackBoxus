@@ -337,6 +337,14 @@ impl PublicKeyBundle {
     ///
     /// Returns [`Error::MalformedMessage`] or [`Error::InvalidSignature`].
     pub fn verify_signed(signed: &[u8]) -> Result<Self> {
+        let (parsed, bundle, signature) = Self::parse_signed(signed)?;
+        parsed.identity.verify(LABEL_BUNDLE, bundle, &signature)?;
+        Ok(parsed)
+    }
+
+    /// Parses a signed bundle without verifying it: the bundle, the signed
+    /// part and the signature.
+    pub(crate) fn parse_signed(signed: &[u8]) -> Result<(Self, &[u8], HybridSignature)> {
         if signed.len() != SIGNED_PUBLIC_BUNDLE_LEN {
             return Err(Error::MalformedMessage);
         }
@@ -359,12 +367,7 @@ impl PublicKeyBundle {
             ),
             identity: IdentityPublicKey::from_bytes(identity)?,
         };
-        parsed.identity.verify(
-            LABEL_BUNDLE,
-            bundle,
-            &HybridSignature::from_bytes(signature)?,
-        )?;
-        Ok(parsed)
+        Ok((parsed, bundle, HybridSignature::from_bytes(signature)?))
     }
 }
 

@@ -13,6 +13,7 @@ final class VaultStore: ObservableObject {
     @Published var syncing = false
     @Published var offline = false
     @Published var unknownKeys = false
+    @Published var unchecked = 0
     @Published var emergencyRequest: GrantView?
     @Published var waiting = 0
     @Published var conflicts = 0
@@ -33,7 +34,7 @@ final class VaultStore: ObservableObject {
     /// own "Personal", else the first in the list (its own ones come first).
     static func startVault(_ vaults: [VaultSummary]) -> String? {
         let last = UserDefaults.standard.string(forKey: lastVaultKey)
-        let start = vaults.first { $0.id == last } ?? vaults.first { $0.owner && $0.name == "Personal" }
+        let start = vaults.first { $0.id == last } ?? vaults.first { $0.mine && $0.name == "Personal" }
         return (start ?? vaults.first)?.id
     }
 
@@ -194,6 +195,7 @@ final class VaultStore: ObservableObject {
             vaults = synced.vaults
             offline = synced.offline
             unknownKeys = synced.unknownKeys
+            unchecked = synced.unchecked
             emergencyRequest = synced.emergencyRequest
             waiting = synced.waiting
             conflicts = synced.conflicts

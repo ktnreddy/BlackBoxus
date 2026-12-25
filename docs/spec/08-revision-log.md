@@ -104,9 +104,12 @@ When a client appends an entry, the server MUST, atomically:
 - check that `seq` is the current head's `seq` plus 1 (or 0 for a new vault) and `prev_hash` is the current head's hash;
 - reject entries larger than 4096 bytes;
 - check that the session's account is the entry's author, and apply the rules of Section 8.3 to it, against the vault's state at the head;
+- check the entry's signature with the author's stored key bundle, whose hash must be the one the log pins for them;
 - store the entry and update the head and that state.
 
-The server keeps only what the rules need: the members with their roles and key set versions, the vault key version, whether a key replacement is due, and each item's revision. It authenticates authors by their session, so it does not check signatures; clients still check everything themselves (Section 8.4), so a server that skips these checks cannot forge anything. What the server's checks add is availability: a viewer or a removed member cannot append an entry that every client would reject, which would stop the vault accepting changes.
+The server keeps only what the rules need: the members with their roles and key set versions, the vault key version, whether a key replacement is due, and each item's revision. Clients still check everything themselves (Section 8.4), so a server that skips these checks cannot forge anything. What the server's checks add is availability: no one can append an entry that every client would reject, which would stop the vault accepting changes for good.
+
+A vault someone else created that fails verification MUST NOT keep a client from syncing the user's other vaults. The client keeps its last verified copy, if any, and tells the user that a vault couldn't be checked. A failure in a vault the user created is reported as in Section 8.4.
 
 A write that loses a race is rejected; the client re-reads the log, re-applies its change and tries again.
 

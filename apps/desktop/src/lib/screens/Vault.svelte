@@ -98,6 +98,7 @@
   let notice = $state("");
   /** The key log lists keys for this account that it did not publish. */
   let unknownKeys = $state(false);
+  let unchecked = $state(0);
   /** The trusted contact has asked for access. */
   let emergencyRequest = $state<GrantView | null>(null);
   /** New devices that signed in to the account, newest first. */
@@ -331,6 +332,7 @@
       vaults = synced.vaults;
       offline = synced.offline;
       unknownKeys = synced.unknown_keys;
+      unchecked = synced.unchecked;
       dismissed.unknownKeys = false;
       emergencyRequest = synced.emergency_request;
       waiting = synced.waiting;
@@ -722,6 +724,11 @@
 {:else if syncError && !dismissed.syncError}
   <StatusBar icon="alert" tone="danger" ondismiss={() => (dismissed.syncError = true)}>
     {syncError}
+  </StatusBar>
+{:else if unchecked > 0}
+  <StatusBar icon="alert" tone="danger">
+    {unchecked === 1 ? "A vault" : `${unchecked} vaults`} couldn't be checked, so {unchecked === 1 ? "it's" : "they're"}
+    missing or out of date here. Your other vaults are up to date.
   </StatusBar>
 {:else if vault && vault.newer > 0}
   <StatusBar icon="alert">

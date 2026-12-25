@@ -111,6 +111,7 @@ data class VaultBanners(
     val conflicts: Int = 0,
     val emergencyRequest: GrantView? = null,
     val unknownKeys: Boolean = false,
+    val unchecked: Int = 0,
 )
 
 /** `VaultsTab.svelte`: the vault's items, searchable, with filters. */
@@ -1099,6 +1100,13 @@ private fun Banners(
                 "${if (one) "It was" else "They were"} saved by a newer version on another device, and " +
                     "${if (one) "is" else "are"} kept safe as ${if (one) "it is" else "they are"}. " +
                     "Update this app to see ${if (one) "it" else "them"}.",
+            )
+        }
+        if (b.unchecked > 0) {
+            Banner(
+                AppIcon.ShieldAlert,
+                if (b.unchecked == 1) "A vault couldn't be checked" else "${b.unchecked} vaults couldn't be checked",
+                "${if (b.unchecked == 1) "It's" else "They're"} missing or out of date here. Your other vaults are up to date.",
             )
         }
         if (b.unknownKeys) {

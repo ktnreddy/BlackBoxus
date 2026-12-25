@@ -55,6 +55,8 @@ struct VaultSummary: Codable, Hashable, Identifiable {
     var items = 0
     var writable = false
     var owner = false
+    /// This account created it, rather than being made an owner later.
+    var mine = false
     var shared = false
     var newer = 0
 }
@@ -160,6 +162,8 @@ struct Synced: Codable, Hashable {
     var emergencyRequest: GrantView?
     var waiting = 0
     var conflicts = 0
+    /// Vaults that couldn't be checked, so are missing or out of date here.
+    var unchecked = 0
 }
 
 struct VersionField: Codable, Hashable {

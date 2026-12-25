@@ -188,7 +188,7 @@ pub fn open(
     })?;
     // Nothing from an earlier visit is reused.
     let _ = std::fs::remove_dir_all(dir);
-    let mut theirs = Vaults::new(VaultFiles::new(dir.to_path_buf()), log_key);
+    let mut theirs = Vaults::new(VaultFiles::new(dir.to_path_buf()), log_key).read_only();
     theirs.sync_existing(transport, &as_owner)?;
     Ok(EmergencyAccess {
         owner: *owner,

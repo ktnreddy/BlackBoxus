@@ -476,6 +476,17 @@ struct VaultsTab: View {
             }
             .listRowBackground(Color.bbAccent.opacity(0.1))
         }
+        if store.unchecked > 0 {
+            Section {
+                Label {
+                    VStack(alignment: .leading) {
+                        Text(store.unchecked == 1 ? "A vault couldn't be checked" : "\(store.unchecked) vaults couldn't be checked")
+                        Text("\(store.unchecked == 1 ? "It's" : "They're") missing or out of date here. Your other vaults are up to date.").font(.footnote).foregroundStyle(Color.bbSoft)
+                    }
+                } icon: { Image("shield-alert").foregroundStyle(Color.bbError) }
+            }
+            .listRowBackground(Color.bbError.opacity(0.1))
+        }
         if store.unknownKeys {
             Section {
                 Label {

@@ -5,14 +5,16 @@
 //! applies the log's permission rules (spec section 8.3) to every append, so
 //! a viewer or a removed member cannot add an entry that clients would
 //! reject and so block the vault. Authors are authenticated by their
-//! session, so the server does not need their signatures for this. It keeps
+//! session, and their signatures are checked too ([`check_signature`]), as an
+//! entry with a bad one would block the vault for good. The server keeps
 //! each log a single chain, makes envelopes match what their entry records,
 //! and lets only current members read a vault (spec section 12.8).
 
 use std::collections::BTreeMap;
 
 use vault_core::log::{
-    Checkpoint, ItemState, LogEntry, Member, Operation, Role, VaultState, envelope_hash,
+    Checkpoint, ItemState, LogEntry, Member, Operation, Role, VaultState, bundle_hash,
+    envelope_hash, verify_entry,
 };
 use vault_core::{
     AccountId, ItemId, MAX_ENVELOPE_LEN, MIN_ENVELOPE_LEN, OWNER_WRAPPED_VAULT_KEY_LEN, ShareInfo,
@@ -317,6 +319,34 @@ pub fn accept_append(
         added,
         removed,
     })
+}
+
+/// Checks the signature of an entry about to be appended, against its
+/// author's stored key bundle, which must be the one the vault pins for them
+/// (spec section 8.6). Clients check it again.
+///
+/// # Errors
+///
+/// Returns [`Error::NotAllowed`] if the author is not a member or the bundle
+/// is not the pinned one, or [`Error::MalformedMessage`] if the signature is
+/// wrong.
+pub fn check_signature(rules: Option<&VaultRules>, entry: &[u8], bundle: &[u8]) -> Result<()> {
+    let (parsed, _, _) = LogEntry::parse(entry).map_err(|_| Error::MalformedMessage)?;
+    let pinned = match (rules, &parsed.operation) {
+        (None, Operation::CreateVault { bundle_hash }) => *bundle_hash,
+        (None, _) => return Err(Error::MalformedMessage),
+        (Some(r), _) => {
+            r.state
+                .members
+                .get(&parsed.author)
+                .ok_or(Error::NotAllowed)?
+                .bundle_hash
+        }
+    };
+    if bundle_hash(bundle) != pinned {
+        return Err(Error::NotAllowed);
+    }
+    verify_entry(entry, bundle).map_err(|_| Error::MalformedMessage)
 }
 
 struct Reader<'a>(&'a [u8]);

@@ -31,6 +31,37 @@ class SignInForm(
   val ids: List<AutofillId> get() = listOfNotNull(username, password)
 }
 
+/** The fields one site shows, in a page or a frame inside it. */
+internal class SiteForm(val site: String?) {
+  var username: AutofillId? = null
+  var password: AutofillId? = null
+  var lastText: AutofillId? = null
+  var focused = false
+  val card = mutableMapOf<String, PartField>()
+  val address = mutableMapOf<String, PartField>()
+
+  /** Whether there's anything here to fill. */
+  val usable: Boolean get() = username != null || password != null || "number" in card || address.size >= 2
+}
+
+/** What a page and the frames inside it show, kept apart by site. */
+internal class SiteForms {
+  private val all = LinkedHashMap<String?, SiteForm>()
+
+  fun of(site: String?): SiteForm = all.getOrPut(site) { SiteForm(site) }
+
+  /** The form being used: the one with the cursor, else the first that asks
+   *  for a password, else the first with anything to fill. */
+  fun chosen(): SiteForm {
+    val usable = all.values.filter { it.usable }
+    return usable.firstOrNull { it.focused }
+      ?: usable.firstOrNull { it.password != null }
+      ?: usable.firstOrNull()
+      ?: all.values.firstOrNull { it.site != null }
+      ?: SiteForm(null)
+  }
+}
+
 /** Finds the username and password fields in what another app shows. */
 object AutofillFields {
   private enum class Kind { USERNAME, PASSWORD, OTHER, NONE }
@@ -62,19 +93,21 @@ object AutofillFields {
 
   fun find(structure: AssistStructure): SignInForm {
     val packageName = structure.activityComponent.packageName
-    var username: AutofillId? = null
-    var password: AutofillId? = null
-    var lastText: AutofillId? = null
-    var domain: String? = null
-    var scheme: String? = null
-    val card = mutableMapOf<String, PartField>()
-    val address = mutableMapOf<String, PartField>()
+    val trusted = packageName in BROWSERS
+    // A page can hold frames from other sites, an advert for one. Each
+    // site's fields are kept apart, so a login for the page is never put
+    // into another site's frame, nor what's typed there saved for the page.
+    val forms = SiteForms()
 
-    fun visit(node: AssistStructure.ViewNode) {
-      if (domain == null && !node.webDomain.isNullOrEmpty()) {
-        domain = node.webDomain
-        scheme = node.webScheme
+    fun visit(node: AssistStructure.ViewNode, outer: String?) {
+      val host = node.webDomain?.trim()?.lowercase()
+      val site = when {
+        !trusted -> null
+        host.isNullOrEmpty() -> outer
+        else -> (if (node.webScheme.equals("http", ignoreCase = true)) "http" else "https") + "://" + host
       }
+      val form = forms.of(site)
+      if (node.isFocused) form.focused = true
       val id = node.autofillId
       val shown = id != null && node.visibility == View.VISIBLE && node.isEnabled
       val list = node.autofillType == View.AUTOFILL_TYPE_LIST
@@ -82,52 +115,45 @@ object AutofillFields {
       // isn't a username.
       val cardPart = if (shown) cardPartOf(node) else null
       if (id != null && cardPart != null && (node.autofillType == View.AUTOFILL_TYPE_TEXT || list)) {
-        card.getOrPut(cardPart) { PartField(id, node.autofillOptions?.map { it.toString() }) }
+        form.card.getOrPut(cardPart) { PartField(id, node.autofillOptions?.map { it.toString() }) }
       } else if (id != null && shown && (node.autofillType == View.AUTOFILL_TYPE_TEXT || list)) {
         addressPartOf(node)?.let { part ->
-          address.getOrPut(part) { PartField(id, node.autofillOptions?.map { it.toString() }) }
+          form.address.getOrPut(part) { PartField(id, node.autofillOptions?.map { it.toString() }) }
         }
       }
       if (id != null && cardPart == null && node.autofillType == View.AUTOFILL_TYPE_TEXT &&
         node.visibility == View.VISIBLE && node.isEnabled
       ) {
         when (kindOf(node)) {
-          Kind.PASSWORD -> if (password == null) {
-            password = id
+          Kind.PASSWORD -> if (form.password == null) {
+            form.password = id
             // A form with no marked username: the text field just before
             // the password usually is one.
-            if (username == null) username = lastText
+            if (form.username == null) form.username = form.lastText
           }
-          Kind.USERNAME -> if (username == null && password == null) username = id
-          Kind.OTHER -> if (password == null) lastText = id
+          Kind.USERNAME -> if (form.username == null && form.password == null) form.username = id
+          Kind.OTHER -> if (form.password == null) form.lastText = id
           Kind.NONE -> {}
         }
       }
-      for (i in 0 until node.childCount) visit(node.getChildAt(i))
+      for (i in 0 until node.childCount) visit(node.getChildAt(i), site)
     }
-    for (i in 0 until structure.windowNodeCount) visit(structure.getWindowNodeAt(i).rootViewNode)
+    for (i in 0 until structure.windowNodeCount) visit(structure.getWindowNodeAt(i).rootViewNode, null)
 
-    val trusted = packageName in BROWSERS
-    val host = domain?.trim()?.lowercase()
-    val page = if (trusted && !host.isNullOrEmpty()) {
-      val s = if (scheme.equals("http", ignoreCase = true)) "http" else "https"
-      "$s://$host"
-    } else {
-      null
-    }
+    val form = forms.chosen()
     // An address form has more than an email or phone number, and no
     // password: on a sign-in form, those fields are the account's.
-    val isAddress = password == null && address.keys.count { it != "email" && it != "phone" } >= 2
+    val isAddress = form.password == null && form.address.keys.count { it != "email" && it != "phone" } >= 2
     // A card form has its number.
-    val isCard = "number" in card
+    val isCard = "number" in form.card
     return SignInForm(
       packageName,
       // A card or address form's own fields are never filled as a login.
-      username?.takeUnless { u -> (isAddress && address.values.any { it.id == u }) },
-      password,
-      page,
-      card = if (isCard) card else emptyMap(),
-      address = if (isAddress) address else emptyMap(),
+      form.username?.takeUnless { u -> (isAddress && form.address.values.any { it.id == u }) },
+      form.password,
+      form.site,
+      card = if (isCard) form.card else emptyMap(),
+      address = if (isAddress) form.address else emptyMap(),
     )
   }
 
