@@ -199,7 +199,7 @@ fun SharePage(
                             members = Api.shareVault(vault.id, f.sharing_id, role)
                             found = null
                             sharingId = ""
-                            onNotice("Shared ${vault.name}.")
+                            onNotice("Shared ${vault.name}. They'll be asked to accept it.")
                             onChanged()
                         }
                     }, enabled = !busy, modifier = Modifier.weight(1f))

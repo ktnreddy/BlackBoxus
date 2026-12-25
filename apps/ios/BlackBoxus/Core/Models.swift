@@ -164,6 +164,22 @@ struct Synced: Codable, Hashable {
     var conflicts = 0
     /// Vaults that couldn't be checked, so are missing or out of date here.
     var unchecked = 0
+    /// Vaults others share with this account, not accepted yet.
+    var offers: [VaultOffer] = []
+}
+
+/// A vault someone shares with this account, to accept or decline.
+struct VaultOffer: Codable, Hashable, Identifiable {
+    var vault: String
+    /// The name they gave it.
+    var name: String
+    /// The sharing ID of who shared it.
+    var from: String
+    var role: String
+    var items = 0
+    /// How many others are in it.
+    var people = 1
+    var id: String { vault }
 }
 
 struct VersionField: Codable, Hashable {

@@ -2,11 +2,15 @@ package io.github.ktnreddy.blackboxus.ui
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import io.github.ktnreddy.blackboxus.core.AccountChoice
+import io.github.ktnreddy.blackboxus.core.VaultOffer
 import io.github.ktnreddy.blackboxus.core.VaultSummary
 import io.github.ktnreddy.blackboxus.ui.screens.AccountsSheet
+import io.github.ktnreddy.blackboxus.ui.screens.OfferSheet
 import io.github.ktnreddy.blackboxus.ui.screens.OrganizeSheet
 import org.junit.Rule
 import org.junit.Test
@@ -43,6 +47,31 @@ class SheetsTest {
         captureScreenRoboImage("build/screens/44b-organize.png")
         compose.onNodeWithText("Travel").assertExists()
         compose.onNodeWithText("Family").assertExists()
+    }
+
+    private val offer = VaultOffer("v9", "Home and bills", "4T7K2M-9QXWE-31RVB-HZ5ND-08CJA", "editor", 12, 2)
+
+    @Test
+    fun offerSheet() {
+        compose.setContent { BlackBoxusTheme { OfferSheet(offer, null, false, "", {}, {}, {}, {}) } }
+        compose.waitForIdle()
+        captureScreenRoboImage("build/screens/12-offer.png")
+        compose.onNodeWithText("Accept").assertExists()
+    }
+
+    /** The safety number shown; declining asks once more. */
+    @Test
+    fun offerSheetChecked() {
+        var declined = false
+        val number = listOf("40217", "95503", "18846", "77120", "03391", "62458", "81974", "26035", "59712", "44380", "10267", "93658")
+        compose.setContent { BlackBoxusTheme { OfferSheet(offer, number, false, "", {}, {}, { declined = true }, {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Decline").performScrollTo().performClick()
+        org.junit.Assert.assertFalse(declined)
+        compose.waitForIdle()
+        captureScreenRoboImage("build/screens/13-offer-checked.png")
+        compose.onNodeWithText("Tap again to decline").performClick()
+        org.junit.Assert.assertTrue(declined)
     }
 
     @Test

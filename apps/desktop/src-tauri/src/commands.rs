@@ -861,6 +861,21 @@ pub(crate) async fn remove_member(
     .await
 }
 
+/// Accepts a vault someone shares with this account.
+#[tauri::command]
+pub(crate) async fn accept_offer(
+    app: AppHandle,
+    vault: String,
+) -> Result<Vec<VaultSummary>, AppError> {
+    blocking(app, move |state| api::accept_offer(state, vault)).await
+}
+
+/// Declines a vault someone shares with this account.
+#[tauri::command]
+pub(crate) async fn decline_offer(app: AppHandle, vault: String) -> Result<(), AppError> {
+    blocking(app, move |state| api::decline_offer(state, vault)).await
+}
+
 /// Leaves a vault shared with this account.
 #[tauri::command]
 pub(crate) async fn leave_vault(app: AppHandle, vault: String) -> Result<(), AppError> {

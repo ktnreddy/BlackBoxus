@@ -10,6 +10,8 @@ struct VaultsTab: View {
     @State private var filter = "all"
     @State private var byName = Preview.sortByName
     @State private var denying = false
+    /// The shared vault being looked at, before it's accepted.
+    @State private var offer: VaultOffer?
     /// On a wide screen (iPad), the open item, shown beside the list.
     @State private var selected: String?
     @ObservedObject private var quick = QuickActions.shared
@@ -322,6 +324,8 @@ struct VaultsTab: View {
                 case .bin(let trash): BinScreen(trash: trash)
                 }
             }
+            .sheet(item: $offer) { OfferScreen(offer: $0) }
+            .onAppear { if Preview.screen == "offer" { offer = store.offers.first } }
             .sheet(item: $store.editing) { request in
                 if let vault = store.vault {
                     EditItemScreen(vault: vault, existing: request.item, type: request.type) { id, target, wasNew in
@@ -439,6 +443,19 @@ struct VaultsTab: View {
                         Button(store.syncing ? "Trying…" : "Try again") { Task { await store.sync() } }.disabled(store.syncing)
                     }
                 } icon: { Image("offline").foregroundStyle(Color.bbAccent) }
+            }
+            .listRowBackground(Color.bbAccent.opacity(0.1))
+        }
+        if let first = store.offers.first {
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(store.offers.count == 1 ? "Someone wants to share a vault with you" : "\(store.offers.count) vaults are shared with you").font(.headline)
+                        Text(store.offers.count == 1 ? "It's called “\(first.name)”. It isn't added until you accept." : "They aren't added until you accept.")
+                            .font(.footnote).foregroundStyle(Color.bbSoft)
+                        Button("Take a look") { offer = first }
+                    }
+                } icon: { Image("users").foregroundStyle(Color.bbAccent) }
             }
             .listRowBackground(Color.bbAccent.opacity(0.1))
         }

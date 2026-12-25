@@ -112,6 +112,8 @@ data class VaultBanners(
     val emergencyRequest: GrantView? = null,
     val unknownKeys: Boolean = false,
     val unchecked: Int = 0,
+    /** The names of the vaults others share, not accepted yet. */
+    val offers: List<String> = emptyList(),
 )
 
 /** `VaultsTab.svelte`: the vault's items, searchable, with filters. */
@@ -130,6 +132,7 @@ fun VaultsTab(
     onAdd: () -> Unit,
     onSync: () -> Unit,
     onDeny: () -> Unit,
+    onOffer: () -> Unit = {},
     onLock: () -> Unit,
     onConflicts: () -> Unit,
     onEmptyTrash: suspend () -> Unit,
@@ -391,7 +394,7 @@ fun VaultsTab(
                 // Room below the last item, so the add button never covers its copy button.
                 contentPadding = PaddingValues(start = 12.dp, end = if (sections != null) 26.dp else 12.dp, top = 4.dp, bottom = 88.dp),
             ) {
-                item { Banners(vault, banners, syncing, denying, onSync, onConflicts, onDeny) }
+                item { Banners(vault, banners, syncing, denying, onSync, onConflicts, onDeny, onOffer) }
                 if (inBin && shown.isNotEmpty() && !selecting) {
                     item {
                         InfoNote(
@@ -1067,6 +1070,7 @@ private fun Banners(
     onSync: () -> Unit,
     onConflicts: () -> Unit,
     onDeny: () -> Unit,
+    onOffer: () -> Unit,
 ) {
     Column {
         if (b.offline) {
@@ -1076,6 +1080,14 @@ private fun Banners(
                 "Everything still works. New and edited items are kept safe on this phone and sync by themselves " +
                     "when you're back online.$waiting",
                 if (syncing) "Trying…" else "Try again", !syncing, onSync,
+            )
+        }
+        if (b.offers.isNotEmpty()) {
+            Banner(
+                AppIcon.Users,
+                if (b.offers.size == 1) "Someone wants to share a vault with you" else "${b.offers.size} vaults are shared with you",
+                if (b.offers.size == 1) "It's called “${b.offers[0]}”. It isn't added until you accept." else "They aren't added until you accept.",
+                "Take a look", true, onOffer,
             )
         }
         if (b.conflicts > 0) {

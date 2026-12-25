@@ -121,25 +121,28 @@ enum Preview {
 
     @MainActor static func fill(_ store: VaultStore) {
         store.vaults = lots ? [
-            VaultSummary(id: "v1", name: "Personal and household accounts", items: 300, writable: true, owner: true),
-            VaultSummary(id: "v2", name: "Family", items: 42, writable: true, owner: true, shared: true),
+            VaultSummary(id: "v1", name: "Personal and household accounts", items: 300, writable: true, owner: true, mine: true),
+            VaultSummary(id: "v2", name: "Family", items: 42, writable: true, owner: true, mine: true, shared: true),
             VaultSummary(id: "v3", name: "Work — Acme Corporation engineering team", items: 128, writable: true, shared: true, newer: 3),
             VaultSummary(id: "v4", name: "Clients", items: 77, writable: false, shared: true),
-            VaultSummary(id: "v5", name: "Grandma's accounts (power of attorney)", items: 12, writable: true, owner: true),
-            VaultSummary(id: "v6", name: "Side project", items: 9, writable: true, owner: true),
-            VaultSummary(id: "v7", name: "Old stuff to clean up", items: 230, writable: true, owner: true),
-            VaultSummary(id: "v8", name: "Travel", items: 18, writable: true, owner: true),
+            VaultSummary(id: "v5", name: "Grandma's accounts (power of attorney)", items: 12, writable: true, owner: true, mine: true),
+            VaultSummary(id: "v6", name: "Side project", items: 9, writable: true, owner: true, mine: true),
+            VaultSummary(id: "v7", name: "Old stuff to clean up", items: 230, writable: true, owner: true, mine: true),
+            VaultSummary(id: "v8", name: "Travel", items: 18, writable: true, owner: true, mine: true),
         ] : empty ? [
-            VaultSummary(id: "v1", name: "Personal", items: 0, writable: true, owner: true),
+            VaultSummary(id: "v1", name: "Personal", items: 0, writable: true, owner: true, mine: true),
         ] : [
-            VaultSummary(id: "v1", name: "Personal", items: 6, writable: true, owner: true),
-            VaultSummary(id: "v2", name: "Family", items: 3, writable: true, owner: true, shared: true),
+            VaultSummary(id: "v1", name: "Personal", items: 6, writable: true, owner: true, mine: true),
+            VaultSummary(id: "v2", name: "Family", items: 3, writable: true, owner: true, mine: true, shared: true),
         ]
         store.vaultId = "v1"
         store.items = items
         store.syncedAt = Date()
         store.autoLockMinutes = 1
         if screen == "offline" { store.offline = true; store.waiting = lots ? 128 : 2 }
+        if screen == "offer" || screen == "offered" {
+            store.offers = [VaultOffer(vault: "v9", name: "Home and bills", from: "4T7K2M-9QXWE-31RVB-HZ5ND-08CJA", role: "editor", items: 12, people: 2)]
+        }
         if screen == "edit" { store.editing = EditRequest(item: item("1"), type: "login") }
     }
 

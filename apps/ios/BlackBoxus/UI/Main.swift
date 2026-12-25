@@ -14,6 +14,7 @@ final class VaultStore: ObservableObject {
     @Published var offline = false
     @Published var unknownKeys = false
     @Published var unchecked = 0
+    @Published var offers: [VaultOffer] = []
     @Published var emergencyRequest: GrantView?
     @Published var waiting = 0
     @Published var conflicts = 0
@@ -196,6 +197,7 @@ final class VaultStore: ObservableObject {
             offline = synced.offline
             unknownKeys = synced.unknownKeys
             unchecked = synced.unchecked
+            offers = synced.offers
             emergencyRequest = synced.emergencyRequest
             waiting = synced.waiting
             conflicts = synced.conflicts

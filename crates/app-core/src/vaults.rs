@@ -19,7 +19,7 @@ use client_core::{ClientError, Request, Response};
 use serde::{Deserialize, Serialize};
 use vault_core::log::Role;
 use vault_core::transparency::{TreeHead, safety_number};
-use vault_core::{AccountId, IdentityPublicKey, Item, ItemId, VaultId};
+use vault_core::{AccountId, IdentityPublicKey, Item, ItemId, ShareInfo, VaultId};
 
 use zeroize::Zeroizing;
 
@@ -212,6 +212,60 @@ pub struct VaultSummary {
     pub newer: usize,
 }
 
+/// A vault someone shares with this account, waiting to be accepted or
+/// declined. Until then it is in no list, isn't searched and fills nothing.
+#[derive(Debug, Clone, Serialize)]
+pub struct OfferView {
+    /// The vault ID, base64url.
+    pub vault: String,
+    /// The name it has, chosen by whoever shares it.
+    pub name: String,
+    /// The sharing ID of who shared it.
+    pub from: String,
+    /// "owner", "editor" or "viewer".
+    pub role: &'static str,
+    /// How many items it holds.
+    pub items: usize,
+    /// How many others are in it.
+    pub people: usize,
+}
+
+/// An [`OfferView`] and the shares accepting it takes, newest key last.
+#[derive(Debug, Clone)]
+struct Offer {
+    view: OfferView,
+    shares: Vec<(ShareInfo, Vec<u8>)>,
+}
+
+/// The name of an offered vault, safe to show: whoever shares it chose it,
+/// so nothing in it may hide or reorder the words around it.
+fn offered_name(name: Option<String>) -> String {
+    let clean: String = name
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        })
+        .take(MAX_VAULT_NAME_CHARS)
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        "Shared vault".to_owned()
+    } else {
+        clean.to_owned()
+    }
+}
+
+fn share_tag(info: &ShareInfo) -> String {
+    format!(
+        "{}:{}:{}",
+        wire::b64(info.vault_id.as_bytes()),
+        info.vault_key_version,
+        wire::b64(info.sender.as_bytes())
+    )
+}
+
 /// Longest vault name, in characters.
 pub const MAX_VAULT_NAME_CHARS: usize = 64;
 
@@ -264,6 +318,8 @@ pub struct Vaults {
     queue: Option<Queue>,
     /// Vaults that couldn't be checked in the last sync.
     unchecked: BTreeSet<VaultId>,
+    /// Vaults waiting to be accepted, as of the last sync.
+    offers: BTreeMap<VaultId, Offer>,
     /// Never writes, not even to finish replacing a key.
     read_only: bool,
 }
@@ -326,6 +382,16 @@ pub struct PendingView {
     pub conflicts: Vec<ConflictView>,
 }
 
+/// What became of a share.
+enum Received {
+    /// A newer key for a vault already accepted, now stored.
+    Taken,
+    /// This account has that key already.
+    Known,
+    /// For a vault not accepted yet: the person decides.
+    Offered,
+}
+
 fn role_name(role: Role) -> &'static str {
     match role {
         Role::Owner => "owner",
@@ -378,6 +444,7 @@ impl Vaults {
             pending_contact: None,
             queue: None,
             unchecked: BTreeSet::new(),
+            offers: BTreeMap::new(),
             read_only: false,
         }
     }
@@ -395,7 +462,8 @@ impl Vaults {
             pending: None,
             pending_contact: None,
             queue: None,
-            unchecked: BTreeSet::new(),
+            unchecked: self.unchecked.clone(),
+            offers: self.offers.clone(),
             read_only: self.read_only,
         }
     }
@@ -421,6 +489,21 @@ impl Vaults {
     #[must_use]
     pub fn unchecked(&self) -> usize {
         self.unchecked.len()
+    }
+
+    /// The vaults waiting to be accepted.
+    #[must_use]
+    pub fn offers(&self) -> Vec<OfferView> {
+        self.offers.values().map(|o| o.view.clone()).collect()
+    }
+
+    /// Whether this account is in the vault but hasn't accepted it: it holds
+    /// no key of it, and didn't make it.
+    fn not_accepted(&self, id: &VaultId, unlocked: &Unlocked) -> bool {
+        self.replicas.get(id).is_some_and(|r| {
+            self.offers.contains_key(id)
+                || (!r.has_keys() && r.creator() != Some(*unlocked.session.account_id()))
+        })
     }
 
     /// Whether this account created the vault and still owns it.
@@ -936,7 +1019,10 @@ impl Vaults {
         unlocked: &Unlocked,
         id: VaultId,
     ) -> Result<(), AppError> {
-        if self.read_only || self.my_role(&id, unlocked) != Some(Role::Owner) {
+        if self.read_only
+            || self.my_role(&id, unlocked) != Some(Role::Owner)
+            || self.not_accepted(&id, unlocked)
+        {
             return Ok(());
         }
         for round in 0..3 {
@@ -1068,6 +1154,7 @@ impl Vaults {
             .collect();
         self.order
             .iter()
+            .filter(|id| !self.not_accepted(id, unlocked))
             .filter_map(|id| {
                 let state = self.replica(id).ok()?.state()?;
                 if state.members.len() <= 1 {
@@ -1366,7 +1453,8 @@ impl Vaults {
         let extra_answers: Vec<Response> = answers.by_ref().take(extra.len()).collect();
         let mut fetched = Self::fetched(&known, answers.collect());
 
-        let (ids, fetched) = if self.accept_shares(transport, unlocked, &shares)? {
+        let (more_keys, offered) = self.receive_shares(transport, unlocked, &shares)?;
+        let (ids, fetched) = if more_keys {
             // A share was just accepted: its keys and the list may have
             // changed since they were fetched.
             fetched.clear();
@@ -1376,6 +1464,7 @@ impl Vaults {
             (receive_list(&list).map_err(vault_error)?, fetched)
         };
         self.sync_listed(transport, unlocked, ids, fetched)?;
+        self.describe_offers(transport, unlocked, offered)?;
 
         // Every account has a vault of its own; a new one gets it here.
         let owns_one = self.order.iter().any(|id| self.is_mine(id, unlocked));
@@ -1506,67 +1595,253 @@ impl Vaults {
             .is_some_and(|m| matches!(m.role, Role::Owner | Role::Editor))
     }
 
-    /// Accepts vault keys others have shared with this account. Each share
-    /// must be signed by its sender's keys from key transparency; shares
-    /// that fail are skipped, since anyone could send one.
-    /// Accepts new shares from the answer to `shares_request`. Returns
-    /// whether any was accepted.
-    fn accept_shares(
+    /// Reads the shares waiting on the server. For a vault this account has
+    /// accepted before, a share is only a newer key, and is taken straight
+    /// away; the others are returned, for the person to decide. The first
+    /// value is whether any key was taken.
+    #[allow(clippy::type_complexity)]
+    fn receive_shares(
         &mut self,
         transport: &impl Transport,
         unlocked: &Unlocked,
         answer: &Response,
-    ) -> Result<bool, AppError> {
+    ) -> Result<(bool, BTreeMap<VaultId, Vec<(ShareInfo, Vec<u8>)>>), AppError> {
         let me = *unlocked.session.account_id();
         let shares = receive_shares(answer).map_err(vault_error)?;
-        let mut accepted = self.files.load_accepted();
-        let before = accepted.len();
+        let mut settled = self.files.load_accepted();
+        let before = settled.len();
+        let mut taken = false;
+        let mut offered: BTreeMap<VaultId, Vec<(ShareInfo, Vec<u8>)>> = BTreeMap::new();
         for (info, share) in shares {
-            let tag = format!(
-                "{}:{}:{}",
-                wire::b64(info.vault_id.as_bytes()),
-                info.vault_key_version,
-                wire::b64(info.sender.as_bytes())
-            );
-            if info.recipient != me || accepted.contains(&tag) {
+            if info.recipient != me || settled.contains(&share_tag(&info)) {
                 continue;
             }
-            // The vault's own log decides whether the sender may share it
-            // (spec section 7.5). Read into a copy of its own: the answers
-            // already fetched for this sync follow the one in use.
-            let mut vault = self
-                .files
-                .load(info.vault_id, unlocked)
-                .unwrap_or_else(|| VaultReplica::new(info.vault_id));
-            match self.sync_log(transport, unlocked, &mut vault, None) {
-                Ok(()) => {}
+            match self.receive_share(transport, unlocked, &info, &share) {
+                Ok(Received::Taken) => {
+                    taken = true;
+                    settled.insert(share_tag(&info));
+                }
+                Ok(Received::Known) => {
+                    settled.insert(share_tag(&info));
+                }
+                Ok(Received::Offered) => {
+                    offered
+                        .entry(info.vault_id)
+                        .or_default()
+                        .push((info, share));
+                }
+                Err(e @ (AppError::Offline | AppError::SignedOut | AppError::RateLimited(_))) => {
+                    return Err(e);
+                }
+                // Not one the vault's log allows, or not for now.
+                Err(_) => {}
+            }
+        }
+        if settled.len() != before {
+            self.files.save_accepted(&settled)?;
+        }
+        Ok((taken, offered))
+    }
+
+    fn receive_share(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+        info: &ShareInfo,
+        share: &[u8],
+    ) -> Result<Received, AppError> {
+        // The vault's own log decides whether the sender may share it
+        // (spec section 7.5). Read into a copy of its own: the answers
+        // already fetched for this sync follow the one in use.
+        let mut vault = self
+            .files
+            .load(info.vault_id, unlocked)
+            .unwrap_or_else(|| VaultReplica::new(info.vault_id));
+        self.sync_log(transport, unlocked, &mut vault, None)?;
+        // The keys this account stored on the server when it accepted the
+        // vault, sealed with its own key, so on any of its devices. None
+        // means never accepted, or left or removed since.
+        let mut stored = VaultReplica::new(info.vault_id);
+        stored
+            .receive_keys(unlocked, &transport.send(&vault.keys_request(unlocked))?)
+            .map_err(vault_error)?;
+        if stored.has_key(info.vault_key_version) {
+            return Ok(Received::Known);
+        }
+        if !stored.has_keys() && vault.creator() != Some(*unlocked.session.account_id()) {
+            return Ok(Received::Offered);
+        }
+        let sender = self.lookup(transport, unlocked, &info.sender)?;
+        let (_, request) = accept_share(unlocked, share, &sender, &vault).map_err(vault_error)?;
+        written(&transport.send(&request)?).map_err(vault_error)?;
+        Ok(Received::Taken)
+    }
+
+    /// Works out what to show for each offered vault, once it is synced.
+    fn describe_offers(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+        offered: BTreeMap<VaultId, Vec<(ShareInfo, Vec<u8>)>>,
+    ) -> Result<(), AppError> {
+        self.offers.clear();
+        for (id, mut shares) in offered {
+            shares.sort_by_key(|(info, _)| info.vault_key_version);
+            let Some((info, share)) = shares.last() else {
+                continue;
+            };
+            let sender = match self.lookup(transport, unlocked, &info.sender) {
+                Ok(sender) => sender,
                 Err(e @ (AppError::Offline | AppError::SignedOut | AppError::RateLimited(_))) => {
                     return Err(e);
                 }
                 Err(_) => continue,
-            }
-            if vault.has_key(info.vault_key_version) {
-                accepted.insert(tag);
-                continue;
-            }
-            let Ok(sender) = self.lookup(transport, unlocked, &info.sender) else {
+            };
+            let Some(replica) = self.replicas.get(&id) else {
                 continue;
             };
-            let Ok((_, request)) = accept_share(unlocked, &share, &sender, &vault) else {
+            let Some(state) = replica.state() else {
                 continue;
             };
-            match written(&transport.send(&request)?).map_err(vault_error) {
-                Ok(()) => {}
-                Err(AppError::Server) => continue,
-                Err(e) => return Err(e),
+            let Some(member) = state.members.get(unlocked.session.account_id()) else {
+                continue;
+            };
+            // A share that doesn't open, or its log doesn't allow, is never
+            // offered; a name that doesn't is only left out.
+            let name = match replica.offered_name(unlocked, share, &sender) {
+                Ok(name) => name,
+                Err(ClientError::InvalidResponse) => continue,
+                Err(_) => None,
+            };
+            let view = OfferView {
+                vault: wire::b64(id.as_bytes()),
+                name: offered_name(name),
+                from: sharing_id::encode(&info.sender),
+                role: role_name(member.role),
+                items: replica.item_count(),
+                people: state.members.len().saturating_sub(1),
+            };
+            self.offers.insert(id, Offer { view, shares });
+        }
+        Ok(())
+    }
+
+    /// Accepts an offered vault: stores its key for this account, so it
+    /// opens on all its devices, and adds it to the list.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotFound`] if it's no longer offered, or a server
+    /// or network error.
+    pub fn accept_offer(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+        id: VaultId,
+    ) -> Result<(), AppError> {
+        let offer = self.offers.get(&id).cloned().ok_or(AppError::NotFound)?;
+        let mut replica = self.replicas.remove(&id).ok_or(AppError::NotFound)?;
+        let log = self.sync_log(transport, unlocked, &mut replica, None);
+        self.replicas.insert(id, replica);
+        log?;
+        let mut settled = self.files.load_accepted();
+        let mut taken = false;
+        for (info, share) in &offer.shares {
+            let sender = self.lookup(transport, unlocked, &info.sender)?;
+            let Ok((_, request)) = accept_share(unlocked, share, &sender, self.replica(&id)?)
+            else {
+                continue;
+            };
+            written(&transport.send(&request)?).map_err(vault_error)?;
+            settled.insert(share_tag(info));
+            taken = true;
+        }
+        if !taken {
+            return Err(AppError::NotFound);
+        }
+        self.offers.remove(&id);
+        self.files.save_accepted(&settled)?;
+        self.sync_one(transport, unlocked, id)
+    }
+
+    /// Declines an offered vault: leaves it, so it isn't offered again
+    /// unless it is shared again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotFound`] if it's no longer offered, or a server
+    /// or network error.
+    pub fn decline_offer(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+        id: VaultId,
+    ) -> Result<(), AppError> {
+        let offer = self.offers.get(&id).cloned().ok_or(AppError::NotFound)?;
+        self.leave_unaccepted(transport, unlocked, id)?;
+        // Where it couldn't be left, as no one else is in it, it's enough
+        // not to be asked again.
+        let mut settled = self.files.load_accepted();
+        settled.extend(offer.shares.iter().map(|(info, _)| share_tag(info)));
+        self.files.save_accepted(&settled)?;
+        self.offers.remove(&id);
+        Ok(())
+    }
+
+    /// Leaves every vault this account is in but never accepted, before the
+    /// account is deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns a server or network error.
+    pub fn leave_all_unaccepted(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+    ) -> Result<(), AppError> {
+        for id in self.order.clone() {
+            if self.not_accepted(&id, unlocked) {
+                self.leave_unaccepted(transport, unlocked, id)?;
+                self.offers.remove(&id);
             }
-            accepted.insert(tag);
         }
-        if accepted.len() == before {
-            return Ok(false);
+        Ok(())
+    }
+
+    fn leave_unaccepted(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+        id: VaultId,
+    ) -> Result<(), AppError> {
+        let me = *unlocked.session.account_id();
+        // Who is in it now, not when it was offered.
+        self.sync_one(transport, unlocked, id)?;
+        let state = self.replica(&id)?.state().ok_or(AppError::NotFound)?;
+        if !state.members.contains_key(&me) {
+            return Ok(());
         }
-        self.files.save_accepted(&accepted)?;
-        Ok(true)
+        let others: Vec<(AccountId, Role)> = state
+            .members
+            .iter()
+            .filter(|(a, _)| **a != me)
+            .map(|(a, m)| (*a, m.role))
+            .collect();
+        let Some((heir, _)) = others.first() else {
+            return Ok(());
+        };
+        // Made the only owner of a vault never asked for: someone who is in
+        // it takes it over, as a vault can't be without an owner.
+        if others.iter().all(|(_, role)| *role != Role::Owner) {
+            self.change_role(
+                transport,
+                unlocked,
+                id,
+                &sharing_id::encode(heir),
+                Role::Owner,
+            )?;
+        }
+        self.leave(transport, unlocked, id)
     }
 
     /// Looks someone up for sharing a vault: checks their keys through key
@@ -1804,7 +2079,10 @@ impl Vaults {
             .iter()
             .filter_map(|id| self.replicas.get(id).map(|r| (id, r)))
             // A vault this account left can still be listed by the server.
-            .filter(|(_, r)| r.state().is_some_and(|s| s.members.contains_key(me)))
+            .filter(|(id, r)| {
+                r.state().is_some_and(|s| s.members.contains_key(me))
+                    && !self.not_accepted(id, unlocked)
+            })
             .map(|(id, replica)| {
                 let role = replica
                     .state()

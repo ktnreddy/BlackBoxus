@@ -68,7 +68,13 @@ The recipient:
 6. MUST verify the vault's revision log (Section 8) and check in it that the recipient is a member, and that the sender was an owner while the vault key had the share's version. A share that fails this MUST NOT be stored.
 7. MUST NOT replace a vault key it already holds for that version.
 
+**Accepting.** An account has accepted a vault once it has stored a wrapped copy of one of its keys (7.3) on the server; all its devices see that. A share for an accepted vault, or for one it created, is a newer key and is taken without asking. Any other share MUST be shown to the user, who accepts or declines it. Until then the client MUST NOT list the vault, search it, fill from it, save into it or replace its key. It MAY open the share in memory to show the vault's name, which the sender chose and which MUST be shown as such, with control and text-direction characters removed.
+
+Declining removes the account from the vault (`remove_member` for itself, Section 8.3), so the vault is offered again only if it is shared again. An account made the only owner of a vault it never accepted first makes another member an owner.
+
 Step 4 stops a malicious server from slipping a key for a vault it controls into a user's account: without the signature, a user could be tricked into saving new passwords into a vault the attacker can read.
+
+Asking first stops a third trick: anyone who knows a user's sharing ID could otherwise place a vault, with logins of their own making, among the user's, and have a password saved into it later.
 
 Steps 6 and 7 stop the same trick with a valid signature: anyone can register an account, and without them a malicious server could pass on that account's share for a vault it was never part of, replacing the key of the user's own vault.
 

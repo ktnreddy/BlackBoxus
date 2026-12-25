@@ -277,9 +277,14 @@ never has to say whether an address has an account.
    Compare). The owner can share only after ticking that it matches.
 3. The app records the new member in the vault's signed log and sends them
    the vault key, encrypted to their keys and signed.
-4. On the recipient's next sync, the app checks the sender's signature
-   with keys from key transparency, stores the vault key for this account
-   and syncs the vault. Shares that fail any check are ignored.
+4. On the recipient's next sync, the app checks the vault's log and the
+   sender's signature with keys from key transparency. Shares that fail
+   any check are ignored. The others are offered: a note above the list
+   leads to who shared it (their sharing ID), what the person could do,
+   how much is in it, and the safety number to compare.
+5. Accepting stores the vault key for this account and adds the vault on
+   all its devices. Declining leaves the vault. Until one or the other, it
+   is in no list, isn't searched, and fills and takes in nothing.
 
 Owners can add people as "Can edit" or "Can view", change anyone's role
 (including making them an owner), and remove people. A vault always keeps

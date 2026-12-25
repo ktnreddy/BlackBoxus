@@ -94,6 +94,8 @@ const COMMANDS = new Set([
   "sign_out",
   "change_member_role",
   "remove_member",
+  "accept_offer",
+  "decline_offer",
   "leave_vault",
   "delete_vault",
   "email_available",

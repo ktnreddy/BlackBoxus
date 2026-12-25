@@ -132,7 +132,7 @@
     error = "";
     try {
       members = await shareVault(vault.id, found.sharing_id, role);
-      onnotice(`Shared ${vault.name}.`);
+      onnotice(`Shared ${vault.name}. They'll be asked to accept it.`);
       found = null;
       sharingId = "";
       matched = false;

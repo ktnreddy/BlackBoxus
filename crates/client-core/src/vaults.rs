@@ -268,6 +268,64 @@ impl VaultReplica {
         self.keys.contains_key(&version)
     }
 
+    /// Whether this copy holds any key of the vault. An account holds none
+    /// until it accepts the vault (spec section 7.5).
+    #[must_use]
+    pub fn has_keys(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    /// How many items the vault holds, without opening them.
+    #[must_use]
+    pub fn item_count(&self) -> usize {
+        self.state.as_ref().map_or(0, |s| {
+            s.items
+                .iter()
+                .filter(|(id, item)| **id != VAULT_DETAILS_ITEM && !item.deleted)
+                .count()
+        })
+    }
+
+    /// The name of a vault offered with `share`, before it is accepted. The
+    /// key is used only for this and kept nowhere.
+    ///
+    /// # Errors
+    ///
+    /// As [`accept_share`], or [`ClientError::Crypto`] if the name does not
+    /// open.
+    pub fn offered_name(
+        &self,
+        unlocked: &Unlocked,
+        share: &[u8],
+        sender: &VerifiedKeys,
+    ) -> Result<Option<String>> {
+        let key = open_allowed(unlocked, share, sender, self)?;
+        let state = self.state.as_ref().ok_or(ClientError::InvalidResponse)?;
+        let Some((stored, envelope)) = self
+            .items
+            .get(&VAULT_DETAILS_ITEM)
+            .and_then(|i| Some((i, i.envelope.as_ref()?)))
+        else {
+            return Ok(None);
+        };
+        let version = state.check_item(&VAULT_DETAILS_ITEM, stored.revision, envelope)?;
+        if version != key.version {
+            return Ok(None);
+        }
+        let item = open_item(
+            envelope,
+            &key.key,
+            &self.vault_id,
+            Some(&VAULT_DETAILS_ITEM),
+        )?
+        .item;
+        Ok(item
+            .fields
+            .into_iter()
+            .find(|f| f.kind == FieldKind::Title)
+            .map(|f| f.value.to_string()))
+    }
+
     /// The account that created the vault, from the verified log.
     #[must_use]
     pub fn creator(&self) -> Option<AccountId> {
@@ -1205,6 +1263,29 @@ pub fn receive_shares(response: &Response) -> Result<Vec<(ShareInfo, Vec<u8>)>> 
         .collect()
 }
 
+/// Opens a share the vault's verified log allows, for a key not held yet.
+fn open_allowed(
+    unlocked: &Unlocked,
+    share: &[u8],
+    sender: &VerifiedKeys,
+    vault: &VaultReplica,
+) -> Result<VaultKey> {
+    // Without this, anyone working with the server could slip in a key of
+    // their own for a vault they were never part of.
+    let info = ShareInfo::inspect(share).map_err(|_| ClientError::InvalidResponse)?;
+    if !vault.allows(&info) || vault.has_key(info.vault_key_version) {
+        return Err(ClientError::InvalidResponse);
+    }
+    let (_, key) = VaultKey::open_share(
+        share,
+        &unlocked.key_set,
+        unlocked.session.account_id(),
+        unlocked.key_set_version,
+        &sender.bundle,
+    )?;
+    Ok(key)
+}
+
 /// Verifies and opens a share from `sender`, and returns the request that
 /// stores the vault key wrapped for this account, so later syncs no longer
 /// need the share.
@@ -1219,19 +1300,8 @@ pub fn accept_share(
     sender: &VerifiedKeys,
     vault: &VaultReplica,
 ) -> Result<(VaultId, Request)> {
-    // Without this, anyone working with the server could slip in a key of
-    // their own for a vault they were never part of.
-    let info = ShareInfo::inspect(share).map_err(|_| ClientError::InvalidResponse)?;
-    if !vault.allows(&info) || vault.has_key(info.vault_key_version) {
-        return Err(ClientError::InvalidResponse);
-    }
-    let (vault_id, key) = VaultKey::open_share(
-        share,
-        &unlocked.key_set,
-        unlocked.session.account_id(),
-        unlocked.key_set_version,
-        &sender.bundle,
-    )?;
+    let vault_id = vault.vault_id;
+    let key = open_allowed(unlocked, share, sender, vault)?;
     let wrapped =
         key.wrap_for_owner(&unlocked.key_set, unlocked.session.account_id(), &vault_id)?;
     let request = Request::json(

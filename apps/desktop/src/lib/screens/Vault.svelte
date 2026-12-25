@@ -39,6 +39,7 @@
     type ItemAction,
     type ItemSummary,
     type ItemView,
+    type VaultOffer,
     type VaultSummary,
   } from "../api";
   import ItemDetail from "./vault/ItemDetail.svelte";
@@ -51,6 +52,7 @@
   import SettingsDialog from "./vault/SettingsDialog.svelte";
   import ShareVault from "./vault/ShareVault.svelte";
   import VaultNameDialog from "./vault/VaultNameDialog.svelte";
+  import OfferDialog from "./vault/OfferDialog.svelte";
   import DeleteVaultDialog from "./vault/DeleteVaultDialog.svelte";
   import TrustedContactsDialog from "./vault/TrustedContactsDialog.svelte";
   import EmergencyViewer from "./vault/EmergencyViewer.svelte";
@@ -99,6 +101,8 @@
   /** The key log lists keys for this account that it did not publish. */
   let unknownKeys = $state(false);
   let unchecked = $state(0);
+  let offers = $state<VaultOffer[]>([]);
+  let offerOpen = $state(false);
   /** The trusted contact has asked for access. */
   let emergencyRequest = $state<GrantView | null>(null);
   /** New devices that signed in to the account, newest first. */
@@ -333,6 +337,7 @@
       offline = synced.offline;
       unknownKeys = synced.unknown_keys;
       unchecked = synced.unchecked;
+      offers = synced.offers;
       dismissed.unknownKeys = false;
       emergencyRequest = synced.emergency_request;
       waiting = synced.waiting;
@@ -714,6 +719,13 @@
     <button type="button" class="btn ghost sm deny" disabled={signingOut} onclick={signOutNewDevice}>
       Sign it out
     </button>
+  </StatusBar>
+{:else if offers[0]}
+  <StatusBar icon="users">
+    {offers.length === 1
+      ? `Someone wants to share a vault with you, called “${offers[0].name}”. It isn't added until you accept.`
+      : `${offers.length} vaults are shared with you. They aren't added until you accept.`}
+    <button type="button" class="btn ghost sm deny" onclick={() => (offerOpen = true)}>Take a look</button>
   </StatusBar>
 {:else if conflicts > 0}
   <StatusBar icon="alert" tone="danger">
@@ -1356,6 +1368,26 @@
   />
 {/if}
 
+{#if offerOpen && offers[0]}
+  {const offer = $derived(offers[0])}
+  <OfferDialog
+    {offer}
+    onaccepted={(list) => {
+      const { vault: id, name } = offer;
+      offerOpen = false;
+      offers = offers.slice(1);
+      vaults = list;
+      chooseVault(id);
+      showNotice(`“${name}” is in your vaults now.`);
+    }}
+    ondeclined={() => {
+      offerOpen = false;
+      offers = offers.slice(1);
+      showNotice("Declined. You're not in that vault.");
+    }}
+    onclose={() => (offerOpen = false)}
+  />
+{/if}
 {#if conflictsOpen}
   <ConflictDialog
     onclose={() => (conflictsOpen = false)}

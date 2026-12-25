@@ -94,6 +94,8 @@
     "allow-sign-out",
     "allow-change-member-role",
     "allow-remove-member",
+    "allow-accept-offer",
+    "allow-decline-offer",
     "allow-leave-vault",
     "allow-delete-vault",
     "allow-email-available",
