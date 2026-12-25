@@ -2,7 +2,7 @@
 // or restyle. It fills logins, answers save offers, and turns the fill
 // menu and save offers on websites on or off.
 
-import type { AddressChoice, CardChoice, LoginChoice, Offer, PairingState, View } from "./background.js";
+import type { AddressChoice, CardChoice, LoginChoice, Offer, PairingState, Upgraded, View } from "./background.js";
 
 /** The access the website features need; see background.ts. */
 const SITES: chrome.permissions.Permissions = { origins: ["https://*/*", "http://*/*"] };
@@ -83,7 +83,7 @@ function render(view: View) {
     case "other_sites":
       return renderOtherSites(view);
     case "logins":
-      return renderLogins(view.logins, view.insecure, view.site, view.lookalike, view.cards, view.addresses);
+      return renderLogins(view.logins, view.insecure, view.site, view.lookalike, view.cards, view.addresses, view.fresh);
   }
 }
 
@@ -192,6 +192,7 @@ function renderLogins(
   lookalike: string | null,
   cards: CardChoice[] | null,
   addresses: AddressChoice[] | null,
+  fresh: boolean,
 ) {
   const nodes: Node[] = [];
   if (lookalike) {
@@ -207,9 +208,28 @@ function renderLogins(
     nodes.push(el("p", "This page isn't secure. Anyone on your network could see what you send.", "warn"));
   }
   const details = detailsSections(cards, addresses);
+  // Not on a page pretending to be another site.
+  if (fresh && !lookalike) {
+    const make = el("button", "Make a new password", "primary");
+    make.addEventListener("click", async () => {
+      make.disabled = true;
+      const result = await send<"filled" | "failed" | View>({ cmd: "fill_new" });
+      if (result === "filled") {
+        show(el("h1", "Filled"), el("p", "A new strong password is in the form. When you send it, BlackBoxus offers to save it."));
+        setTimeout(() => window.close(), 3500);
+      } else if (result === "failed") {
+        make.disabled = false;
+        make.textContent = "No form found";
+      } else {
+        render(result);
+      }
+    });
+    nodes.push(el("p", "This page asks for a new password.", "small"), make);
+  }
   if (logins.length === 0) {
     // A checkout or delivery form: its cards and addresses are what matter.
     if (details.length > 0) return show(...nodes, ...details);
+    if (fresh && !lookalike) return show(...nodes);
     nodes.push(el("h1", "No logins for this site"), el("p", "Add one in the BlackBoxus app, with this site's address."));
     return show(...nodes);
   }
@@ -272,7 +292,15 @@ function renderPairing(state: PairingState | null) {
 /** A login submitted on this tab, waiting to be saved or not. */
 async function renderOffer() {
   const offer = await send<Offer | null>({ cmd: "pending_save" });
-  if (!offer) return offerBox.replaceChildren();
+  if (!offer) {
+    // A passkey a site added to the login just filled (spec 14.8).
+    const added = await send<Upgraded | null>({ cmd: "upgraded" });
+    if (!added) return offerBox.replaceChildren();
+    return offerBox.replaceChildren(
+      el("p", `Passkey added for ${added.site}`, "offer-title"),
+      el("p", `The site added a passkey to ${added.user}. It's in your vault with the login, and your password still works.`, "small"),
+    );
+  }
   const save = el("button", offer.update ? "Update" : "Save", "primary");
   const later = el("button", "Not now");
   const answer = async (keep: boolean) => {

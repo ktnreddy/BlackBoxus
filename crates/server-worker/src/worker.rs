@@ -370,6 +370,7 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
         Route::Sessions => sessions(req, &db, api, now).await,
         Route::SignIns => sign_ins(req, &db, api, now).await,
         Route::SessionsEndOthers => end_other_sessions(req, &db, api, env, now).await,
+        Route::LockOthers => lock_others(req, &db, api, env, now).await,
         Route::SessionEnd(hash) => end_session(req, &db, api, env, &hash, now).await,
         Route::LinkCreate => link_create(req, &db, api, now).await,
         Route::Links => links(req, &db, api, now).await,
@@ -2593,6 +2594,23 @@ async fn end_other_sessions(
     json(&SessionsEndedResponse {
         ended: u64::try_from(ended.len()).unwrap_or(u64::MAX),
     })
+}
+
+/// `POST /v1/lock`: asks the account's other devices to lock (spec section
+/// 12.12). A trusted contact's read-only session can't.
+async fn lock_others(req: &Request, db: &D1Database, api: &Api, env: &Env, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    if session.read_only {
+        return Err(ApiError::Core(CoreError::NotAllowed));
+    }
+    crate::notify::lock_others(
+        env,
+        &session.account_id,
+        &crate::notify::session_tag(&session.token_hash),
+    )
+    .await
+    .map_err(storage)?;
+    Ok("{}".into())
 }
 
 #[derive(Deserialize)]

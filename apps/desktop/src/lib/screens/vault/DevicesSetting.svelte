@@ -7,6 +7,7 @@
     deviceName,
     errorMessage,
     listDevices,
+    lockOtherDevices,
     signOutDevice,
     signOutOtherDevices,
     type Device,
@@ -33,6 +34,19 @@
   });
 
   const others = $derived(devices?.filter((d) => !d.current) ?? []);
+
+  async function lockOthers() {
+    busy = true;
+    error = "";
+    try {
+      await lockOtherDevices();
+      onnotice("Your other devices are locking. One that's offline locks once it's back online.");
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      busy = false;
+    }
+  }
 
   async function signOut(id: string) {
     if (confirming !== id) {
@@ -97,6 +111,14 @@
         </li>
       {/each}
     </ul>
+    {#if others.some((d) => !d.read_only)}
+      <div class="all">
+        <button type="button" class="btn ghost sm" disabled={busy} onclick={lockOthers}>
+          <Icon name="lock" size={15} />Lock my other devices
+        </button>
+        <span class="small">They stay signed in. Handy if you left one open.</span>
+      </div>
+    {/if}
     {#if others.length > 1}
       <button
         type="button"
@@ -170,6 +192,12 @@
     background: var(--panel-2);
     color: var(--accent-soft);
     font-size: 12px;
+  }
+  .all {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
   }
   .start {
     align-self: flex-start;

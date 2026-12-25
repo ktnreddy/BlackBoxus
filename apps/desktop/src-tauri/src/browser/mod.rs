@@ -576,6 +576,19 @@ fn answer(
                 })
                 .unwrap_or_else(|_| json!({ "error": "locked" }))
         }
+        Request::NewPassword { url, field } => {
+            // Only while open, so the login it is for can be saved after.
+            if status.locked || status.account.is_none() {
+                return json!({ "error": "locked" });
+            }
+            let Some(origin) = matching::fillable_origin(url) else {
+                return json!({ "error": "no_match" });
+            };
+            app_core::generator::for_site(url, field).map_or_else(
+                |_| json!({ "error": "failed" }),
+                |made| json!({ "origin": origin, "password": made.password.as_str() }),
+            )
+        }
         Request::CopyCode { url, vault, item } => copy_code(state, url, vault, item),
         Request::Cards => app_core::autofill::answer(state, &Ask::Cards),
         Request::Addresses => app_core::autofill::answer(state, &Ask::Addresses),
@@ -1034,6 +1047,15 @@ mod tests {
         );
         // No cards or addresses saved yet; a card is never filled into an
         // http page, whatever the item.
+        // A new password fits the page's field, for the page's own origin.
+        let made = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"new_password","url":"https://example.com/join?x=1","field":{"rules":null,"min":null,"max":12}}"#,
+        );
+        assert_eq!(made["origin"], "https://example.com");
+        assert_eq!(made["password"].as_str().map(str::len), Some(12));
         let none = ask(&state, &bridge, "p1", r#"{"op":"cards"}"#);
         assert_eq!(none["cards"].as_array().map(Vec::len), Some(0), "{none}");
         let none = ask(&state, &bridge, "p1", r#"{"op":"addresses"}"#);

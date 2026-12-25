@@ -111,6 +111,15 @@ pub enum Request {
         #[serde(default)]
         top: Option<String>,
     },
+    /// A new password for a sign-up or change-password form, fitting the
+    /// site's own rules.
+    NewPassword {
+        /// The page's address.
+        url: String,
+        /// What the page says about the field.
+        #[serde(default)]
+        field: app_core::password_rules::Field,
+    },
     /// Copies a login's current one-time code to the clipboard, cleared
     /// again as other copies are, for a code asked for after the sign-in.
     CopyCode {

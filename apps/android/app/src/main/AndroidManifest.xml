@@ -187,6 +187,39 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_new_password" />
         </receiver>
+        <receiver
+            android:name=".widgets.LockAllWidget"
+            android:exported="false"
+            android:label="@string/widget_lock_all">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_lock_all" />
+        </receiver>
+        <receiver
+            android:name=".widgets.DropWidget"
+            android:exported="false"
+            android:label="@string/widget_drop">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_drop" />
+        </receiver>
+        <receiver
+            android:name=".widgets.ComingWidget"
+            android:exported="false"
+            android:label="@string/widget_coming">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_coming" />
+        </receiver>
         <!-- What the tile and the widget open, as a sheet over the screen. -->
         <activity
             android:name=".widgets.WidgetActivity"
@@ -197,6 +230,20 @@
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".widgets.NewPasswordActivity"
+            android:theme="@style/Theme.BlackBoxus.Sheet"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".widgets.LockAllActivity"
+            android:theme="@style/Theme.BlackBoxus.Sheet"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".widgets.DropInActivity"
             android:theme="@style/Theme.BlackBoxus.Sheet"
             android:excludeFromRecents="true"
             android:taskAffinity=""
@@ -217,6 +264,17 @@
         </activity>
         <activity
             android:name=".widgets.DetailsSetupActivity"
+            android:theme="@style/Theme.BlackBoxus.Sheet"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".widgets.ComingSetupActivity"
             android:theme="@style/Theme.BlackBoxus.Sheet"
             android:excludeFromRecents="true"
             android:taskAffinity=""

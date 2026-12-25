@@ -15,6 +15,15 @@ export interface Probe {
   fields: boolean;
   card: boolean;
   address: boolean;
+  /** It has a field for a new password, and what it says about it. */
+  fresh: NewField | null;
+}
+
+/** A new password field's own rules: its attributes. */
+export interface NewField {
+  rules: string | null;
+  min: number | null;
+  max: number | null;
 }
 
 export function probeFields(): Probe {
@@ -43,7 +52,46 @@ export function probeFields(): Probe {
   const fields =
     inputs.some((i) => i.type === "password" || /\b(username|one-time-code)\b/.test(i.autocomplete)) ||
     (!address && !card && inputs.some((i) => i.type === "email" || /\bemail\b/.test(i.autocomplete)));
-  return { url: location.href, fields, card, address };
+  // A field for a new password says so, or comes with one to repeat it in.
+  const passwords = inputs.filter((i) => i.type === "password");
+  const marked = passwords.filter((i) => /\bnew-password\b/.test(i.autocomplete));
+  const plain = passwords.filter((i) => !/\bcurrent-password\b/.test(i.autocomplete));
+  const made = marked[0] ?? (plain.length >= 2 ? plain.at(-1) : undefined);
+  const fresh = made
+    ? {
+        rules: made.getAttribute("passwordrules")?.slice(0, 2000) ?? null,
+        min: made.minLength > 0 ? made.minLength : null,
+        max: made.maxLength > 0 ? made.maxLength : null,
+      }
+    : null;
+  return { url: location.href, fields, card, address, fresh };
+}
+
+/** Fills a new password into this frame's field for one, and the field to
+ *  repeat it in; the current one, on a change form, is left alone. */
+export function fillNew(origin: string, password: string): FillResult {
+  if (location.origin !== origin) return "wrong_origin";
+  const visible = (el: HTMLInputElement): boolean => {
+    if (el.disabled || el.readOnly) return false;
+    const box = el.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) return false;
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.visibility === "hidden" || style.display === "none" || Number(style.opacity) < 0.1) return false;
+    }
+    return true;
+  };
+  const passwords = [...document.querySelectorAll("input")].filter((i) => i.type === "password" && visible(i));
+  const marked = passwords.filter((i) => /\bnew-password\b/.test(i.autocomplete));
+  const plain = passwords.filter((i) => !/\bcurrent-password\b/.test(i.autocomplete));
+  const into = marked.length > 0 ? marked : plain.length >= 2 ? plain.slice(-2) : [];
+  for (const el of into) {
+    el.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, password);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  return into.length > 0 ? "filled" : "no_fields";
 }
 
 /** One part of a card or address, and how to tell its field: the

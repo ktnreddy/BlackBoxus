@@ -53,6 +53,9 @@ import io.github.ktnreddy.blackboxus.core.ItemView
 import io.github.ktnreddy.blackboxus.core.Synced
 import io.github.ktnreddy.blackboxus.core.VaultSummary
 import io.github.ktnreddy.blackboxus.core.errorMessage
+import io.github.ktnreddy.blackboxus.widgets.WidgetKind
+import io.github.ktnreddy.blackboxus.widgets.WidgetStore
+import io.github.ktnreddy.blackboxus.widgets.Widgets
 import io.github.ktnreddy.blackboxus.ui.AppIcon
 import io.github.ktnreddy.blackboxus.ui.AppIconView
 import io.github.ktnreddy.blackboxus.ui.LetterBadge
@@ -220,6 +223,39 @@ fun Main(
         show(Page.Edit(null, "login", waiting.password))
     }
 
+    // Tapped on the Coming up widget: that item, once its vault is here.
+    val waitingItem by io.github.ktnreddy.blackboxus.ui.QuickActions.item.collectAsState()
+    LaunchedEffect(waitingItem, vaults) {
+        val key = waitingItem ?: return@LaunchedEffect
+        if (vaults.isEmpty()) return@LaunchedEffect
+        io.github.ktnreddy.blackboxus.ui.QuickActions.item.value = null
+        val entry = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val kept = WidgetStore.read(context, WidgetKind.Coming)
+            kept.entries.firstOrNull { it.key == key && kept.account == Widgets.activeId(status) }
+        }
+        if (entry == null || vaults.none { it.id == entry.vault }) return@LaunchedEffect
+        if (vaultId != entry.vault) {
+            vaultId = entry.vault
+            scope.launch { refreshItems() }
+        }
+        tab = Tab.Vaults
+        sheet = null
+        if (pages.lastOrNull() !is Page.Edit) show(Page.Item(entry.item))
+    }
+
+    /** What was dropped in from the home screen becomes items. */
+    suspend fun putDropsAway() {
+        val filed = runCatching { Api.putDropsAway() }.getOrElse {
+            if ((it as? CoreException)?.code != "locked") notify(errorMessage(it))
+            return
+        }
+        if (filed.count == 0) return
+        refreshItems()
+        runCatching { vaults = Api.localVaults().vaults }
+        notify("${filed.count} dropped-in ${if (filed.count == 1) "item is" else "items are"} in ${filed.vault}, tagged Dropped in.", 8000)
+        withContext(kotlinx.coroutines.Dispatchers.IO) { Widgets.drawDrop(context.applicationContext) }
+    }
+
     fun listed(all: List<ItemSummary>) = all.count { it.trashed_ms == null && it.archived_ms == null }
 
     suspend fun refreshPending() {
@@ -305,6 +341,7 @@ fun Main(
             syncedAt = System.currentTimeMillis()
             refreshItems()
             // Items in the trash for 30 days are deleted for good.
+            putDropsAway()
             runCatching { Api.purgeOldTrash() }.onSuccess { if (it > 0) refreshItems() }
         } catch (e: CoreException) {
             if (e.code == "signed_out") {
@@ -375,7 +412,11 @@ fun Main(
                         if (pages.lastOrNull() !is Page.Edit) refreshItems()
                     }
                     "locked-away" -> runCatching { Api.status() }
-                        .onSuccess { onChange(it, if (event.payload.contains("asked")) null else "Locked because you left the app.") }
+                        .onSuccess { onChange(it, when {
+                            event.payload.contains("asked") -> null
+                            event.payload.contains("elsewhere") -> "Locked from another of your devices."
+                            else -> "Locked because you left the app."
+                        }) }
                     "app-back" -> {
                         lastTouch = System.currentTimeMillis()
                         if (!syncing) sync()

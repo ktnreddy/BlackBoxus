@@ -11,16 +11,33 @@
 
   let {
     onuse,
+    url,
     onclose,
     onnotice,
   }: {
     /** Set when opened from the item editor: puts the password in the form. */
     onuse?: (password: string) => void;
+    /** The website it is for, whose own rules it can fit. */
+    url?: string | undefined;
     onclose: () => void;
     onnotice: (text: string) => void;
   } = $props();
 
-  let kind = $state<"random" | "passphrase">("random");
+  let kind = $state<"random" | "passphrase" | "site">("random");
+  /** The website, when it has rules of its own. */
+  let site = $state("");
+  $effect(() => {
+    if (!url) return;
+    generatePassword({ kind: "site", url }).then(
+      (made) => {
+        if (!made.fits_site) return;
+        site = url;
+        kind = "site";
+      },
+      () => {},
+    );
+  });
+  const siteName = $derived(site.replace(/^[a-z]+:\/\//i, "").replace(/^www\./i, "").replace(/[/:?#].*$/, ""));
   let length = $state(20);
   let digits = $state(true);
   let symbols = $state(true);
@@ -37,7 +54,9 @@
   let error = $state("");
 
   const options = $derived<GeneratorOptions>(
-    kind === "random"
+    kind === "site"
+      ? { kind, url: site }
+      : kind === "random"
       ? { kind, length, digits, symbols }
       : { kind, words, separator, capitalise, number },
   );
@@ -107,6 +126,9 @@
         aria-pressed={kind === "passphrase"}
         onclick={() => (kind = "passphrase")}>Passphrase</button
       >
+      {#if site}
+        <button type="button" aria-pressed={kind === "site"} onclick={() => (kind = "site")}>For {siteName}</button>
+      {/if}
     </div>
 
     <div class="output">
@@ -132,7 +154,9 @@
       </div>
     {/if}
 
-    {#if kind === "random"}
+    {#if kind === "site"}
+      <p class="small">{siteName} turns some passwords down. This one fits its rules for length and characters.</p>
+    {:else if kind === "random"}
       <div>
         <div class="slider-head">
           <label for="gen-length">Length</label><span class="big">{length}</span>

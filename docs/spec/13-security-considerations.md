@@ -108,6 +108,10 @@ A malicious or failing server can delete everything it stores. Clients SHOULD ke
 
 The extension can fill any login the user saved for a site into that site's pages, so a page that is compromised, or a subdomain controlled by someone else, can receive it once the user clicks Fill. Section 14.9 covers this and the other limits of the browser bridge, and section 14.6.2 how the fill menu resists being hidden or covered.
 
+### 13.6.13 Locking other devices
+
+"Lock my other devices" (Section 12.12) goes through the server and reaches a device only while it is online. A malicious server can keep it from arriving, and a device that stays offline doesn't hear of it, so it is no answer to a stolen device that is already open: signing the device out and changing the master password are. Each device's own "Lock after" doesn't depend on the server. The server can also make up a request, which only locks.
+
 ## 13.7 Issues found in this review
 
 Reviewing the sections together found these problems, which are fixed in this version of the specification:

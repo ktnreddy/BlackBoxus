@@ -331,6 +331,21 @@ pub(crate) async fn save_attachment(
     Ok(true)
 }
 
+/// An attached picture, to look at in the window.
+#[tauri::command]
+pub(crate) async fn view_attachment(
+    app: AppHandle,
+    vault: String,
+    item: String,
+    index: usize,
+    owner: Option<String>,
+) -> Result<api::Picture, AppError> {
+    blocking(app, move |state| {
+        api::view_attachment(state, vault, item, index, owner)
+    })
+    .await
+}
+
 /// Removes an attached file from an item, and from the server.
 #[tauri::command]
 pub(crate) async fn remove_attachment(
@@ -1085,6 +1100,12 @@ pub(crate) async fn list_devices(app: AppHandle) -> Result<Vec<DeviceView>, AppE
 #[tauri::command]
 pub(crate) async fn sign_out_device(app: AppHandle, id: String) -> Result<(), AppError> {
     blocking(app, move |state| api::sign_out_device(state, id)).await
+}
+
+/// Locks every other device: now, or once it's online.
+#[tauri::command]
+pub(crate) async fn lock_other_devices(app: AppHandle) -> Result<(), AppError> {
+    blocking(app, api::lock_other_devices).await
 }
 
 /// Signs out every device but this one. Returns how many.

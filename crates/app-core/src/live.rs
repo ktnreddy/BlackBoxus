@@ -49,12 +49,18 @@ pub enum Hint {
     Emergency,
     /// The account signed in on a device it hadn't used before.
     SignIn,
+    /// Another of the account's devices asked this one to lock.
+    Locked {
+        /// How long ago.
+        ago_ms: u64,
+    },
 }
 
 #[derive(Deserialize)]
 struct HintJson {
     t: String,
     id: Option<String>,
+    ago_ms: Option<u64>,
 }
 
 /// Reads a hint from the server. Anything else is ignored.
@@ -71,6 +77,9 @@ fn parse(text: &str) -> Option<Hint> {
         ("shares", _) => Some(Hint::Shares),
         ("emergency", _) => Some(Hint::Emergency),
         ("sign_in", _) => Some(Hint::SignIn),
+        ("locked", _) => Some(Hint::Locked {
+            ago_ms: json.ago_ms?,
+        }),
         _ => None,
     }
 }
@@ -204,10 +213,20 @@ fn listen(host: &impl Host, url: &str, authorization: &str, stop: &AtomicBool) -
         }
         match ws.read() {
             Ok(Message::Text(text)) => {
-                if let Some(hint) = parse(text.as_str())
-                    && let Ok(hint) = serde_json::to_value(hint)
-                {
-                    host.emit("server-hint", hint);
+                match parse(text.as_str()) {
+                    // Done here, not by the window: a phone's screens may
+                    // not be running.
+                    Some(Hint::Locked { ago_ms }) => {
+                        if crate::away::lock_asked(host, ago_ms) {
+                            return Ended::Stopped;
+                        }
+                    }
+                    Some(hint) => {
+                        if let Ok(hint) = serde_json::to_value(hint) {
+                            host.emit("server-hint", hint);
+                        }
+                    }
+                    None => {}
                 }
             }
             Ok(Message::Close(_)) => return Ended::Lost,
@@ -243,6 +262,11 @@ mod tests {
         assert_eq!(parse(r#"{"t":"emergency"}"#), Some(Hint::Emergency));
         assert_eq!(parse(r#"{"t":"sign_in"}"#), Some(Hint::SignIn));
         assert_eq!(parse(r#"{"t":"vault","id":"not an id"}"#), None);
+        assert_eq!(
+            parse(r#"{"t":"locked","ago_ms":1500}"#),
+            Some(Hint::Locked { ago_ms: 1500 })
+        );
+        assert_eq!(parse(r#"{"t":"locked"}"#), None);
         assert_eq!(parse(r#"{"t":"vault"}"#), None);
         assert_eq!(parse(r#"{"t":"other"}"#), None);
         assert_eq!(parse("not json"), None);

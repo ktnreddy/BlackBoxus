@@ -226,6 +226,9 @@ fun EditItem(
         }
     }
 
+    /** The website and the password last made to fit its rules. */
+    var fitted by remember { mutableStateOf<Pair<String, String>?>(null) }
+
     // Rate the password as it's typed.
     val password = values["password"] ?: ""
     LaunchedEffect(password, kind) {
@@ -260,7 +263,7 @@ fun EditItem(
                     // A custom field left empty altogether is dropped.
                     fields = fields.filter { !custom(it.kind) || it.label.isNotBlank() || it.value.isNotEmpty() },
                     tags = tagText.split(",").map { it.trim() }.filter { it.isNotEmpty() },
-                    expires = if (kind == "login") expires else null,
+                    expires = if (kind == "card") null else expires,
                 )
                 val id = Api.saveItem(target.id, existing?.id, input)
                 values.clear()
@@ -332,13 +335,20 @@ fun EditItem(
                         Field(value, set, label = "Password", password = true, enabled = enabled, trailing = {
                             IconButton(AppIcon.Refresh, "Make a new password", {
                                 scope.launch {
-                                    runCatching { Api.passphrase() }
-                                        .onSuccess { values["password"] = it.password }
+                                    val url = values["url"].orEmpty()
+                                    runCatching { Api.passwordFor(url) }
+                                        .onSuccess {
+                                            values["password"] = it.password
+                                            fitted = if (it.fits_site) url to it.password else null
+                                        }
                                         .onFailure { error = errorMessage(it) }
                                 }
                             }, filled = true, enabled = enabled)
                         })
                         rating?.let { StrengthMeter(it.score, it.label) }
+                        if (fitted == values["url"].orEmpty() to value) {
+                            Text("Made to fit this website's own password rules.", style = Type.small, modifier = Modifier.padding(horizontal = 4.dp))
+                        }
                     }
                     s.multiline -> AreaField(value, set, label = s.label, minLines = 4, mono = false)
                     else -> Field(
@@ -379,8 +389,13 @@ fun EditItem(
                 }
             }
 
-            if (kind == "login") {
-                LabelledBox("Change the password by", "Optional. Security reminds you 30 days before.") {
+            // A card has its own expiry date.
+            if (kind != "card") {
+                LabelledBox(
+                    if (kind == "login") "Change the password by" else "Runs out on",
+                    if (kind == "login") "Optional. Security reminds you 30 days before."
+                    else "Optional, for a passport, a warranty or the like. Security reminds you two months before.",
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             if (expires.isEmpty()) "No date" else day(LocalDate.parse(expires).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()),

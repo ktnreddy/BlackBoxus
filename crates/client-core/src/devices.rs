@@ -84,6 +84,17 @@ pub fn sign_out_request(session: &Session, id: &str) -> Result<Request> {
     })
 }
 
+/// `POST /v1/lock`: locks every other device, now or once it's online.
+#[must_use]
+pub fn lock_others_request(session: &Session) -> Request {
+    Request {
+        method: Method::Post,
+        path: "/v1/lock".into(),
+        body: None,
+        authorization: Some(session.authorization()),
+    }
+}
+
 /// `DELETE /v1/sessions`: signs out every device but this one.
 #[must_use]
 pub fn sign_out_others_request(session: &Session) -> Request {

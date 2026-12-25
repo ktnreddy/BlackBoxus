@@ -1,7 +1,7 @@
 # Roadmap
 
 What BlackBoxus has, what similar apps have that it doesn't, and when each
-gap is planned. Updated 16 December 2026.
+gap is planned. Updated 24 December 2026.
 
 ## What BlackBoxus already has
 
@@ -119,7 +119,7 @@ All done, except what's marked as moved below.
   - The one-time code copied by itself after a login is filled, ready to
     paste on the next page
   - An in-app notice when the account signs in on a new device. The
-    email too moved to 1.1: it needs a domain of our own set up for
+    email has to wait: it needs a domain of our own set up for
     Cloudflare's email sending, since the server runs on workers.dev
   - A new device added by approving it from a signed-in phone (a QR
     code), instead of typing the Secret Key
@@ -136,6 +136,11 @@ All done, except what's marked as moved below.
   the notice and link. The native
   Android app keeps today's package name and signing key, so it installs
   over the current one and keeps everyone's data
+- The rest of what was once planned for 1.1: the browser's own sign-in
+  box, passkey upgrades and new passwords in the extension; looking at
+  attached pictures in the app; generated passwords that fit a site's own
+  rules; a "Runs out on" date for passports, warranties and the like
+- Locking all your other devices from any of them
 - Security keys as a second step, next to the authenticator app, on
   Android and computers
 - Full history of each item, and acting on many items at once
@@ -144,8 +149,9 @@ All done, except what's marked as moved below.
 - Expiring cards and plain-http sites in Password health; a right-click
   menu in the browser extension
 - Android: a lock tile in Quick Settings, and home screen widgets for
-  quick picks (logins, codes and cards), form details and new
-  passwords that never show a secret
+  quick picks (logins, codes and cards), form details, new passwords,
+  what runs out next, dropping something in without unlocking, and
+  locking every device. None ever shows a secret
 - Toolchain: builds on Node 26 (the current long-term support version)
   with matching `@types/node`; the browser
   extension and the desktop app on TypeScript 7 (the desktop's Svelte
@@ -160,20 +166,17 @@ All done, except what's marked as moved below.
   checksums and build attestations, with one "Source code" link in the
   site's footer and the app's About screen
 
-### 1.1: more for autofill and the vault
+### Waiting for something outside the code
 
-- An email when the account signs in on a new device, once there's a
-  domain for sending it
-- Passkeys on Windows, which needs the app packaged as MSIX; passkey
-  upgrades on iPhone and in the browser extension
+- An email when the account signs in on a new device: needs a domain for
+  sending it
+- Passkeys for Windows apps: needs the app packaged and signed as MSIX.
+  Websites on Windows are covered by the browser extension
+- Security keys on iPhone and iPad: needs Apple signing
+- Passkey upgrades on iPhone: not possible while the AutoFill extension
+  keeps no key of its own and has to ask before each use, which we prefer
 
-- The browser's own sign-in popups (HTTP basic authentication) in the
-  extension
-- Image previews for attachments, and a site's own password rules in the
-  generator
-- Security keys on iPhone and iPad, after Apple signing
-
-### 1.2: reach
+### Next: reach
 
 - Languages, starting with Hindi and other Indian languages
 - One-time codes on Wear OS and Apple Watch

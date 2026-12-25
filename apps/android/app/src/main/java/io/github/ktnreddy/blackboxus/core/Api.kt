@@ -135,6 +135,8 @@ data class ItemSummary(
     val favorite: Boolean = false,
     val tags: List<String> = emptyList(),
     val expires: String? = null,
+    /** The last day it's good for: a card's month's end, or the date above. */
+    val due: String? = null,
     val trashed_ms: Long? = null,
     val archived_ms: Long? = null,
 )
@@ -183,7 +185,15 @@ data class PasskeyView(val site: String, val user_name: String = "", val display
 data class TotpCode(val code: String, val period: Int = 30, val remaining: Int = 0)
 
 @Serializable
-data class Generated(val password: String, val bits: Int = 0, val label: String = "")
+data class Generated(
+    val password: String, val bits: Int = 0, val label: String = "",
+    /** Made to fit the site's own rules. */
+    val fits_site: Boolean = false,
+)
+
+/** An attached picture. */
+@Serializable
+class Picture(val name: String, val mime: String, val data: String)
 
 /** A field as typed into the edit form. */
 @Serializable
@@ -218,7 +228,21 @@ data class SiteAdvice(val vault: String, val vault_name: String = "", val item: 
 
 /** A card that has expired or soon will; [month] is the last it works, YYYY-MM. */
 @Serializable
-data class CardDue(val vault: String, val vault_name: String = "", val item: String, val title: String, val month: String = "", val expired: Boolean = false)
+data class CardDue(
+    val vault: String, val vault_name: String = "", val item: String, val title: String,
+    val month: String = "",
+    /** The day it runs out, for anything but a card. */
+    val date: String? = null,
+    val expired: Boolean = false,
+)
+
+/** What was dropped in and still waits, and whether more can be. */
+@Serializable
+data class DropsWaiting(val count: Int = 0, val ready: Boolean = false)
+
+/** What became items after unlocking. */
+@Serializable
+data class DropsFiled(val count: Int = 0, val vault: String = "", val waiting: Int = 0)
 
 @Serializable
 data class Health(
@@ -449,6 +473,10 @@ object Api {
     suspend fun addAttachment(vault: String, item: String, name: String, fd: Int) =
         perform("add_attachment", args("vault" to vault, "item" to item, "name" to name, "fd" to fd))
 
+    /** An attached picture, to look at. Only ever in memory. */
+    suspend fun viewAttachment(vault: String, item: String, index: Int): Picture =
+        request("view_attachment", args("vault" to vault, "item" to item, "index" to index))
+
     /** Writes an attached file, decrypted, to [fd] (opened "wt"). */
     suspend fun openAttachment(vault: String, item: String, index: Int, fd: Int, owner: String? = null) =
         perform("open_attachment", args("vault" to vault, "item" to item, "index" to index, "fd" to fd, "owner" to owner))
@@ -494,6 +522,12 @@ object Api {
     /** The named site logos, drawn [size] pixels square; unknown names are left out. */
     suspend fun siteLogos(names: List<String>, size: Int): Map<String, SiteLogo> =
         request("site_logos", args("names" to kotlinx.serialization.json.JsonArray(names.map { JsonPrimitive(it) }), "size" to size))
+
+    /** What the site at [url] accepts, or a four-word passphrase. */
+    suspend fun passwordFor(url: String): Generated = request(
+        "generate_password",
+        args("options" to JsonObject(mapOf("kind" to JsonPrimitive("site"), "url" to JsonPrimitive(url)))),
+    )
 
     /** A four-word passphrase, as the edit form offers. */
     suspend fun passphrase(): Generated = request(
@@ -545,7 +579,17 @@ object Api {
 
     suspend fun listDevices(): List<DeviceView> = request("list_devices")
     suspend fun signOutDevice(id: String) = perform("sign_out_device", args("id" to id))
+    /** Locks every other device: now, or once it's online. */
+    suspend fun lockOtherDevices() = perform("lock_other_devices")
     suspend fun signOutOtherDevices(): Long = request("sign_out_other_devices")
+
+    // Drop in (spec 6.12): these work while locked.
+    suspend fun dropIn(kind: String, text: String): Int = request("drop_in", args("kind" to kind, "text" to text))
+    /** Drops in the file open on [fd], handed over with `detachFd()`. */
+    suspend fun dropInFile(name: String, fd: Int): Int = request("drop_in_file", args("name" to name, "fd" to fd))
+    suspend fun dropsWaiting(): DropsWaiting = request("drops_waiting")
+    /** Turns them into items; after unlocking. */
+    suspend fun putDropsAway(): DropsFiled = request("put_drops_away")
 
     suspend fun signInNotices(): List<SignInNotice> = request("sign_in_notices")
     suspend fun signInNoticesSeen(untilMs: Long) = perform("sign_in_notices_seen", args("until_ms" to untilMs))

@@ -150,6 +150,20 @@ pub fn lock_now(host: &impl Host) {
     }
 }
 
+/// Another of the account's devices asked this one to lock, `ago_ms` ago
+/// (spec section 12.12). Opened since then, it stays open. Answers whether
+/// it locked.
+pub fn lock_asked(host: &impl Host, ago_ms: u64) -> bool {
+    let state = host.state();
+    let opened = state.read_session(|s| Ok(s.opened_ms));
+    let before = opened.is_ok_and(|at| at <= now_ms().saturating_sub(ago_ms));
+    if before {
+        state.lock();
+        host.emit(LOCKED_EVENT, Value::from("elsewhere"));
+    }
+    before
+}
+
 fn lock(host: &impl Host, state: &AppState) {
     if !state.status().locked {
         state.lock();

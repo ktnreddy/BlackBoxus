@@ -2550,3 +2550,168 @@ fn the_vaults_lock_on_time_while_the_app_is_away() -> Result<(), AppError> {
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+/// An app on another device, with its own folder.
+fn app_in(dir: &std::path::Path) -> NoScreens {
+    NoScreens(std::sync::Arc::new(app_core::state::AppState::new(
+        app_core::storage::Storage::new(dir.to_owned()),
+        Https::new(),
+        app_core::device_unlock::DeviceUnlock::new(
+            dir.join("unlock"),
+            Box::new(app_core::hello::Unavailable),
+        ),
+    )))
+}
+
+#[test]
+#[ignore = "needs a running server"]
+fn one_device_locks_the_others() -> Result<(), AppError> {
+    use app_core::api;
+
+    if keyring_core::get_default_store().is_none() {
+        keyring_core::set_default_store(
+            keyring_core::mock::Store::new().map_err(|_| AppError::Storage)?,
+        );
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("blackboxus-lock-{nonce}"));
+    let (here, there) = (app_in(&dir.join("a")), app_in(&dir.join("b")));
+    let email = format!("lock-{nonce}@example.com");
+    let password = || zeroize::Zeroizing::new(PASSWORD.to_owned());
+    api::create_account(&here.0, email.clone(), password(), password())?;
+    let record = here.0.account().ok_or(AppError::NoAccount)?;
+    let key = here.0.storage.secret_key(&record)?;
+    api::sign_in(&there.0, email, key.to_display_string(), password())?;
+    let locked = |app: &NoScreens| api::app_status(&app.0).locked;
+    let soon = |app: &NoScreens| {
+        (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            locked(app)
+        })
+    };
+    let listen = |app: &NoScreens| -> Result<(), AppError> {
+        api::sync_vaults(app)?;
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        Ok(())
+    };
+
+    // Connected: at once. The one that asked stays open.
+    listen(&here)?;
+    listen(&there)?;
+    api::lock_other_devices(&here.0)?;
+    assert!(soon(&there));
+    assert!(!locked(&here));
+
+    // Opened again since: reconnecting tells it of the old request, and it
+    // stays open.
+    api::unlock(&there.0, password())?;
+    listen(&there)?;
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert!(!locked(&there));
+
+    // Open but not listening (asleep, offline) when asked: it locks when
+    // it's back.
+    api::lock(&there.0);
+    api::unlock(&there.0, password())?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    api::lock_other_devices(&here.0)?;
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(!locked(&there));
+    listen(&there)?;
+    assert!(soon(&there));
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a running server"]
+fn what_is_dropped_in_while_locked_is_put_away() -> Result<(), AppError> {
+    use app_core::{api, drops};
+
+    if keyring_core::get_default_store().is_none() {
+        keyring_core::set_default_store(
+            keyring_core::mock::Store::new().map_err(|_| AppError::Storage)?,
+        );
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("blackboxus-drop-{nonce}"));
+    let app = app_in(&dir);
+    let state = &app.0;
+    let password = || zeroize::Zeroizing::new(PASSWORD.to_owned());
+    let secret = |t: &str| zeroize::Zeroizing::new(t.to_owned());
+    api::create_account(
+        state,
+        format!("drop-{nonce}@example.com"),
+        password(),
+        password(),
+    )?;
+    api::sync_vaults(&app)?;
+
+    // Never unlocked with this: nothing to seal to yet.
+    assert_eq!(
+        drops::add_text(state, "note", secret("x")).err(),
+        Some(AppError::DropInNotReady)
+    );
+    assert_eq!(drops::put_away(state)?.count, 0);
+    api::lock(state);
+
+    assert_eq!(drops::add_text(state, "note", secret("Gate code 4711"))?, 1);
+    assert_eq!(drops::add_text(state, "password", secret("Zk4!pq9#"))?, 2);
+    let code = "otpauth://totp/Mail:alex?secret=JBSWY3DPEHPK3PXP&issuer=Mail";
+    drops::add_text(state, "code", secret(code))?;
+    assert_eq!(drops::add_file(state, "scan.txt", &b"a scan"[..])?, 4);
+    assert_eq!(
+        drops::put_away(state).err(),
+        Some(AppError::Locked),
+        "only once unlocked"
+    );
+    // Nothing readable on the disk.
+    let waiting: Vec<u8> = std::fs::read_dir(dir.join("drop-in"))
+        .map_err(|_| AppError::Storage)?
+        .flatten()
+        .flat_map(|e| std::fs::read(e.path()).unwrap_or_default())
+        .collect();
+    assert!(!waiting.windows(9).any(|w| w == b"Gate code"));
+
+    api::unlock(state, password())?;
+    let vault = api::sync_vaults(&app)?.vaults[0].id.clone();
+    let filed = drops::put_away(state)?;
+    assert_eq!((filed.count, filed.waiting), (4, 0));
+    let items = api::list_items(state, vault.clone(), None)?;
+    assert_eq!(items.len(), 4);
+    assert!(items.iter().all(|i| i.tags == ["Dropped in"]));
+    assert!(items.iter().any(|i| i.title == "Mail" && i.has_code));
+    assert!(
+        items
+            .iter()
+            .any(|i| i.title == "scan.txt" && i.attachments == 1)
+    );
+    // Once is enough.
+    assert_eq!(drops::put_away(state)?.count, 0);
+
+    // A file that isn't a picture isn't shown as one; a picture is, whole.
+    let text = items.iter().find(|i| i.title == "scan.txt");
+    let text = text.ok_or(AppError::NotFound)?.id.clone();
+    let shown = api::view_attachment(state, vault.clone(), text.clone(), 0, None);
+    assert_eq!(shown.err(), Some(AppError::NotAPicture));
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0xff; 5]].concat();
+    api::add_attachment(state, vault.clone(), text.clone(), "id.txt", png.as_slice())?;
+    let shown = api::view_attachment(state, vault, text, 1, None)?;
+    assert_eq!((shown.name.as_str(), shown.mime), ("id.txt", "image/png"));
+    assert_eq!(shown.data.as_str(), "iVBORw0KGgr//////w==");
+
+    // Nothing stays after signing out.
+    api::lock(state);
+    drops::add_text(state, "note", secret("later"))?;
+    api::unlock(state, password())?;
+    api::sign_out(state)?;
+    assert!(!dir.join("drop-in").exists() && !dir.join("drop-in.key").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

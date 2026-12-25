@@ -6,7 +6,7 @@
 
 import { b64, unb64, utf8 } from "./codec.js";
 import { derivePairing, ephemeralKey, importKey, open, seal, sharedSecret } from "./crypto.js";
-import { fillForm, fillLogin, probeFields, type FillResult, type Probe } from "./fill.js";
+import { fillForm, fillLogin, fillNew, probeFields, type FillResult, type Probe } from "./fill.js";
 import { AppUnavailable, Connection } from "./native.js";
 import { forgetPairing, loadPairing, savePairing, type Paired } from "./store.js";
 
@@ -53,6 +53,8 @@ export type View =
       /** Offered when the page has a card form, or an address form. */
       cards: CardChoice[] | null;
       addresses: AddressChoice[] | null;
+      /** The page has a field for a new password. */
+      fresh: boolean;
     }
   | {
       /** The form is in frames of other sites: fill those too? */
@@ -149,6 +151,9 @@ async function state(): Promise<View> {
       view: "logins",
       cards,
       addresses,
+      // Only where the page script runs, which offers to save it: a new
+      // password nobody kept would lock its owner out.
+      fresh: forms.some((f) => f.probe.fresh && f.url.origin === page.origin) && (await chrome.permissions.contains(SITES)),
       site: page.hostname,
       insecure: page.protocol === "http:",
       logins: (answer.logins as LoginChoice[] | undefined) ?? [],
@@ -305,6 +310,33 @@ async function fillDetails(kind: "card" | "address", vault: string, item: string
   return view.view === "no_page" ? "failed" : view;
 }
 
+/** Makes a password that fits the site's rules and fills it into the
+ *  active tab's form for a new one: the page itself, or a frame of the same
+ *  origin. Saving it is offered once the form is sent (spec 14.7). */
+async function fillFresh(): Promise<Filled | View> {
+  const tab = await activeTab();
+  const page = webPage(tab?.url);
+  if (!tab?.id || !page) return "failed";
+  const tabId = tab.id;
+  const form = (await probe(tabId)).find((f) => f.probe.fresh && f.url.origin === page.origin);
+  if (!form) return "failed";
+  let filled = false;
+  const view = await withApp(async (conn, p) => {
+    const made = await ask(conn, p, { op: "new_password", url: form.url.href, field: form.probe.fresh });
+    if (made.error === "locked") return { view: "locked" };
+    if (typeof made.password !== "string" || made.origin !== form.url.origin) {
+      return { view: "error", message: "A password couldn't be made. Try again." };
+    }
+    const [injected] = await chrome.scripting
+      .executeScript({ target: { tabId, frameIds: [form.frameId] }, func: fillNew, args: [form.url.origin, made.password] })
+      .catch(() => []);
+    filled = injected?.result === "filled";
+    return { view: "no_page" };
+  });
+  if (filled) return "filled";
+  return view.view === "no_page" ? "failed" : view;
+}
+
 /** `value` if it is a list of strings. */
 function strings(value: unknown): string[] | null {
   return Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : null;
@@ -330,6 +362,7 @@ async function fillTab(tabId: number, url: string | undefined, vault: string, it
       args: [answer.origin, String(answer.username ?? ""), String(answer.password ?? ""), totp],
     });
     outcome.result = (injected?.result as FillResult | undefined) ?? "failed";
+    if (outcome.result === "filled" && target.frameId === 0) await rememberFilled(tabId, answer.origin, answer.username);
     // The login has a code the page didn't ask for yet: it usually does on
     // the next screen, so the app puts it on the clipboard (cleared again
     // as any copy is).
@@ -472,8 +505,16 @@ async function dropOffer(tabId: number) {
 }
 
 chrome.tabs.onRemoved.addListener(
-  (tabId) => void session.remove([`offer:${tabId}`, `frame:${tabId}`, `username:${tabId}`]),
+  (tabId) =>
+    void session.remove([`offer:${tabId}`, `frame:${tabId}`, `username:${tabId}`, `filled:${tabId}`, `upgraded:${tabId}`]),
 );
+
+/** The login BlackBoxus last filled in a tab: a site may add a passkey to
+ *  it soon after (spec 14.8). Its username only. */
+async function rememberFilled(tabId: number, origin: string, username: unknown) {
+  if (typeof username !== "string" || !username.trim()) return;
+  await session.set({ [`filled:${tabId}`]: { origin, username: username.trim(), at: Date.now() } satisfies Typed });
+}
 
 /** A username typed on the first screen of a sign-in that asks for the
  *  password on the next one. Kept in memory for a few minutes only, for
@@ -617,6 +658,8 @@ function fromPopup(message: Message): Promise<unknown> | null {
       return Promise.resolve(pairing);
     case "fill":
       return message.vault && message.item ? fill(message.vault, message.item) : null;
+    case "fill_new":
+      return fillFresh();
     case "fill_details":
       return (message.kind === "card" || message.kind === "address") && message.vault && message.item
         ? fillDetails(message.kind, message.vault, message.item, {
@@ -633,6 +676,8 @@ function fromPopup(message: Message): Promise<unknown> | null {
         .set({ [PASSKEYS_KEY]: message.keep === true })
         .then(() => syncPageScript())
         .then(() => passkeysOn().then((on) => ({ on })));
+    case "upgraded":
+      return activeTab().then((t) => (t?.id ? takeUpgraded(t.id) : null));
     case "pending_save":
       return activeTab().then((t) => (t?.id ? offerFor(t.id) : null));
     case "save_answer":
@@ -777,6 +822,47 @@ export interface PasskeyChoice {
   display_name: string;
 }
 
+/** How long after a fill a site may add a passkey to that login. */
+const UPGRADE_MS = 5 * 60_000;
+
+/**
+ * A passkey upgrade (WebAuthn's conditional create): the site asks for a
+ * passkey without interrupting, right after a sign-in with a password. Made
+ * without a question only for the very login BlackBoxus just filled in this
+ * tab, on the same site and for the same account; the popup then says so.
+ * Anything else is the browser's to answer.
+ */
+async function upgrade(tabId: number, origin: string, user: string, request: string): Promise<string | null> {
+  const filled = await get<Typed>(`filled:${tabId}`);
+  if (!filled || filled.origin !== origin || Date.now() - filled.at > UPGRADE_MS) return null;
+  if (user.trim().toLowerCase() !== filled.username.toLowerCase()) return null;
+  // Once per fill, however often the page asks.
+  await session.remove(`filled:${tabId}`);
+  const status = await quietly({ op: "status" });
+  if (status?.unlocked !== true) return null;
+  const made = await quietly({ op: "passkey_create", origin, request });
+  if (typeof made?.response !== "string") return null;
+  await session.set({ [`upgraded:${tabId}`]: { site: new URL(origin).hostname, user: filled.username } satisfies Upgraded });
+  await chrome.action.setBadgeBackgroundColor({ tabId, color: "#ff6a1a" }).catch(() => {});
+  await chrome.action.setBadgeText({ tabId, text: "1" }).catch(() => {});
+  return made.response;
+}
+
+/** A passkey added to a login just filled, for the popup to say so. */
+export interface Upgraded {
+  site: string;
+  user: string;
+}
+
+/** What was added in this tab, told once. */
+async function takeUpgraded(tabId: number): Promise<Upgraded | null> {
+  const added = await get<Upgraded>(`upgraded:${tabId}`);
+  if (!added) return null;
+  await session.remove(`upgraded:${tabId}`);
+  if (!(await offerFor(tabId))) await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
+  return added;
+}
+
 /** A page's passkey request, waiting for the user. */
 interface PasskeyAsk {
   id: string;
@@ -877,11 +963,19 @@ async function beginPasskey(port: chrome.runtime.Port, message: unknown): Promis
   if ((sender?.frameId ?? 0) !== 0 && webPage(sender?.tab?.url)?.origin !== origin) return other();
   const kind = m.kind;
   const conditional = m.mediation === "conditional";
-  // Passkey upgrades stay with the browser (webauthn.ts never sends them).
-  if (kind === "create" && conditional) return other();
   const request = JSON.stringify(m.options);
   if (request.length > 32_000) return other();
   const { site, user } = describe(kind, m.options as Record<string, unknown>, frame);
+  if (kind === "create" && conditional) {
+    const credential = await upgrade(tabId, origin, user, request);
+    if (credential === null) return other();
+    try {
+      port.postMessage({ outcome: "ok", credential } satisfies PasskeyAnswer);
+    } catch {
+      // The page went away; the passkey is saved all the same.
+    }
+    return null;
+  }
   const a: PasskeyAsk = {
     id: newToken(),
     port,
@@ -948,6 +1042,12 @@ chrome.runtime.onConnect.addListener((port) => {
 
 // Closing the window is saying no.
 chrome.windows.onRemoved.addListener((windowId) => {
+  for (const a of auths.values()) {
+    if (a.windowId === windowId) {
+      a.windowId = null;
+      finishAuth(a, { cancel: true });
+    }
+  }
   for (const a of asks.values()) {
     if (a.windowId === windowId) {
       a.windowId = null;
@@ -990,9 +1090,144 @@ async function usePasskey(a: PasskeyAsk, vault?: string, item?: string): Promise
   return { error: "The passkey couldn't be saved. Try again." };
 }
 
+// ── The browser's own sign-in box (spec 14.6.4) ─────────────────────────
+
+/** A page that asks for a name and password before it loads (HTTP
+ *  authentication), waiting for the user to choose. */
+interface AuthAsk {
+  id: string;
+  /** The browser's number for the request. */
+  request: string;
+  tabId: number;
+  url: URL;
+  logins: LoginChoice[];
+  locked: boolean;
+  windowId: number | null;
+  answer: (response: chrome.webRequest.BlockingResponse) => void;
+}
+
+const auths = new Map<string, AuthAsk>();
+/** Requests already answered with a login: asked again, it was wrong, and
+ *  the browser asks instead. */
+const authTried = new Set<string>();
+
+function finishAuth(a: AuthAsk, response: chrome.webRequest.BlockingResponse) {
+  if (!auths.delete(a.id)) return;
+  a.answer(response);
+  if (a.windowId !== null) void chrome.windows.remove(a.windowId).catch(() => {});
+}
+
+/** Looks up the page's logins; false if there is nothing to ask about. */
+async function refreshAuth(a: AuthAsk): Promise<boolean> {
+  const status = await quietly({ op: "status" });
+  if (!status?.account) return false;
+  a.locked = status.unlocked !== true;
+  if (a.locked) return true;
+  const answer = await quietly({ op: "logins", url: a.url.href });
+  a.logins = Array.isArray(answer?.logins) ? (answer.logins as LoginChoice[]) : [];
+  return a.logins.length > 0;
+}
+
+async function beginAuth(
+  details: chrome.webRequest.OnAuthRequiredDetails,
+  answer: (response: chrome.webRequest.BlockingResponse) => void,
+) {
+  // An empty answer leaves it to the browser's own box.
+  const url = webPage(details.url);
+  // Only the page itself: a picture or frame inside it could be anyone's,
+  // and only a site's own sign-in, never a proxy's.
+  if (!url || details.isProxy || details.tabId < 0 || details.type !== "main_frame" || authTried.has(details.requestId)) {
+    return answer({});
+  }
+  const a: AuthAsk = {
+    id: newToken(),
+    request: details.requestId,
+    tabId: details.tabId,
+    // Without a name or password in the address itself.
+    url: new URL(url.pathname, url.origin),
+    logins: [],
+    locked: false,
+    windowId: null,
+    answer,
+  };
+  if (!(await refreshAuth(a))) return answer({});
+  for (const old of auths.values()) if (old.tabId === a.tabId) finishAuth(old, { cancel: true });
+  auths.set(a.id, a);
+  const win = await chrome.windows
+    .create({ url: chrome.runtime.getURL(`passkey.html#${a.id}`), type: "popup", width: 400, height: 500, focused: true })
+    .catch(() => null);
+  if (!win?.id) return finishAuth(a, {});
+  a.windowId = win.id;
+  // Answered or closed while the window was opening.
+  if (!auths.has(a.id)) void chrome.windows.remove(win.id).catch(() => {});
+}
+
+chrome.webRequest.onAuthRequired.addListener(
+  (details, answer) => {
+    void beginAuth(details, answer ?? (() => {})).catch(() => answer?.({}));
+    return undefined;
+  },
+  { urls: ["https://*/*", "http://*/*"], types: ["main_frame"] },
+  ["asyncBlocking"],
+);
+for (const event of [chrome.webRequest.onCompleted, chrome.webRequest.onErrorOccurred]) {
+  event.addListener(
+    (details: { requestId: string }) => {
+      authTried.delete(details.requestId);
+      for (const a of auths.values()) if (a.request === details.requestId) finishAuth(a, { cancel: true });
+    },
+    { urls: ["https://*/*", "http://*/*"], types: ["main_frame"] },
+  );
+}
+
+/** Requests from the window, for a page's own sign-in box. */
+async function fromAuthWindow(a: AuthAsk, message: Message): Promise<unknown> {
+  const view = (): PasskeyView => ({
+    kind: "basic",
+    site: a.url.host,
+    user: "",
+    passkeys: [],
+    logins: a.logins,
+    insecure: a.url.protocol === "http:",
+    locked: a.locked,
+  });
+  switch (message.cmd) {
+    case "passkey_view":
+      return view();
+    case "passkey_retry":
+      if (await refreshAuth(a)) return view();
+      finishAuth(a, {});
+      return { done: true };
+    case "passkey_use": {
+      // Only one the app listed for this page.
+      if (!a.logins.some((l) => l.vault === message.vault && l.item === message.item)) return { error: "That login is no longer offered here." };
+      const login = await quietly({ op: "fill", url: a.url.href, vault: message.vault, item: message.item });
+      if (!login) return { error: "Couldn't reach the BlackBoxus app. Make sure it's open, then try again." };
+      if (login.error === "locked") return { locked: true };
+      if (login.origin !== a.url.origin) return { error: "That login isn't for this site." };
+      authTried.add(a.request);
+      finishAuth(a, { authCredentials: { username: String(login.username ?? ""), password: String(login.password ?? "") } });
+      return { done: true };
+    }
+    case "passkey_other":
+      finishAuth(a, {});
+      return { done: true };
+    case "passkey_cancel":
+      finishAuth(a, { cancel: true });
+      return { done: true };
+    case "passkey_ping":
+      return { waiting: true };
+    default:
+      return null;
+  }
+}
+
 /** What the window shows. */
 export interface PasskeyView {
-  kind: "create" | "get";
+  kind: "create" | "get" | "basic";
+  /** For a page's own sign-in box: its logins, and whether it's http. */
+  logins?: LoginChoice[];
+  insecure?: boolean;
   site: string;
   user: string;
   passkeys: PasskeyChoice[];
@@ -1006,6 +1241,8 @@ function viewOf(a: PasskeyAsk): PasskeyView {
 /** Requests from the passkey window (passkey.html), by the request's
  *  one-time ID, which only that window was given. */
 async function fromPasskeyWindow(message: Message): Promise<unknown> {
+  const auth = typeof message.id === "string" ? auths.get(message.id) : undefined;
+  if (auth) return fromAuthWindow(auth, message);
   const a = typeof message.id === "string" ? asks.get(message.id) : undefined;
   if (!a || a.done) return { done: true };
   switch (message.cmd) {

@@ -230,6 +230,10 @@ impl Server {
                 self.sessions.remove(&s.token_hash);
                 Ok("{}".into())
             }
+            Route::LockOthers => {
+                self.session(req)?;
+                Ok("{}".into())
+            }
             Route::SignIns => {
                 self.session(req)?;
                 json(&wire::SignInsResponse {

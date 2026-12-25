@@ -53,8 +53,12 @@
     const day = new Date(`${f.due}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
     return f.overdue ? `Was due ${day} · ` : `Change by ${day} · `;
   }
-  /** "Expired in Nov 2026" or "Expires at the end of Jan 2027". */
+  /** "Expired in Nov 2026", "Expires at the end of Jan 2027" or, for a document, "Runs out on 9 May 2027". */
   function cardText(c: CardDue): string {
+    if (c.date) {
+      const day = new Date(`${c.date}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+      return c.expired ? `Ran out on ${day}` : `Runs out on ${day}`;
+    }
     const month = new Date(`${c.month}-01T00:00:00`).toLocaleDateString(undefined, { month: "short", year: "numeric" });
     return c.expired ? `Expired in ${month}` : `Expires at the end of ${month}`;
   }
@@ -95,7 +99,7 @@
       title: "Not secure",
       why: "These websites are saved with http, so others on the network can read a password sent to them. If the site works with https, change the address.",
     },
-    { id: "cards", title: "Cards expiring", why: "Add the new card's details when it arrives, or delete the old one." },
+    { id: "cards", title: "Running out", why: "Cards and documents that have run out, or will within two months. Add the new details when they arrive, or delete the old ones." },
   ];
   const verdict = $derived(
     !health ? "" : health.score >= 90 ? "Looking good" : health.score >= 70 ? "Good, with a few fixes" : "Needs attention",

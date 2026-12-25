@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A card in My details: light along its top, the shadow of what stands in front of it at the bottom. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#33FFFFFF">
+    <item>
+        <layer-list>
+            <item>
+            <shape android:shape="rectangle">
+                <solid android:color="#FF505053" />
+                <corners
+                    android:topLeftRadius="12dp"
+                    android:topRightRadius="12dp" />
+            </shape>
+            </item>
+            <item android:top="1dp">
+            <shape android:shape="rectangle">
+                <solid android:color="#FF29292D" />
+                <corners
+                    android:topLeftRadius="12dp"
+                    android:topRightRadius="12dp" />
+            </shape>
+            </item>
+            <item
+                android:height="7dp"
+                android:gravity="bottom|fill_horizontal">
+                <shape android:shape="rectangle">
+                    <gradient
+                        android:angle="270"
+                        android:endColor="#40000000"
+                        android:startColor="#00000000" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</ripple>

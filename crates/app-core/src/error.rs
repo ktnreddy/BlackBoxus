@@ -186,11 +186,20 @@ pub enum AppError {
     /// A file too large to attach.
     #[error("Files can be up to 5 MB. Choose a smaller file, or a compressed copy.")]
     AttachmentTooLarge,
+    /// An attached file that isn't a picture the app can show.
+    #[error("This file isn't a picture BlackBoxus can show. Save it to open it in another app.")]
+    NotAPicture,
     /// The account's attached files have reached their total.
     #[error(
         "Your attached files have reached 50 MB in total. Delete some attachments you no longer need first."
     )]
     AttachmentsFull,
+    /// Nothing can be dropped in before the first unlock.
+    #[error("Unlock BlackBoxus once first. After that you can drop things in while it's locked.")]
+    DropInNotReady,
+    /// Too much waits to be put away.
+    #[error("50 things are waiting already. Unlock BlackBoxus to put them away first.")]
+    DropInFull,
     /// A KeePass database in a format or with settings BlackBoxus can't
     /// open.
     #[error(
@@ -407,7 +416,10 @@ impl AppError {
             Self::WrongKeePassPassword => "wrong_keepass_password",
             Self::KeePassUnsupported => "keepass_unsupported",
             Self::AttachmentTooLarge => "attachment_too_large",
+            Self::NotAPicture => "not_a_picture",
             Self::AttachmentsFull => "attachments_full",
+            Self::DropInNotReady => "drop_in_not_ready",
+            Self::DropInFull => "drop_in_full",
             Self::ImportRunning => "import_running",
             Self::NothingNew => "nothing_new",
             Self::CameraDenied => "camera_denied",

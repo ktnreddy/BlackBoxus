@@ -31,6 +31,10 @@ data class WidgetEntry(
     val field: String? = null,
     /** My details: whose, when there's more than one person. */
     val who: String? = null,
+    /** Coming up: the last day it's good for, `YYYY-MM-DD`. */
+    val date: String? = null,
+    /** Coming up: a password to change by that day, rather than the last day. */
+    val change: Boolean = false,
 )
 
 /** The widgets that show chosen items; each keeps a list of its own. */
@@ -38,7 +42,9 @@ enum class WidgetKind(val file: String, val most: Int) {
     /** Quick picks: logins, one-time codes and cards. */
     Picks("widget-picks", 8),
     /** My details: an address, a passport number and the like. */
-    Details("widget-details", 8),
+    Details("widget-details", 6),
+    /** Coming up: what runs out, and when. */
+    Coming("widget-coming", 6),
 }
 
 /** The accounts on the widget, and whose they are. */

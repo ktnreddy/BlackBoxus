@@ -5,6 +5,7 @@
   import ItemMark from "../components/ItemMark.svelte";
   import StatusBar from "../components/StatusBar.svelte";
   import {
+    appStatus,
     dailyUpdateCheck,
     installUpdate,
     denyEmergency,
@@ -15,6 +16,7 @@
     listItems,
     localVaults,
     onBrowserSaved,
+    onLockedAway,
     onServerHint,
     openSitePage,
     lock,
@@ -398,8 +400,14 @@
     const stop = onServerHint(() => soon());
     // A login saved from the browser shows up straight away.
     const stopSaved = onBrowserSaved(() => soon());
+    // Another of the account's devices asked this one to lock.
+    const stopLocked = onLockedAway(async (why) => {
+      const now = await appStatus();
+      if (now.locked) onchange(now, why === "elsewhere" ? "Locked from another of your devices." : undefined);
+    });
     return () => {
       clearTimeout(timer);
+      stopLocked.then((unlisten) => unlisten()).catch(() => {});
       stop.then((unlisten) => unlisten()).catch(() => {});
       stopSaved.then((unlisten) => unlisten()).catch(() => {});
     };

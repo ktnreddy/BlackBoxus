@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::error::AppError;
+use crate::password_rules::{Field, Rules};
 
 // Letters and digits that look alike (l, I, O, 0, 1) are left out, so
 // passwords are easy to read and type.
@@ -46,6 +47,12 @@ pub enum Options {
         /// Add a digit to one word.
         number: bool,
     },
+    /// What the site at an address accepts; a passphrase of four words where
+    /// it has no rules of its own.
+    Site {
+        /// Its address, as typed into the item.
+        url: String,
+    },
 }
 
 /// A generated password and its strength.
@@ -57,6 +64,8 @@ pub struct Generated {
     pub bits: u32,
     /// One or two words for the meter.
     pub label: &'static str,
+    /// Made to fit the site's own rules.
+    pub fits_site: bool,
 }
 
 /// A uniformly random index below `n`.
@@ -124,9 +133,59 @@ fn random(length: usize, digits: bool, symbols: bool) -> Result<Generated, AppEr
                 password: Zeroizing::new(chars.iter().collect()),
                 bits: b,
                 label: label(b),
+                fits_site: false,
             });
         }
     }
+}
+
+/// A password that meets a site's own rules.
+///
+/// # Errors
+///
+/// Returns [`AppError::Internal`] if none came up, or the random number
+/// generator fails.
+pub fn by_rules(rules: &Rules) -> Result<Generated, AppError> {
+    // Rejection keeps it uniform over all the passwords that fit. Rules a
+    // password hardly ever meets are given up on rather than tried forever.
+    for _ in 0..20_000 {
+        let mut chars: Zeroizing<Vec<char>> = Zeroizing::new(Vec::with_capacity(rules.length));
+        for _ in 0..rules.length {
+            chars.push(pick(&rules.from)?);
+        }
+        let row = |n: usize| {
+            chars
+                .windows(n.saturating_add(1))
+                .any(|w| w.iter().all(|c| Some(c) == w.first()))
+        };
+        if rules.in_a_row.is_none_or(|n| !row(n))
+            && rules
+                .required
+                .iter()
+                .all(|s| chars.iter().any(|c| s.contains(c)))
+        {
+            let b = bits(rules.from.len(), rules.length);
+            return Ok(Generated {
+                password: Zeroizing::new(chars.iter().collect()),
+                bits: b,
+                label: label(b),
+                fits_site: true,
+            });
+        }
+    }
+    Err(AppError::Internal)
+}
+
+/// A new password for the site at `url`, with what its page says about the
+/// field.
+///
+/// # Errors
+///
+/// Returns [`AppError::Internal`] if the random number generator fails.
+pub fn for_site(url: &str, field: &Field) -> Result<Generated, AppError> {
+    crate::password_rules::for_site(url, field)
+        .and_then(|rules| by_rules(&rules).ok())
+        .map_or_else(|| passphrase(4, "-", false, true), Ok)
 }
 
 fn passphrase(
@@ -165,6 +224,7 @@ fn passphrase(
         password: Zeroizing::new(joined.join(&separator)),
         bits: b,
         label: label(b),
+        fits_site: false,
     })
 }
 
@@ -186,6 +246,7 @@ pub fn generate(options: &Options) -> Result<Generated, AppError> {
             capitalise,
             number,
         } => passphrase(*words, separator, *capitalise, *number),
+        Options::Site { url } => for_site(url, &Field::default()),
     }
 }
 

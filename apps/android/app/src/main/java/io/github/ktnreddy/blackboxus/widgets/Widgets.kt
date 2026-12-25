@@ -1,5 +1,6 @@
 package io.github.ktnreddy.blackboxus.widgets
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -30,6 +31,10 @@ import io.github.ktnreddy.blackboxus.ui.DrawnLogo
 import io.github.ktnreddy.blackboxus.ui.QuickActions
 import io.github.ktnreddy.blackboxus.ui.SiteLogos
 import io.github.ktnreddy.blackboxus.ui.tintFor
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.runBlocking
 
 /** Draws a widget off the main thread; what each shows is in [Widgets]. */
@@ -67,6 +72,22 @@ class DetailsWidget : DrawnWidget({ Widgets.draw(it, WidgetKind.Details) })
 /** One button: a tap makes a password in a sheet ([NewPasswordActivity]). */
 class NewPasswordWidget : DrawnWidget({ Widgets.drawNewPassword(it) })
 
+/** Locks every device after a fingerprint ([LockAllActivity]). */
+class LockAllWidget : DrawnWidget({ Widgets.drawLockAll(it) })
+
+/** Takes something in without unlocking ([DropInActivity]). */
+class DropWidget : DrawnWidget({ Widgets.drawDrop(it) })
+
+/** Coming up: how long until a card, a passport or the like runs out. */
+class ComingWidget : DrawnWidget({ Widgets.draw(it, WidgetKind.Coming) })
+
+/** Where a card stands in My details, back to front, and its colours there. */
+enum class WalletRow(val layout: Int, val card: Long, val ink: Long, val drawing: Long) {
+    Back(R.layout.widget_wallet_back, 0xFF29292D, 0xFFF4F4F5, 0xFFFF8A45),
+    Middle(R.layout.widget_wallet_middle, 0xFF343439, 0xFFF4F4F5, 0xFFFF8A45),
+    Front(R.layout.widget_wallet_front, 0xFF414147, 0xFFFFFFFF, 0xFFFF9A5E),
+}
+
 /** A layout and the smallest space it fits in, in dp. */
 data class Shape(val wide: Int, val tall: Int)
 
@@ -76,6 +97,29 @@ data class Shape(val wide: Int, val tall: Int)
  */
 fun shapeFor(shapes: Collection<Shape>, wide: Int, tall: Int): Shape =
     shapes.filter { it.wide <= wide && it.tall <= tall }.maxByOrNull { it.wide * it.tall } ?: shapes.minBy { it.wide * it.tall }
+
+/** The large number, and what it counts: "12", "days until your card runs out". */
+fun countdown(entry: WidgetEntry, date: LocalDate, today: LocalDate): Pair<String, String> {
+    val days = ChronoUnit.DAYS.between(today, date)
+    val name = if (entry.card && entry.name == "Card") "your card" else entry.name
+    val what = if (entry.change) "you change $name" else "$name runs out"
+    return when {
+        days < 0 -> "0" to if (entry.change) "Time to change $name" else "days left. ${name.replaceFirstChar(Char::uppercase)} has run out"
+        days == 0L -> "0" to if (entry.change) "Change $name today" else "${name.replaceFirstChar(Char::uppercase)} runs out today"
+        days < 1000 -> "$days" to "${if (days == 1L) "day" else "days"} until $what"
+        else -> "${(days + 182) / 365}" to "years until $what"
+    }
+}
+
+/** "9 May", with the year when it isn't this one. */
+fun shortDate(date: LocalDate, today: LocalDate): String =
+    date.format(DateTimeFormatter.ofPattern(if (date.year == today.year) "d MMM" else "d MMM yyyy"))
+
+/** "Runs out 9 May 2027", or for a password, "Change by 9 May 2027". */
+fun dateLine(entry: WidgetEntry, date: LocalDate, today: LocalDate): String {
+    val words = if (entry.change) "Change by" else if (date < today) "Ran out" else "Runs out"
+    return "$words ${date.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}"
+}
 
 /**
  * What the widgets show. None ever holds a password, code, username, card
@@ -92,16 +136,29 @@ object Widgets {
 
     /** Draws every copy of a widget again. Not on the main thread. */
     fun draw(context: Context, kind: WidgetKind) {
-        val ids = ids(context, if (kind == WidgetKind.Picks) PicksWidget::class.java else DetailsWidget::class.java)
+        val provider = when (kind) {
+            WidgetKind.Picks -> PicksWidget::class.java
+            WidgetKind.Details -> DetailsWidget::class.java
+            WidgetKind.Coming -> ComingWidget::class.java
+        }
+        val ids = ids(context, provider)
         if (ids.isEmpty()) return
+        if (kind == WidgetKind.Coming) atMidnight(context, ids)
         val account = activeId(runBlocking { runCatching { Api.status() }.getOrNull() })
         val mine = WidgetStore.read(context, kind).takeIf { it.account == account }?.entries.orEmpty()
-        val shapes = if (kind == WidgetKind.Picks) {
-            val logos = runBlocking { mine.associate { e -> e.key to e.logo?.let { SiteLogos.load(it) } } }
-            picks(context, account != null, mine, logos)
-        } else {
-            details(context, account != null, mine)
+        val shapes = when (kind) {
+            WidgetKind.Picks -> {
+                val logos = runBlocking { mine.associate { e -> e.key to e.logo?.let { SiteLogos.load(it) } } }
+                picks(context, account != null, mine, logos)
+            }
+            WidgetKind.Details -> details(context, account != null, mine)
+            WidgetKind.Coming -> coming(context, account != null, mine, LocalDate.now())
         }
+        put(context, ids, shapes)
+    }
+
+    /** Hands [shapes] to the home screen, which picks the one that fits. */
+    private fun put(context: Context, ids: IntArray, shapes: Map<Shape, RemoteViews>) {
         val manager = AppWidgetManager.getInstance(context)
         if (Build.VERSION.SDK_INT >= 31) {
             manager.updateAppWidget(ids, RemoteViews(shapes.mapKeys { (s, _) -> SizeF(s.wide.toFloat(), s.tall.toFloat()) }))
@@ -120,7 +177,7 @@ object Widgets {
 
     fun activeId(status: AppStatus?): String? = status?.accounts?.firstOrNull { it.active }?.id
 
-    /** Quick picks in every size. */
+    /** Quick picks: four with a search, or all eight. */
     fun picks(context: Context, signedIn: Boolean, entries: List<WidgetEntry>, logos: Map<String, DrawnLogo?>): Map<Shape, RemoteViews> {
         // One picture each, shared by all the sizes.
         val pictures = entries.associate { it.key to badge(context, it, logos[it.key], 48) }
@@ -132,11 +189,8 @@ object Widgets {
         fun frame(layout: Int) = RemoteViews(context.packageName, layout).also {
             empty(context, it, signedIn, entries, R.string.widget_choose_picks, PicksSetupActivity::class.java)
         }
-        fun strip(most: Int) = frame(R.layout.widget_strip).apply {
-            row(R.id.widget_row_1, entries.take(most).map { cell(R.layout.widget_strip_cell, it) })
-        }
         fun named(entry: WidgetEntry) = cell(R.layout.widget_named_cell, entry).apply { setTextViewText(R.id.cell_name, entry.name) }
-        fun vault(rows: Int, buttons: Boolean) = frame(R.layout.widget_picks).apply {
+        fun vault(rows: Int) = frame(R.layout.widget_picks).apply {
             for (r in 0..1) {
                 val four = if (r < rows) entries.drop(r * 4).take(4) else emptyList()
                 // Blank ones keep a short row in line with a full one.
@@ -148,68 +202,71 @@ object Widgets {
                     },
                 )
             }
-            setViewVisibility(R.id.widget_actions, if (buttons && signedIn) View.VISIBLE else View.GONE)
-            setViewVisibility(R.id.widget_search, if (signedIn) View.VISIBLE else View.GONE)
-            setOnClickPendingIntent(R.id.widget_search, open(context, app(context, QuickActions.SEARCH)))
+            setViewVisibility(R.id.widget_actions, if (rows == 2 && signedIn) View.VISIBLE else View.GONE)
+            // Under the picks when there's one row of them, above two.
+            setViewVisibility(R.id.widget_search, if (signedIn && rows == 2) View.VISIBLE else View.GONE)
+            setViewVisibility(R.id.widget_search_low, if (signedIn && rows == 1) View.VISIBLE else View.GONE)
+            for (id in listOf(R.id.widget_search, R.id.widget_search_low)) {
+                setOnClickPendingIntent(id, open(context, app(context, QuickActions.SEARCH)))
+            }
             setOnClickPendingIntent(R.id.widget_add, open(context, app(context, QuickActions.ADD)))
             setOnClickPendingIntent(R.id.widget_make, open(context, Intent(context, NewPasswordActivity::class.java)))
         }
-        val grid = frame(R.layout.widget_grid).apply {
-            for (r in 0..1) {
-                row(if (r == 0) R.id.widget_row_1 else R.id.widget_row_2, entries.drop(r * 2).take(2).map { cell(R.layout.widget_grid_cell, it) })
+        return mapOf(Shape(230, 110) to vault(1), Shape(230, 286) to vault(2))
+    }
+
+    /**
+     * My details: three cards in a pocket, or six in two columns. The ones
+     * chosen first stand at the back, at the top.
+     */
+    fun details(context: Context, signedIn: Boolean, entries: List<WidgetEntry>): Map<Shape, RemoteViews> {
+        val several = entries.map { it.who }.distinct().size > 1
+        fun card(entry: WidgetEntry, row: WalletRow, behind: Boolean) = RemoteViews(context.packageName, row.layout).apply {
+            // The one at the back has nothing behind it.
+            if (row != WalletRow.Back) setViewVisibility(R.id.cell_tail, if (behind) View.VISIBLE else View.GONE)
+            setImageViewResource(R.id.cell_logo, detailIcon(entry.field ?: entry.name))
+            setInt(R.id.cell_logo, "setColorFilter", row.drawing.toInt())
+            // There's room for one word.
+            setTextViewText(R.id.cell_name, entry.name.removeSuffix(" number"))
+            setTextViewText(R.id.cell_who, entry.who.orEmpty())
+            // Whose it is takes the drawing's place: there isn't room for both.
+            val said = several && entry.who != null
+            setViewVisibility(R.id.cell_who, if (said) View.VISIBLE else View.GONE)
+            setViewVisibility(R.id.cell_logo, if (said) View.GONE else View.VISIBLE)
+            val whose = if (said) "${entry.name}, ${entry.who}" else entry.name
+            setContentDescription(R.id.cell, context.getString(R.string.widget_copy_detail, whose))
+            setOnClickPendingIntent(R.id.cell, openFrom(context, item(context, WidgetActivity.DETAIL, entry, row.name)))
+        }
+        fun wallet(layout: Int, columns: Int) = RemoteViews(context.packageName, layout).apply {
+            empty(context, this, signedIn, entries, R.string.widget_choose_details, DetailsSetupActivity::class.java)
+            val shown = entries.take(columns * WalletRow.entries.size)
+            val first = if (columns == 1) shown else shown.take((shown.size + 1) / 2)
+            for ((id, cards) in listOf(R.id.widget_row_1 to first, R.id.widget_row_2 to shown.drop(first.size))) {
+                removeAllViews(id)
+                setViewVisibility(id, if (cards.isEmpty()) View.GONE else View.VISIBLE)
+                if (cards.isEmpty()) continue
+                // Fewer cards than beside it: the same height, from the pocket up.
+                repeat(first.size - cards.size) {
+                    addView(id, RemoteViews(context.packageName, WalletRow.Back.layout).apply { setViewVisibility(R.id.cell, View.INVISIBLE) })
+                }
+                cards.zip(WalletRow.entries.takeLast(cards.size)).forEachIndexed { i, (e, row) -> addView(id, card(e, row, i > 0)) }
             }
         }
         return mapOf(
-            Shape(56, 56) to strip(1),
-            Shape(110, 56) to strip(2),
-            Shape(210, 56) to strip(4),
-            Shape(126, 126) to grid,
-            Shape(230, 146) to vault(1, buttons = false),
-            Shape(230, 226) to vault(2, buttons = false),
-            Shape(276, 286) to vault(2, buttons = true),
+            Shape(110, 110) to wallet(R.layout.widget_details_low, 1), Shape(110, 140) to wallet(R.layout.widget_details, 1),
+            Shape(230, 110) to wallet(R.layout.widget_details_low, 2), Shape(230, 140) to wallet(R.layout.widget_details, 2),
         )
     }
 
-    /** My details in every size. */
-    fun details(context: Context, signedIn: Boolean, entries: List<WidgetEntry>): Map<Shape, RemoteViews> {
-        val several = entries.map { it.who }.distinct().size > 1
-        fun line(layout: Int, entry: WidgetEntry) = RemoteViews(context.packageName, layout).apply {
-            setTextViewText(R.id.cell_name, entry.name)
-            setTextViewText(R.id.cell_who, entry.who.orEmpty())
-            setViewVisibility(R.id.cell_who, if (several && entry.who != null) View.VISIBLE else View.GONE)
-            val whose = if (several && entry.who != null) "${entry.name}, ${entry.who}" else entry.name
-            setContentDescription(R.id.cell, context.getString(R.string.widget_copy_detail, whose))
-            setOnClickPendingIntent(R.id.cell, open(context, item(context, WidgetActivity.DETAIL, entry)))
-        }
-        fun list(columns: Int, most: Int) = RemoteViews(context.packageName, R.layout.widget_details).apply {
-            empty(context, this, signedIn, entries, R.string.widget_choose_details, DetailsSetupActivity::class.java)
-            removeAllViews(R.id.widget_rows)
-            setViewVisibility(R.id.widget_rows, if (entries.isEmpty()) View.GONE else View.VISIBLE)
-            for (pair in entries.take(most).chunked(columns)) {
-                val row = RemoteViews(context.packageName, R.layout.widget_details_row)
-                pair.forEach { row.addView(R.id.widget_row_1, line(R.layout.widget_detail_cell, it)) }
-                if (pair.size < columns) {
-                    row.addView(
-                        R.id.widget_row_1,
-                        RemoteViews(context.packageName, R.layout.widget_detail_cell).apply { setViewVisibility(R.id.cell, View.INVISIBLE) },
-                    )
-                }
-                addView(R.id.widget_rows, row)
-            }
-        }
-        val one = RemoteViews(context.packageName, R.layout.widget_strip).apply {
-            empty(context, this, signedIn, entries, R.string.widget_choose_details, DetailsSetupActivity::class.java)
-            row(R.id.widget_row_1, entries.take(1).map { line(R.layout.widget_detail_one, it) })
-        }
-        return mapOf(
-            Shape(110, 56) to one,
-            Shape(130, 124) to list(1, 2),
-            Shape(130, 164) to list(1, 3),
-            Shape(130, 290) to list(1, 6),
-            Shape(250, 124) to list(2, 4),
-            Shape(250, 164) to list(2, 6),
-            Shape(250, 208) to list(2, 8),
-        )
+    /** The small drawing of a detail. */
+    fun detailIcon(field: String) = when (field) {
+        "Full name" -> R.drawable.widget_detail_name
+        "Address" -> R.drawable.widget_detail_address
+        "Phone" -> R.drawable.widget_detail_phone
+        "Email" -> R.drawable.widget_detail_email
+        "Passport number" -> R.drawable.widget_detail_passport
+        "Licence number" -> R.drawable.widget_detail_licence
+        else -> R.drawable.widget_detail_pan
     }
 
     private fun RemoteViews.row(id: Int, cells: List<RemoteViews>) {
@@ -221,6 +278,100 @@ object Widgets {
     fun drawNewPassword(context: Context) {
         val ids = ids(context, NewPasswordWidget::class.java)
         if (ids.isNotEmpty()) AppWidgetManager.getInstance(context).updateAppWidget(ids, newPassword(context))
+    }
+
+    fun drawLockAll(context: Context) {
+        val ids = ids(context, LockAllWidget::class.java)
+        if (ids.isNotEmpty()) AppWidgetManager.getInstance(context).updateAppWidget(ids, lockAll(context))
+    }
+
+    /** Lock everywhere. It never says what's open: the server isn't told, so nobody here is. */
+    fun lockAll(context: Context) = RemoteViews(context.packageName, R.layout.widget_lock_all).apply {
+        setContentDescription(android.R.id.background, context.getString(R.string.widget_lock_all))
+        setOnClickPendingIntent(android.R.id.background, open(context, Intent(context, LockAllActivity::class.java)))
+    }
+
+    fun drawDrop(context: Context) {
+        val ids = ids(context, DropWidget::class.java)
+        if (ids.isEmpty()) return
+        put(context, ids, drop(context, runBlocking { runCatching { Api.dropsWaiting().count }.getOrDefault(0) }))
+    }
+
+    /** Drop in, with how many things wait to be put away. */
+    fun drop(context: Context, waiting: Int): Map<Shape, RemoteViews> {
+        val words = if (waiting == 0) context.getString(R.string.widget_drop_tap)
+        else context.resources.getQuantityString(R.plurals.widget_drop_waiting, waiting, waiting)
+        fun ask(kind: String) = open(context, Intent(context, DropInActivity::class.java).setAction(kind))
+        fun frame(layout: Int) = RemoteViews(context.packageName, layout).apply {
+            setTextViewText(R.id.widget_waiting, words)
+            setOnClickPendingIntent(android.R.id.background, ask(DropInActivity.CHOOSE))
+        }
+        val wide = frame(R.layout.widget_drop_wide).apply {
+            setOnClickPendingIntent(R.id.drop_note, ask(DropInActivity.NOTE))
+            setOnClickPendingIntent(R.id.drop_password, ask(DropInActivity.PASSWORD))
+            setOnClickPendingIntent(R.id.drop_code, ask(DropInActivity.CODE))
+            setOnClickPendingIntent(R.id.drop_file, ask(DropInActivity.FILE))
+        }
+        // Where the home screen's rows are short, the choices take its place.
+        val low = RemoteViews(wide).apply { setViewVisibility(R.id.widget_waiting, View.GONE) }
+        return mapOf(Shape(110, 110) to frame(R.layout.widget_drop), Shape(230, 110) to low, Shape(230, 150) to wide)
+    }
+
+    /** Coming up on [today]: the next date in large, or the next few with a bar each. */
+    fun coming(context: Context, signedIn: Boolean, entries: List<WidgetEntry>, today: LocalDate): Map<Shape, RemoteViews> {
+        val dated = entries.mapNotNull { e -> e.date?.let { d -> runCatching { LocalDate.parse(d) }.getOrNull() }?.let { e to it } }
+            .sortedWith(compareBy({ it.second }, { it.first.name.lowercase() }))
+        val list = dated.map { it.first }
+        fun RemoteViews.leads(entry: WidgetEntry, date: LocalDate) {
+            setContentDescription(R.id.cell, "${countdown(entry, date, today).let { (n, words) -> "$n $words" }}. ${dateLine(entry, date, today)}")
+            setOnClickPendingIntent(
+                R.id.cell, open(context, app(context, QuickActions.ITEM).setData(Uri.fromParts("widget", entry.key, null))),
+            )
+        }
+        val one = RemoteViews(context.packageName, R.layout.widget_coming_one).apply {
+            empty(context, this, signedIn, list, R.string.widget_choose_coming, ComingSetupActivity::class.java)
+            setViewVisibility(R.id.cell, if (dated.isEmpty()) View.GONE else View.VISIBLE)
+            dated.firstOrNull()?.let { (e, date) ->
+                val (number, words) = countdown(e, date, today)
+                setTextViewText(R.id.cell_left, number)
+                setTextViewText(R.id.cell_name, words)
+                setTextViewText(R.id.cell_who, shortDate(date, today))
+                leads(e, date)
+            }
+        }
+        fun rows(most: Int) = RemoteViews(context.packageName, R.layout.widget_coming).apply {
+            empty(context, this, signedIn, list, R.string.widget_choose_coming, ComingSetupActivity::class.java)
+            removeAllViews(R.id.widget_rows)
+            setViewVisibility(R.id.widget_rows, if (dated.isEmpty()) View.GONE else View.VISIBLE)
+            for ((e, date) in dated.take(most)) {
+                // Never quite empty, so it still reads as a bar.
+                val left = ChronoUnit.DAYS.between(today, date).coerceIn(8, 365).toInt()
+                addView(
+                    R.id.widget_rows,
+                    RemoteViews(context.packageName, R.layout.widget_coming_row).apply {
+                        setTextViewText(R.id.cell_name, e.name)
+                        setTextViewText(R.id.cell_left, shortDate(date, today))
+                        setProgressBar(R.id.cell_bar, 365, left, false)
+                        leads(e, date)
+                    },
+                )
+            }
+        }
+        // Two of them on a home screen with short rows.
+        return mapOf(Shape(110, 110) to one, Shape(230, 110) to rows(2), Shape(230, 160) to rows(3))
+    }
+
+    /** A new day changes every count: drawn again just after midnight, without waking the phone. */
+    private fun atMidnight(context: Context, ids: IntArray) {
+        val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        val again = PendingIntent.getBroadcast(
+            context, 0,
+            Intent(context, ComingWidget::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val midnight = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        alarms.set(AlarmManager.RTC, midnight + 5_000, again)
     }
 
     /** The new password button. */
@@ -236,8 +387,8 @@ object Widgets {
     }
 
     /** Opens the sheet for [entry]: its key in the address, so each tap is its own. */
-    private fun item(context: Context, action: String, entry: WidgetEntry) =
-        Intent(context, WidgetActivity::class.java).setAction(action).setData(Uri.fromParts("widget", entry.key, null))
+    private fun item(context: Context, action: String, entry: WidgetEntry, row: String? = null) =
+        Intent(context, WidgetActivity::class.java).setAction(action).setData(Uri.fromParts("widget", entry.key, row))
 
     /** Opens the app itself for a shortcut; it unlocks first (ui/QuickActions.kt). */
     private fun app(context: Context, action: String) = Intent(context, MainActivity::class.java).setAction(action)
@@ -245,6 +396,17 @@ object Widgets {
     private fun open(context: Context, intent: Intent): PendingIntent = PendingIntent.getActivity(
         context, 0, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /**
+     * Like [open], and the home screen may add where the tapped card is, for
+     * it to slide out from there. It can add nothing that matters: which
+     * activity, what it does and to which entry are all set already, and
+     * [WidgetActivity] reads nothing else.
+     */
+    private fun openFrom(context: Context, intent: Intent): PendingIntent = PendingIntent.getActivity(
+        context, 0, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0,
     )
 
     /** The same badge as in the app (ui/Sheet.kt's LetterBadge), as a picture. */
@@ -314,6 +476,16 @@ object Widgets {
         who = widgetName(item.title, "", null, context.getString(R.string.widget_someone)),
     )
 
+    /** Something with a date, and the day. Its own name only if that's safe to show. */
+    fun dated(context: Context, vault: String, item: ItemSummary, key: String = WidgetStore.newKey()): WidgetEntry? {
+        val date = item.due ?: return null
+        val shown = when (item.type) {
+            "card", "login" -> pick(context, vault, item, key = key)
+            else -> WidgetEntry(key, vault, item.id, widgetName(item.title, "", null, context.getString(R.string.widget_something)))
+        }
+        return shown.copy(date = date, change = item.type == "login")
+    }
+
     /** A login's second line is its username, or its website without one. */
     private fun usernameOf(item: ItemSummary): String {
         val site = item.site ?: return item.subtitle
@@ -335,6 +507,7 @@ object Widgets {
                 }
                 WidgetKind.Details -> if (item.type != "identity") emptyList()
                 else detailsOf(Api.getItem(vault, item.id)).map { detail(context, vault, item, it) }
+                WidgetKind.Coming -> listOfNotNull(dated(context, vault, item))
             }.map { item to it }
         }
 
@@ -353,7 +526,11 @@ object Widgets {
      * deleted is taken off and new names are taken over. Not on the main
      * thread.
      */
-    fun reconcile(context: Context) = WidgetKind.entries.forEach { reconcile(context, it) }
+    fun reconcile(context: Context) {
+        WidgetKind.entries.forEach { reconcile(context, it) }
+        // Another account, or none, has other things waiting.
+        drawDrop(context)
+    }
 
     fun reconcile(context: Context, kind: WidgetKind) {
         val kept = WidgetStore.read(context, kind)

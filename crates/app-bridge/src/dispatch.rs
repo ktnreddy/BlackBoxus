@@ -169,6 +169,14 @@ pub(crate) fn dispatch<H: app_core::Host>(
             file.write_all(&bytes).map_err(|_| AppError::Storage)?;
             out(())
         }
+        "view_attachment" => {
+            let vault: String = arg(a, "vault")?;
+            let item: String = arg(a, "item")?;
+            let index: usize = arg(a, "index")?;
+            let owner: Option<String> = arg(a, "owner")?;
+            let _busy = state.begin()?;
+            out(api::view_attachment(state, vault, item, index, owner)?)
+        }
         // The Security tab's check. The passwords stay here; the screens
         // get the findings.
         "password_health" => {
@@ -463,6 +471,26 @@ pub(crate) fn dispatch<H: app_core::Host>(
             let _busy = state.begin()?;
             out(api::sign_out_other_devices(state)?)
         }
+        "lock_other_devices" => {
+            let _busy = state.begin()?;
+            out(api::lock_other_devices(state)?)
+        }
+        // Drop in: these three work while locked.
+        "drop_in" => {
+            let kind: String = arg(a, "kind")?;
+            let text: Zeroizing<String> = arg(a, "text")?;
+            out(app_core::drops::add_text(state, &kind, text)?)
+        }
+        "drop_in_file" => {
+            let file = crate::take_file(arg(a, "fd")?)?;
+            let name: String = arg(a, "name")?;
+            out(app_core::drops::add_file(state, &name, file)?)
+        }
+        "drops_waiting" => out(app_core::drops::Waiting::of(state)),
+        "put_drops_away" => {
+            let _busy = state.begin()?;
+            out(app_core::drops::put_away(state)?)
+        }
         "import_transfer" => {
             let from: String = arg(a, "from")?;
             let json: Zeroizing<String> = arg(a, "json")?;
@@ -640,6 +668,7 @@ pub(crate) fn dispatch<H: app_core::Host>(
 const COMMANDS: &[&str] = &[
     "add_attachment",
     "open_attachment",
+    "view_attachment",
     "website",
     "password_health",
     "export_file",
@@ -733,6 +762,11 @@ const COMMANDS: &[&str] = &[
     "device_code_cancel",
     "approve_device",
     "sign_out_other_devices",
+    "lock_other_devices",
+    "drop_in",
+    "drop_in_file",
+    "drops_waiting",
+    "put_drops_away",
     "deny_emergency",
     "request_emergency",
     "open_emergency",

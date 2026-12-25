@@ -9,31 +9,6 @@
     android:padding="12dp"
     android:theme="@android:style/Theme.DeviceDefault">
 
-    <LinearLayout
-        style="@style/WidgetPill"
-        android:layout_width="match_parent"
-        android:layout_marginBottom="4dp"
-        android:background="@drawable/widget_pill"
-        android:gravity="center_vertical"
-        android:paddingStart="18dp"
-        android:paddingEnd="18dp">
-
-        <ImageView
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:importantForAccessibility="no"
-            android:src="@drawable/widget_search" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:maxLines="1"
-            android:text="@string/widget_search"
-            android:textColor="#FFA1A1AA"
-            android:textSize="15sp" />
-    </LinearLayout>
-
     <LinearLayout style="@style/WidgetRow">
 
         <LinearLayout
@@ -123,5 +98,30 @@
                 android:textColor="#FFD4D4D8"
                 android:textSize="12sp" />
         </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        style="@style/WidgetPill"
+        android:layout_width="match_parent"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/widget_pill"
+        android:gravity="center_vertical"
+        android:paddingStart="18dp"
+        android:paddingEnd="18dp">
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/widget_search" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:maxLines="1"
+            android:text="@string/widget_search"
+            android:textColor="#FFA1A1AA"
+            android:textSize="15sp" />
     </LinearLayout>
 </LinearLayout>

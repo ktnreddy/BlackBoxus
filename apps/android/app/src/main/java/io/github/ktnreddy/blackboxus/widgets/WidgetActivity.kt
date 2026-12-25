@@ -83,6 +83,13 @@ abstract class UnlockingSheet : FragmentActivity() {
     /** The vaults are open. Runs once. */
     protected abstract suspend fun opened(status: AppStatus)
 
+    /** Whether what's shown is in a sheet; otherwise [Over] draws it all. */
+    protected open val sheet = true
+
+    /** Drawn over the whole screen, above the sheet: the camera. */
+    @Composable
+    protected open fun Over() = Unit
+
     /** What to show once [show] was called. */
     @Composable
     protected abstract fun ColumnScope.Content()
@@ -126,6 +133,11 @@ abstract class UnlockingSheet : FragmentActivity() {
 
     @Composable
     private fun Body() {
+        // Hidden while it works, or it would flash up before the card.
+        if (!sheet && (step == Step.Working || step == Step.Open)) {
+            if (step == Step.Open) Over()
+            return
+        }
         OverSheet({ if (!busy) finish() }) {
             when (val s = step) {
                 Step.Working -> {
@@ -147,6 +159,7 @@ abstract class UnlockingSheet : FragmentActivity() {
                 Step.Open -> Content()
             }
         }
+        Over()
     }
 }
 
@@ -163,6 +176,8 @@ class WidgetActivity : UnlockingSheet() {
     private var value by mutableStateOf("")
     private val kind get() = if (intent.action == DETAIL) WidgetKind.Details else WidgetKind.Picks
     private lateinit var entry: WidgetEntry
+    /** Whose detail it is, when the widget has more than one person's. */
+    private var whose: String? = null
     private var clearing: Job? = null
 
     override suspend fun opened(status: AppStatus) {
@@ -172,6 +187,7 @@ class WidgetActivity : UnlockingSheet() {
         val found = kept.entries.firstOrNull { it.key == key }
         if (found == null || kept.account != Widgets.activeId(status)) return gone()
         entry = found
+        whose = found.who.takeIf { kept.entries.map { it.who }.distinct().size > 1 }
         // The vaults were still open: check who's holding the phone anyway,
         // since the home screen is a tap away for anyone.
         if (!unlockedHere && fingerprintOn(status) && !verify()) return finish()
@@ -273,14 +289,29 @@ class WidgetActivity : UnlockingSheet() {
         done.invokeOnCancellation { runOnUiThread { prompt.cancelAuthentication() } }
     }
 
+    /** A detail slides out of the widget as a card instead (widgets/WalletCard.kt). */
+    override val sheet get() = kind != WidgetKind.Details
+
+    @Composable
+    override fun Over() {
+        if (kind != WidgetKind.Details || item == null) return
+        WalletCard(
+            entry.field.orEmpty(), whose, value, Widgets.detailIcon(entry.field.orEmpty()),
+            WalletRow.entries.firstOrNull { it.name == intent.data?.fragment } ?: WalletRow.Front,
+            intent.sourceBounds, said != null, clears,
+            onCopy = { lifecycleScope.launch { runCatching { Api.copyText(value) }.onSuccess { saidFor(entry.name) } } },
+            onClosed = {
+                finish()
+                @Suppress("DEPRECATION") // Its replacement needs Android 14.
+                overridePendingTransition(0, 0)
+            },
+        )
+    }
+
     @Composable
     override fun ColumnScope.Content() {
         val shown = item ?: return
-        if (kind == WidgetKind.Details) {
-            DetailPart(entry, value, said != null, clears) {
-                lifecycleScope.launch { runCatching { Api.copyText(value) }.onSuccess { saidFor(entry.name) } }
-            }
-        } else if (entry.code) {
+        if (entry.code) {
             val username = shown.fields.firstOrNull { it.kind == "username" }?.value.orEmpty()
             CodePart(shown.title, username, shown.logo, code, copied, clears) { lifecycleScope.launch { copyCode() } }
         } else {
@@ -337,8 +368,16 @@ abstract class SetupSheet(private val kind: WidgetKind) : UnlockingSheet() {
             }
             titles = names
             // Starred ones first, and already ticked the first time.
-            val stars = if (kind == WidgetKind.Picks) starred else emptySet()
-            choices = found.sortedWith(compareBy({ it.key !in stars }, { names[it.key]?.lowercase() }, { it.code }, { DETAILS.indexOf(it.field) }))
+            val stars = when (kind) {
+                WidgetKind.Picks -> starred
+                // The next year's, already ticked the first time.
+                WidgetKind.Coming -> {
+                    val year = java.time.LocalDate.now().plusYears(1).toString()
+                    found.filter { it.date.orEmpty() <= year }.map { it.key }.toSet()
+                }
+                WidgetKind.Details -> emptySet()
+            }
+            choices = if (kind == WidgetKind.Coming) found.sortedBy { it.date } else found.sortedWith(compareBy({ it.key !in stars }, { names[it.key]?.lowercase() }, { it.code }, { DETAILS.indexOf(it.field) }))
             chosen = if (kept.isEmpty()) {
                 choices.map { it.key }.filter { it in stars }.take(kind.most)
             } else {
@@ -378,6 +417,9 @@ abstract class SetupSheet(private val kind: WidgetKind) : UnlockingSheet() {
 
 /** What's on Quick picks. */
 class PicksSetupActivity : SetupSheet(WidgetKind.Picks)
+
+/** What's on Coming up. */
+class ComingSetupActivity : SetupSheet(WidgetKind.Coming)
 
 /** What's on My details. */
 class DetailsSetupActivity : SetupSheet(WidgetKind.Details)

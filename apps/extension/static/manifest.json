@@ -10,7 +10,9 @@
     "activeTab",
     "contextMenus",
     "scripting",
-    "storage"
+    "storage",
+    "webRequest",
+    "webRequestAuthProvider"
   ],
   "optional_host_permissions": [
     "https://*/*",

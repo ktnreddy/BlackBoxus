@@ -119,6 +119,8 @@ pub enum Route {
     Sessions,
     /// `DELETE /v1/sessions`: every session but this one.
     SessionsEndOthers,
+    /// `POST /v1/lock`: locks the account's other devices.
+    LockOthers,
     /// `GET /v1/sign-ins`: recent sign-ins from new devices.
     SignIns,
     /// `DELETE /v1/sessions/{id}`, by the hash of its token.
@@ -197,6 +199,7 @@ pub fn route(method: &str, path: &str) -> Result<Route, ApiError> {
         ("GET", "/v1/emergency") => Some(Route::EmergencyStatus),
         ("POST", "/v1/batch") => Some(Route::Batch),
         ("GET", "/v1/sessions") => Some(Route::Sessions),
+        ("POST", "/v1/lock") => Some(Route::LockOthers),
         ("GET", "/v1/sign-ins") => Some(Route::SignIns),
         ("DELETE", "/v1/sessions") => Some(Route::SessionsEndOthers),
         ("POST", "/v1/links") => Some(Route::LinkCreate),
@@ -823,6 +826,8 @@ mod tests {
         assert_eq!(route("GET", "/v1/emergency"), Ok(Route::EmergencyStatus));
         assert_eq!(route("POST", "/v1/batch"), Ok(Route::Batch));
         assert_eq!(route("GET", "/v1/sessions"), Ok(Route::Sessions));
+        assert_eq!(route("POST", "/v1/lock"), Ok(Route::LockOthers));
+        assert!(!Route::LockOthers.batchable());
         assert_eq!(route("GET", "/v1/sign-ins"), Ok(Route::SignIns));
         assert_eq!(
             route("DELETE", "/v1/sessions"),
