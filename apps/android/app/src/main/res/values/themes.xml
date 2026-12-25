@@ -63,16 +63,16 @@
         <item name="android:layout_weight">1</item>
         <item name="android:layout_marginStart">3dp</item>
         <item name="android:layout_marginEnd">3dp</item>
-        <item name="android:background">@drawable/widget_press</item>
+        <item name="android:background">@drawable/widget_press_ink</item>
         <item name="android:gravity">center</item>
         <item name="android:orientation">vertical</item>
     </style>
     <style name="WidgetDropName">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:layout_marginTop">3dp</item>
         <item name="android:maxLines">1</item>
-        <item name="android:textColor">#FFD4D4D8</item>
+        <item name="android:textColor">#FF140800</item>
         <item name="android:textSize">13sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>
     </style>
