@@ -569,6 +569,13 @@ fn answer(
                     if !login_matches(&found, url) {
                         return Ok(json!({ "error": "no_match" }));
                     }
+                    if let Ok(mut recent) = state.recent_fill.lock() {
+                        *recent = Some(app_core::passkey::RecentFill {
+                            vault,
+                            item: item_id,
+                            at_ms: crate::state::now_ms(),
+                        });
+                    }
                     let totp = first(&found, FieldKind::TotpSecret)
                         .and_then(|secret| crate::totp::Totp::parse(secret).ok())
                         .and_then(|t| t.code_at(crate::state::now_ms() / 1000).ok())
@@ -661,6 +668,20 @@ fn answer(
                     caller,
                     client_data_hash: None,
                     vault: None,
+                },
+            ),
+            None => json!({ "error": "insecure" }),
+        },
+        // The app's own word on what was filled, and that the login has no
+        // passkey yet; the extension's isn't enough.
+        Request::PasskeyUpgrade { origin, request } => match caller(origin) {
+            Some(caller) => app_core::autofill::answer(
+                state,
+                &Ask::PasskeyUpgrade {
+                    request: request.clone(),
+                    caller,
+                    client_data_hash: None,
+                    check: false,
                 },
             ),
             None => json!({ "error": "insecure" }),
@@ -1320,6 +1341,32 @@ mod tests {
         assert_eq!(
             op(serde_json::json!({ "op": "passkey_create", "origin": origin, "request": again }))["error"],
             "exists"
+        );
+
+        // Asked for silently: nothing was filled, so no.
+        assert_eq!(
+            op(serde_json::json!({ "op": "passkey_upgrade", "origin": origin, "request": create }))
+                ["error"],
+            "not_recent"
+        );
+        // Right after that login was filled, but it has a passkey: still
+        // no, and no second login is made for one.
+        let logins = op(serde_json::json!({ "op": "logins", "url": origin }));
+        let login = &logins["logins"][0];
+        let filled = op(serde_json::json!({
+            "op": "fill", "url": origin, "vault": login["vault"], "item": login["item"],
+        }));
+        assert_eq!(filled["username"], "maya@example.com", "{logins} {filled}");
+        assert_eq!(
+            op(serde_json::json!({ "op": "passkey_upgrade", "origin": origin, "request": create }))
+                ["error"],
+            "no_match"
+        );
+        assert_eq!(
+            op(serde_json::json!({ "op": "logins", "url": origin }))["logins"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
         );
 
         // Signing in: listed for the site, then signed for the page.
