@@ -1,5 +1,6 @@
 <script lang="ts">
   import ItemMark from "../../components/ItemMark.svelte";
+  import PictureDialog from "./PictureDialog.svelte";
   import Icon from "../../components/Icon.svelte";
   import ShareLinkDialog from "./ShareLinkDialog.svelte";
   import TotpField from "./TotpField.svelte";
@@ -11,10 +12,13 @@
     errorMessage,
     addAttachment,
     fileSize,
+    isPicture,
     getItem,
     markItem,
     removeAttachment,
     saveAttachment,
+    viewAttachment,
+    type Picture,
     revealField,
     revealOldValue,
     copyOldValue,
@@ -179,6 +183,28 @@
         await reload();
         onchanged();
       }
+    } catch (e) {
+      onnotice(errorMessage(e));
+    } finally {
+      filing = false;
+    }
+  }
+
+  /** The attached picture being looked at. */
+  let picture = $state<Picture | null>(null);
+  $effect(() => {
+    // Another item: whatever was open belongs to the last one.
+    void itemId;
+    picture = null;
+  });
+
+  async function viewFile(index: number) {
+    if (filing) return;
+    filing = true;
+    const from = itemId;
+    try {
+      const found = await viewAttachment(vault, itemId, index, owner);
+      if (from === itemId) picture = found;
     } catch (e) {
       onnotice(errorMessage(e));
     } finally {
@@ -384,7 +410,13 @@
   {#if item.expires && item.trashed_ms === null}
     {const overdue = $derived(item.expires <= today())}
     <p class={["note state", { warn: overdue }]} role="status">
-      <Icon name="history" size={16} />{overdue ? "This password was due for a change on" : "Change this password by"}
+      <Icon name="history" size={16} />{item.type === "login"
+        ? overdue
+          ? "This password was due for a change on"
+          : "Change this password by"
+        : overdue
+          ? "Ran out on"
+          : "Runs out on"}
       {day(new Date(`${item.expires}T00:00:00`).getTime())}.
     </p>
   {/if}
@@ -575,6 +607,11 @@
                 <span class="file-name selectable">{file.name}</span>
                 <span class="small">{fileSize(file.size)}</span>
               </span>
+              {#if isPicture(file.name)}
+                <button type="button" class="icon-btn" aria-label={`Look at ${file.name}`} title="Look at it" disabled={filing} onclick={() => viewFile(n)}>
+                  <Icon name="eye" />
+                </button>
+              {/if}
               <button type="button" class="icon-btn" aria-label={`Save ${file.name}`} title="Save" disabled={filing} onclick={() => saveFile(n)}>
                 <Icon name="download" />
               </button>
@@ -594,6 +631,10 @@
         </ul>
       {/if}
     </div>
+  {/if}
+
+  {#if picture}
+    <PictureDialog {picture} onclose={() => (picture = null)} />
   {/if}
 
   {#each notes as { f, i } (i)}

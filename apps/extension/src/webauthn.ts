@@ -198,8 +198,10 @@
   // ── The wrapped methods ────────────────────────────────────────────────
 
   async function create(options?: CredentialCreationOptions): Promise<Credential | null> {
-    // Passkey upgrades (conditional create) stay with the browser.
-    if (!options?.publicKey || (options as { mediation?: string }).mediation === "conditional") return realCreate(options);
+    if (!options?.publicKey) return realCreate(options);
+    // A passkey upgrade: BlackBoxus answers right after it filled that
+    // login's password, and otherwise leaves it to the browser.
+    const mediation = (options as { mediation?: string }).mediation === "conditional" ? "conditional" : null;
     let json: object;
     try {
       json = createJSON(options.publicKey);
@@ -207,7 +209,7 @@
       return realCreate(options);
     }
     if (options.signal?.aborted) throw options.signal.reason;
-    const { answer } = ask("create", json, null, options.signal);
+    const { answer } = ask("create", json, mediation, options.signal);
     const a = await answer;
     if (a.outcome === "ok" && a.credential) return made(a.credential);
     if (a.outcome === "other") return realCreate(options);
@@ -282,6 +284,7 @@
       passkeyPlatformAuthenticator: true,
       userVerifyingPlatformAuthenticator: true,
       conditionalGet: true,
+      conditionalCreate: true,
     });
   }
 })();

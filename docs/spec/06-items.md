@@ -262,4 +262,37 @@ aad     = "BlackBoxus file v1" || vault_id || file_id
   kept on the device first (6.8) deletes the files once it is sent. A file
   left behind (a deletion sent while the file couldn't be reached) can't be
   opened without the deleted item's key.
+- Apps may show an attached picture (PNG, JPEG, GIF, WebP and, on phones,
+  HEIC, told by its first bytes, never SVG) without saving it: it is only
+  ever in memory.
 - Attachments aren't imported, exported or shared by link.
+
+## 6.12 Drop in
+
+An app may take something in while it is locked: a note, a password, what a
+QR code says or a file. Locked, it holds no key that opens anything, so it
+seals to the account's own public key:
+
+```text
+header  = version (2, = 1) || account_id (16)
+enc, ss = X-Wing.Encapsulate(pk)
+key     = HKDF-SHA256(salt = SHA-256(pk), ikm = ss,
+                      info = "BlackBoxus v1 drop-in" || header || enc)
+plain   = length (4) || contents || zeros, to a multiple of 1024 bytes
+sealed  = header || enc (1120) || nonce (24) || XChaCha20-Poly1305(key, nonce, plain, aad = header)
+```
+
+- `pk` is the X-Wing key of the account's key set. The app writes it beside
+  the account at every unlock, from the key set itself, never from the
+  server.
+- `contents` is JSON: `{"kind", "at_ms", "text", "file"?}`, with `kind` one
+  of `note`, `password`, `code` and `file`.
+- Sealed things stay on the device, at most 50 of them, and are never
+  uploaded as they are. At the next unlock the app opens each, saves it as an
+  ordinary item (6.3) tagged "Dropped in" in the first vault of one's own,
+  and deletes the sealed one. A file waits until there is a connection. One
+  that doesn't open is deleted.
+- Signing out deletes them and the key.
+
+While locked, an app shows only how many wait. Whoever holds the unlocked
+phone can add something, but can't read it back, nor anything else.

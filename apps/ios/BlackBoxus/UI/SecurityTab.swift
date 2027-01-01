@@ -13,7 +13,7 @@ private enum Kind: String, CaseIterable, Identifiable {
         case .due: "Due for a change"
         case .twoStep: "Two-step login available"
         case .insecure: "Websites without https"
-        case .cards: "Cards expiring"
+        case .cards: "Running out"
         }
     }
     var icon: String {
@@ -161,7 +161,7 @@ struct SecurityTab: View {
         case .due: "Change-by dates that have come or come soon"
         case .weak: "Short or easy to guess"
         case .insecure: "Others on the network can read what's sent"
-        case .cards: "Expired, or will be within two months"
+        case .cards: "Cards and documents, within two months"
         }
     }
 
@@ -201,6 +201,7 @@ struct SecurityTab: View {
 
     /// "Expired in Nov 2026" or "Expires at the end of Jan 2027".
     private func cardText(_ c: CardDue) -> String {
+        if let day = c.date { return c.expired ? "Ran out on \(day)" : "Runs out on \(day)" }
         let parts = c.month.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 2, let date = Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1])) else { return "" }
         let month = date.formatted(.dateTime.month(.abbreviated).year())
@@ -211,7 +212,7 @@ struct SecurityTab: View {
         switch k {
         case .twoStep: "\(h.twoStep.count) \(h.twoStep.count == 1 ? "site" : "sites")"
         case .insecure: "\(h.insecure.count) \(h.insecure.count == 1 ? "site" : "sites")"
-        case .cards: "\(h.cards.count) \(h.cards.count == 1 ? "card" : "cards")"
+        case .cards: "\(h.cards.count) \(h.cards.count == 1 ? "item" : "items")"
         case .reused: "These \(found) share passwords"
         default: "\(found) to fix"
         }
@@ -221,7 +222,7 @@ struct SecurityTab: View {
         switch k {
         case .twoStep: "Set up opens the login for editing. Add one-time code, then paste the setup key the site shows."
         case .insecure: "Fix opens the login for editing. Change http to https in its website."
-        case .cards: "Update opens the card for editing. Type the new card's details, or delete it if you no longer use it."
+        case .cards: "Update opens it for editing. Type the new details, or delete it if you no longer use it."
         default: "Fix opens the login for editing. Change the password on the website first, then save the new one here."
         }
     }
@@ -234,7 +235,7 @@ struct SecurityTab: View {
         case .due: "You asked to change these passwords by a date that has come, or comes within 30 days."
         case .weak: "These are short or easy to guess. A generated password is much stronger."
         case .insecure: "These websites are saved with http, so others on the network can read a password sent to them. If the site works with https, change the address."
-        case .cards: "These cards have expired, or will within two months."
+        case .cards: "These have run out, or will within two months."
         }
     }
 

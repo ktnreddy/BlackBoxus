@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use url::{Host, Url};
-use vault_core::FieldKind;
+use vault_core::{FieldKind, ItemType};
 use zeroize::Zeroizing;
 
 use crate::breach::Outcome;
@@ -37,14 +37,17 @@ pub struct Login {
     insecure: Option<String>,
 }
 
-/// One saved card's expiry, copied out of the vaults for checking.
+/// When one card, passport or the like runs out, copied out of the vaults
+/// for checking.
 pub struct Card {
     vault: String,
     vault_name: String,
     item: String,
     title: String,
-    /// `YYYY-MM`; it works to the end of that month.
+    /// `YYYY-MM`; a card works to the end of that month.
     month: String,
+    /// The day, `YYYY-MM-DD`, for anything but a card.
+    date: Option<String>,
 }
 
 /// Cards that stop working within this many days are listed.
@@ -182,7 +185,10 @@ pub struct CardDue {
     pub title: String,
     /// The last month it works, `YYYY-MM`.
     pub month: String,
-    /// That month is over.
+    /// The day it runs out, `YYYY-MM-DD`, for anything but a card: a
+    /// passport, a warranty.
+    pub date: Option<String>,
+    /// That month, or day, is over.
     pub expired: bool,
 }
 
@@ -201,7 +207,8 @@ pub struct Health {
     pub two_step: Vec<SiteAdvice>,
     /// Logins whose website is saved without https (advice).
     pub insecure: Vec<SiteAdvice>,
-    /// Cards that have expired or soon will, soonest first (advice).
+    /// Cards and documents that have run out or soon will, soonest first
+    /// (advice).
     pub cards: Vec<CardDue>,
 }
 
@@ -249,7 +256,8 @@ pub fn collect(session: &Session) -> Vec<Login> {
     logins
 }
 
-/// Copies when each card in the open vaults expires, nothing else of it.
+/// Copies when each card, and anything else with a date but a login, in
+/// the open vaults runs out; nothing else of it.
 pub fn collect_cards(session: &Session) -> Vec<Card> {
     let mut cards = Vec::new();
     for vault in session.vaults.summaries(&session.unlocked) {
@@ -263,12 +271,18 @@ pub fn collect_cards(session: &Session) -> Vec<Card> {
             if !item.is_active() {
                 continue;
             }
-            let Some((month, year)) = item
+            let on_card = item
                 .fields
                 .iter()
                 .find(|f| f.kind == FieldKind::CardExpiry)
                 .and_then(|f| crate::autofill::expiry_parts(&f.value))
-            else {
+                .map(|(month, year)| format!("{year}-{month}"));
+            // A login's date is for its password (`collect`).
+            let date = item
+                .expires()
+                .filter(|_| on_card.is_none() && item.item_type != ItemType::Login)
+                .map(str::to_owned);
+            let Some(month) = on_card.or_else(|| Some(date.as_ref()?.get(..7)?.to_owned())) else {
                 continue;
             };
             let summary = crate::items::summary(&item_id, &item);
@@ -277,7 +291,8 @@ pub fn collect_cards(session: &Session) -> Vec<Card> {
                 vault_name: vault.name.clone(),
                 item: summary.id,
                 title: summary.title,
-                month: format!("{year}-{month}"),
+                month,
+                date,
             });
         }
     }
@@ -290,19 +305,30 @@ pub fn cards_due(cards: Vec<Card>, now_ms: u64) -> Vec<CardDue> {
     let month_of = |ms: u64| date_of(ms).chars().take(7).collect::<String>();
     let this = month_of(now_ms);
     let soon = month_of(now_ms.saturating_add(CARD_SOON_DAYS.saturating_mul(86_400_000)));
+    let today = date_of(now_ms);
+    let last = date_of(now_ms.saturating_add(CARD_SOON_DAYS.saturating_mul(86_400_000)));
     let mut due: Vec<CardDue> = cards
         .into_iter()
-        .filter(|c| c.month < soon || c.month == this)
+        .filter(|c| match &c.date {
+            Some(day) => *day <= last,
+            None => c.month < soon || c.month == this,
+        })
         .map(|c| CardDue {
-            expired: c.month < this,
+            expired: c.date.as_ref().map_or(c.month < this, |day| *day < today),
             vault: c.vault,
             vault_name: c.vault_name,
             item: c.item,
             title: c.title,
             month: c.month,
+            date: c.date,
         })
         .collect();
-    due.sort_by_cached_key(|c| (c.month.clone(), c.title.to_lowercase()));
+    due.sort_by_cached_key(|c| {
+        (
+            c.date.clone().unwrap_or_else(|| format!("{}-31", c.month)),
+            c.title.to_lowercase(),
+        )
+    });
     due
 }
 
@@ -540,6 +566,32 @@ mod tests {
     }
 
     #[test]
+    fn documents_go_by_the_day() {
+        let paper = |date: &str| Card {
+            vault: "v".into(),
+            vault_name: "Personal".into(),
+            item: date.into(),
+            title: date.into(),
+            month: date.chars().take(7).collect(),
+            date: Some(date.into()),
+        };
+        // 2027-01-01, and 60 days on.
+        let all = ["2027-03-03", "2027-03-02", "2027-01-01", "2026-12-31"];
+        let due: Vec<(String, bool)> = cards_due(all.map(paper).into(), 1_798_761_600_000)
+            .into_iter()
+            .map(|c| (c.title, c.expired))
+            .collect();
+        assert_eq!(
+            due,
+            [
+                ("2026-12-31".to_owned(), true),
+                ("2027-01-01".to_owned(), false),
+                ("2027-03-02".to_owned(), false),
+            ]
+        );
+    }
+
+    #[test]
     fn cards_about_to_expire_are_listed_soonest_first() {
         let card = |title: &str, month: &str| Card {
             vault: "v".into(),
@@ -547,6 +599,7 @@ mod tests {
             item: title.into(),
             title: title.into(),
             month: month.into(),
+            date: None,
         };
         // 2027-01-01; 60 days on is 2 March, so February's end is within it.
         let cards = vec![

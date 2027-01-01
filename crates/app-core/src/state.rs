@@ -31,6 +31,8 @@ pub struct Session {
     pub pending_import: Option<PendingImport>,
     /// Another account opened as its trusted contact, read-only.
     pub emergency: Option<crate::trusted::EmergencyAccess>,
+    /// When the vaults were opened.
+    pub opened_ms: u64,
     /// The connection listening for the server's hints.
     pub live: Option<crate::live::Live>,
 }
@@ -272,6 +274,7 @@ impl AppState {
             vaults: Vaults::new(VaultFiles::new(self.storage.vault_dir()), log_key()?),
             pending_import: None,
             emergency: None,
+            opened_ms: now_ms(),
             live: None,
         })
     }

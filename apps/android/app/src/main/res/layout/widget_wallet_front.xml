@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One of My details, as a card in the front row: what it is, never what it says. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/WidgetWalletRow">
+
+    <!-- The card behind goes on under this one's round corners. -->
+    <ImageView
+        android:id="@+id/cell_tail"
+        android:layout_width="match_parent"
+        android:layout_height="14dp"
+        android:layout_marginStart="4dp"
+        android:layout_marginEnd="4dp"
+        android:importantForAccessibility="no"
+        android:src="@drawable/widget_wallet_under_middle" />
+
+    <LinearLayout
+        android:id="@+id/cell"
+        style="@style/WidgetWalletCard"
+        android:layout_marginStart="0dp"
+        android:layout_marginEnd="0dp"
+        android:background="@drawable/widget_wallet_front">
+
+        <TextView
+            android:id="@+id/cell_name"
+            style="@style/WidgetWalletName"
+            android:textColor="#FFFFFFFF" />
+
+        <TextView
+            android:id="@+id/cell_who"
+            style="@style/WidgetWalletWho" />
+
+        <ImageView
+            android:id="@+id/cell_logo"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/widget_detail_pan" />
+    </LinearLayout>
+</FrameLayout>

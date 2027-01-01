@@ -151,6 +151,10 @@ enum Api {
     static func openAttachment(_ vault: String, _ item: String, _ index: Int, fd: Int32) async throws {
         try await Core.perform("open_attachment", ["vault": vault, "item": item, "index": index, "fd": Int(fd)])
     }
+    /// An attached picture, to look at.
+    static func viewAttachment(_ vault: String, _ item: String, _ index: Int) async throws -> Picture {
+        try await Core.request("view_attachment", ["vault": vault, "item": item, "index": index])
+    }
     static func removeAttachment(_ vault: String, _ item: String, _ index: Int) async throws {
         try await Core.perform("remove_attachment", ["vault": vault, "item": item, "index": index])
     }
@@ -172,6 +176,10 @@ enum Api {
         try await Core.request("generate_password", ["options": [
             "kind": "passphrase", "words": words, "separator": separator, "capitalise": false, "number": number,
         ]])
+    }
+    /// What the site at `url` accepts, or a four-word passphrase.
+    static func password(for url: String) async throws -> Generated {
+        try await Core.request("generate_password", ["options": ["kind": "site", "url": url]])
     }
     static func randomPassword(length: Int, digits: Bool, symbols: Bool) async throws -> Generated {
         try await Core.request("generate_password", ["options": [
@@ -225,6 +233,8 @@ enum Api {
     static func signOutDevice(_ id: String) async throws { try await Core.perform("sign_out_device", ["id": id]) }
     /// On a signed-in device: approves the new device whose code was scanned.
     static func approveDevice(_ code: String) async throws { try await Core.perform("approve_device", ["code": code]) }
+    /// Locks every other device: now, or once it's online.
+    static func lockOtherDevices() async throws { try await Core.perform("lock_other_devices") }
     static func signOutOtherDevices() async throws -> Int { try await Core.request("sign_out_other_devices") }
     static func listShareLinks() async throws -> [ShareLinkView] { try await Core.request("list_share_links") }
     static func deleteShareLink(_ id: String) async throws { try await Core.perform("delete_share_link", ["id": id]) }

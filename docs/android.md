@@ -192,8 +192,8 @@ All are in `widgets/`, and offered in Settings › Widgets.
   "Lock after" set to straight away it opens the app instead, because the
   vaults would lock again as the sheet closes.
 - **Quick picks** shows up to eight logins, one-time codes and cards. It
-  goes from one logo (1 by 1) to a small way into the vault (4 by 4), with
-  search, a new login and a new password. A tap asks for the fingerprint,
+  shows four with a search (4 by 2), or all eight with a new login and a
+  new password too (4 by 4). A tap asks for the fingerprint,
   then opens a sheet that copies the username, password, code or card
   number; a pick that is a code (with a clock on its logo) is already
   copied. Starred items are ticked the first time. A card is only ever
@@ -202,12 +202,30 @@ All are in `widgets/`, and offered in Settings › Widgets.
   address on one line, a phone number, a passport, PAN or licence number.
   It shows only what a detail is, from a closed list (`DETAILS`), because a
   field someone named may hold the number itself. With more than one
-  person, each line adds the address's label.
+  person, each card adds the address's label. The details are cards in a
+  pocket, three to a column. After the fingerprint the tapped card slides
+  out from where it stands and opens (`WalletCard.kt`). To know where that
+  is, its intent is the one on the widgets the home screen may add to;
+  everything the app acts on is already set in it, and the place is used
+  only for drawing.
 - **The new password widget** is one button. It makes a password in a sheet
   and copies it, without unlocking, since the vaults aren't touched. "Save
   as a login" opens the app's own form with it filled in. The password is
   handed over in memory, never in an intent, and dropped after five minutes
   if the app isn't unlocked.
+- **Coming up** counts down to when chosen cards, passports, warranties and
+  passwords run out, soonest first, with a bar for the last year. It is
+  drawn again just after midnight by an alarm that doesn't wake the phone.
+  A tap opens the item in the app, after unlocking; the intent carries only
+  the entry's random key.
+- **Drop in** (`DropInActivity.kt`) takes a note, a password, a QR code or a
+  file without unlocking and shows how many wait. The Rust side seals each
+  at once to the account's own public key (`docs/spec/06-items.md`, 6.12),
+  and `Main` has them put away after the first sync of the next unlock.
+- **Lock everywhere** (`LockAllActivity.kt`) tells the account's other
+  devices to lock, then locks this one. Telling them takes the account's
+  session, so a locked phone asks for the fingerprint first. It never shows
+  which devices are open, because the server isn't told.
 
 The home screen draws a widget, so `FLAG_SECURE` can't hide it, and anyone
 holding the phone can read it. No password, code, username, card or
@@ -217,9 +235,9 @@ written properly ("GitHub" for github.com); `widgetName` decides, with
 tests. The names, logos and item IDs are kept outside the vault, encrypted
 with a Keystore key of their own (`WidgetStore.kt`), and deleted on signing
 out or switching account. Items deleted or without a code are taken off
-the next time the app is left. Each size is a layout of its own
-(`Widgets.picks`, `Widgets.details`): Android 12 and later switch between
-them, and the app does it on older ones. The widgets stay off Android 16's lock
+the next time the app is left. Quick picks, My details, Coming up and
+Drop in have two sizes, each a layout of its own; the two buttons have one.
+Android 12 and later switch between them, and the app does it on older ones. The widgets stay off Android 16's lock
 screen (`not_keyguard`).
 
 To check on a real phone, because no test here can:
@@ -230,9 +248,15 @@ To check on a real phone, because no test here can:
    sign-in field elsewhere: autofill must ask to unlock.
 3. Add the tile. Lock from another app and from the lock screen; unlock.
 4. Add Quick picks and My details, resize both, copy from each locked and
-   unlocked, then sign out: both must be empty.
+   unlocked, then sign out: both must be empty. A tapped detail must slide
+   out from its own card, and back in when closed.
 5. Add the new password widget. While locked, make one, save it as a
    login, unlock: the form must open with the password in it.
+6. Add Drop in. While locked, put in one of each kind, unlock: all four
+   must be in the vault, tagged "Dropped in", and the count gone.
+7. Add Lock everywhere, with BlackBoxus open on a computer: the computer
+   must lock within a few seconds, and the phone too.
+8. Add Coming up with a card on it. The next day it must say one day less.
 
 ## Update over the Tauri app: checking on a real phone
 

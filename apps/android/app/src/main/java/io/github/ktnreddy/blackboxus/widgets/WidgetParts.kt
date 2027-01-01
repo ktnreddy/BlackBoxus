@@ -90,27 +90,6 @@ private fun CodeRow(code: TotpCode?, onCopy: () -> Unit) {
     }
 }
 
-/** One detail, already copied, and shown so it can be checked. */
-@Composable
-internal fun ColumnScope.DetailPart(entry: WidgetEntry, value: String, copied: Boolean, clears: Int, onCopy: () -> Unit) {
-    Who(entry.name, entry.who ?: stringResource(R.string.widget_details), null, AppIcon.Identity)
-    Gap(4.dp)
-    val shape = RoundedCornerShape(20.dp)
-    Row(
-        Modifier.fillMaxWidth().clip(shape).background(Palette.bg).border(1.dp, Palette.line, shape)
-            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(value, style = Type.body, modifier = Modifier.weight(1f))
-        CopyButton("Copy ${entry.name.lowercase()}", onCopy)
-    }
-    Said(
-        if (copied) stringResource(R.string.widget_copied, clipboardLabel(clears).lowercase()) else stringResource(R.string.widget_not_copied),
-        copied,
-    )
-}
-
 /** Whose sheet it is: the logo, the title and a second line. */
 @Composable
 private fun Who(name: String, second: String, logo: String?, icon: AppIcon? = null) {
@@ -238,14 +217,19 @@ internal fun ColumnScope.PickPart(
     onSave: () -> Unit,
     onClose: () -> Unit,
 ) {
-    Text(stringResource(if (kind == WidgetKind.Picks) R.string.widget_pick_title else R.string.widget_pick_details_title), style = Type.rowMain.copy(fontSize = 18.sp))
+    val (title, note, none) = when (kind) {
+        WidgetKind.Picks -> Triple(R.string.widget_pick_title, R.string.widget_pick_note, R.string.widget_pick_none)
+        WidgetKind.Details -> Triple(R.string.widget_pick_details_title, R.string.widget_pick_details_note, R.string.widget_pick_details_none)
+        WidgetKind.Coming -> Triple(R.string.widget_coming, R.string.widget_pick_coming_note, R.string.widget_pick_coming_none)
+    }
+    Text(stringResource(title), style = Type.rowMain.copy(fontSize = 18.sp))
     if (choices.isEmpty()) {
-        Text(stringResource(if (kind == WidgetKind.Picks) R.string.widget_pick_none else R.string.widget_pick_details_none), style = Type.note)
+        Text(stringResource(none), style = Type.note)
         Gap(6.dp)
         BigButton(stringResource(R.string.passkeys_close), onClose, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost)
         return
     }
-    Text(stringResource(if (kind == WidgetKind.Picks) R.string.widget_pick_note else R.string.widget_pick_details_note), style = Type.note)
+    Text(stringResource(note), style = Type.note)
     var query by remember { mutableStateOf("") }
     if (choices.size > 8) {
         Field(query, { query = it }, Modifier.fillMaxWidth(), placeholder = "Search ${choices.size} items", imeAction = ImeAction.Done)
@@ -269,6 +253,10 @@ internal fun ColumnScope.PickPart(
                     Text(
                         when {
                             e.field != null -> titles[e.key].orEmpty()
+                            e.date != null -> runCatching {
+                                val date = java.time.LocalDate.parse(e.date)
+                                dateLine(e, date, java.time.LocalDate.now()) + if (e.name == titles[e.key]) "" else " · shows as ${e.name}"
+                            }.getOrDefault("")
                             e.code -> "One-time code, copied at once"
                             else -> "Shows as ${e.name}"
                         }, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)

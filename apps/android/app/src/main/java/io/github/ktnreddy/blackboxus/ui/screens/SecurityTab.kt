@@ -69,7 +69,7 @@ private enum class Kind(val title: String, val icon: AppIcon, val tone: Tone) {
     Due("Due for a change", AppIcon.Clock, Tone.Amber),
     TwoStep("Two-step login available", AppIcon.Phone, Tone.Soft),
     Insecure("Websites without https", AppIcon.Link, Tone.Amber),
-    Cards("Cards expiring", AppIcon.Card, Tone.Amber),
+    Cards("Running out", AppIcon.Card, Tone.Amber),
 }
 
 /** Kinds listed only when there are some. */
@@ -107,7 +107,7 @@ private fun desc(h: Health?, k: Kind, n: Int) = when (k) {
     Kind.Due -> "Change-by dates that have come or come soon"
     Kind.Weak -> "Short or easy to guess"
     Kind.Insecure -> "Others on the network can read what's sent"
-    Kind.Cards -> "Expired, or will be within two months"
+    Kind.Cards -> "Cards and documents, within two months"
 }
 
 private fun dueText(f: Finding): String {
@@ -117,6 +117,10 @@ private fun dueText(f: Finding): String {
 }
 
 private fun cardText(c: CardDue): String {
+    c.date?.let { date ->
+        val day = runCatching { LocalDate.parse(date) }.getOrNull()?.format(DateTimeFormatter.ofPattern("d MMM yyyy")) ?: return ""
+        return if (c.expired) "Ran out on $day" else "Runs out on $day"
+    }
     val month = runCatching { YearMonth.parse(c.month) }.getOrNull() ?: return ""
     val name = month.format(DateTimeFormatter.ofPattern("MMM yyyy"))
     return if (c.expired) "Expired in $name" else "Expires at the end of $name"
@@ -298,13 +302,13 @@ fun SecurityTab(
                     Kind.Due -> "You asked to change these passwords by a date that has come, or comes within 30 days."
                     Kind.Weak -> "These are short or easy to guess. A generated password is much stronger."
                     Kind.Insecure -> "These websites are saved with http, so others on the network can read a password sent to them. If the site works with https, change the address."
-                    Kind.Cards -> "These cards have expired, or will within two months."
+                    Kind.Cards -> "These have run out, or will within two months."
                 },
             )
             GroupLabel(
                 when (k) {
                     Kind.TwoStep, Kind.Insecure -> "${rows.size} ${if (rows.size == 1) "site" else "sites"}"
-                    Kind.Cards -> "${rows.size} ${if (rows.size == 1) "card" else "cards"}"
+                    Kind.Cards -> "${rows.size} ${if (rows.size == 1) "item" else "items"}"
                     Kind.Reused -> "These ${rows.size} share passwords"
                     else -> "${rows.size} to fix"
                 },
@@ -324,7 +328,7 @@ fun SecurityTab(
                 when (k) {
                     Kind.TwoStep -> "Set up opens the login for editing. Add one-time code, then paste the setup key the site shows."
                     Kind.Insecure -> "Fix opens the login for editing. Change http to https in its website."
-                    Kind.Cards -> "Update opens the card for editing. Type the new card's details, or delete it if you no longer use it."
+                    Kind.Cards -> "Update opens it for editing. Type the new details, or delete it if you no longer use it."
                     else -> "Fix opens the login for editing. Change the password on the website first, then save the new one here."
                 },
             )

@@ -131,7 +131,20 @@ struct ItemView: Codable, Hashable, Identifiable {
 }
 
 struct TotpCode: Codable, Hashable { var code: String; var period = 30; var remaining = 0 }
-struct Generated: Codable, Hashable { var password: String; var bits = 0; var label = "" }
+struct Generated: Codable, Hashable {
+    var password: String
+    var bits = 0
+    var label = ""
+    /// Made to fit the site's own rules.
+    var fitsSite = false
+}
+
+/// An attached picture, only ever in memory.
+struct Picture: Codable, Hashable {
+    var name: String
+    /// Standard Base64.
+    var data: String
+}
 
 struct GrantView: Codable, Hashable {
     var sharingId: String
@@ -202,6 +215,8 @@ struct CardDue: Codable, Hashable, Identifiable {
     var title: String
     /// The last month it works, YYYY-MM.
     var month = ""
+    /// The day it runs out, for anything but a card.
+    var date: String?
     var expired = false
     var id: String { vault + item }
 }

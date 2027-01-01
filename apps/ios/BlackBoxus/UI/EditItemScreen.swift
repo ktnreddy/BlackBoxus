@@ -58,6 +58,8 @@ struct EditItemScreen: View {
     @State private var title: String
     @State private var tagText: String
     @State private var expires: Date?
+    /// The website and the password last made to fit its rules.
+    @State private var fitted: String?
     @State private var values: [String: String] = [:]
     @State private var extra: [Extra] = []
     @State private var added: Set<String> = []
@@ -174,6 +176,15 @@ struct EditItemScreen: View {
                     }
                 }
                 .listRowBackground(Color.bbPanel)
+                if kind != "login" && kind != "card" {
+                    Section {
+                        Toggle("Runs out on a date", isOn: Binding(get: { expires != nil }, set: { expires = $0 ? Calendar.current.date(byAdding: .year, value: 1, to: Date()) : nil }))
+                        if let date = expires {
+                            DatePicker("Runs out on", selection: Binding(get: { date }, set: { expires = $0 }), displayedComponents: .date)
+                        }
+                    } footer: { Text("Optional, for a passport, a warranty or the like. Security reminds you two months before.") }
+                    .listRowBackground(Color.bbPanel)
+                }
                 if kind == "login" {
                     Section {
                         Toggle("Change the password by a date", isOn: Binding(get: { expires != nil }, set: { expires = $0 ? Calendar.current.date(byAdding: .month, value: 6, to: Date()) : nil }))
@@ -243,13 +254,21 @@ struct EditItemScreen: View {
                         .submitLabel(submitLabel(s.kind)).onSubmit { next(after: s.kind) }
                     Button {
                         Task {
-                            do { values["password"] = try await Api.passphrase().password } catch { self.error = errorMessage(error) }
+                            do {
+                                let url = values["url"] ?? ""
+                                let made = try await Api.password(for: url)
+                                values["password"] = made.password
+                                fitted = made.fitsSite ? url + "\n" + made.password : nil
+                            } catch { self.error = errorMessage(error) }
                         }
                     } label: { Image("refresh") }
                     .buttonStyle(.glass)
                     .accessibilityLabel("Make a new password")
                 }
                 if let rating { StrengthMeter(score: rating.score, label: rating.label) }
+                if fitted == (values["url"] ?? "") + "\n" + (values["password"] ?? "") {
+                    Text("Made to fit this website's own password rules.").font(.footnote).foregroundStyle(Color.bbMuted)
+                }
             }
         } else if s.multiline {
             TextField(s.label, text: binding, axis: .vertical).lineLimit(4...12)
@@ -315,7 +334,7 @@ struct EditItemScreen: View {
             do {
                 let id = try await Api.saveItem(
                     vault: target, item: existing?.id, type: type, title: title.trimmingCharacters(in: .whitespaces),
-                    fields: fields, tags: tags, expires: kind == "login" ? (expires.map { f.string(from: $0) } ?? "") : nil
+                    fields: fields, tags: tags, expires: kind == "card" ? nil : (expires.map { f.string(from: $0) } ?? "")
                 )
                 values = [:]
                 onSaved(id, target, existing == nil)

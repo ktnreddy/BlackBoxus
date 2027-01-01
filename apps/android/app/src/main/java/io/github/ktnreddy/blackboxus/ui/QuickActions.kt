@@ -18,6 +18,12 @@ object QuickActions {
     /** A new login, from the Quick picks widget. */
     const val ADD = "io.github.ktnreddy.blackboxus.ADD"
 
+    /** Something on the Coming up widget; which one is in the data. */
+    const val ITEM = "io.github.ktnreddy.blackboxus.ITEM"
+
+    /** The key of the entry to open ([ITEM]). It says nothing by itself. */
+    val item = MutableStateFlow<String?>(null)
+
     /** The shortcut waiting to be handled, if any. */
     val pending = MutableStateFlow<String?>(null)
 
@@ -45,6 +51,7 @@ object QuickActions {
         when (intent?.action) {
             GENERATE, SEARCH -> pending.value = intent.action
             ADD -> newLogin(null)
+            ITEM -> item.value = intent.data?.schemeSpecificPart
         }
     }
 }

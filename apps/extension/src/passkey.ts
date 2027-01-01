@@ -4,7 +4,7 @@
 // to hand the request back to the browser ("Use another device": the
 // computer's own passkeys, a phone, a security key).
 
-import type { PasskeyChoice, PasskeyView } from "./background.js";
+import type { LoginChoice, PasskeyChoice, PasskeyView } from "./background.js";
 
 const id = location.hash.slice(1);
 const main = document.getElementById("main") as HTMLElement;
@@ -43,8 +43,11 @@ async function step(message: object, button?: HTMLButtonElement) {
 let current: PasskeyView = { kind: "get", site: "", user: "", passkeys: [], locked: false };
 
 function footer() {
-  const elsewhere = el("button", "Use another device");
-  elsewhere.title = "Let the browser ask instead: this computer's own passkeys, a phone or a security key";
+  const basic = current.kind === "basic";
+  const elsewhere = el("button", basic ? "Type it myself" : "Use another device");
+  elsewhere.title = basic
+    ? "Let the browser ask for the name and password"
+    : "Let the browser ask instead: this computer's own passkeys, a phone or a security key";
   elsewhere.addEventListener("click", () => void step({ cmd: "passkey_other" }, elsewhere));
   const cancel = el("button", "Cancel");
   cancel.addEventListener("click", () => void step({ cmd: "passkey_cancel" }, cancel));
@@ -54,7 +57,8 @@ function footer() {
 function locked(view: PasskeyView) {
   const retry = el("button", "Try again", "primary");
   retry.addEventListener("click", () => void step({ cmd: "passkey_retry" }, retry));
-  const what = view.kind === "create" ? `save a passkey for ${view.site}` : `sign in to ${view.site} with a passkey`;
+  const what =
+    view.kind === "basic" ? `sign in to ${view.site}` : view.kind === "create" ? `save a passkey for ${view.site}` : `sign in to ${view.site} with a passkey`;
   main.replaceChildren(
     el("h1", "BlackBoxus is locked"),
     el("p", `Unlock the app on this computer to ${what}, then try again.`),
@@ -87,16 +91,28 @@ function choose(view: PasskeyView) {
 }
 
 function row(p: PasskeyChoice): HTMLLIElement {
-  const name = p.user_name || p.display_name || p.title;
+  return entry(p, p.user_name || p.display_name || p.title, p.title);
+}
+
+function entry(p: PasskeyChoice | LoginChoice, name: string, title: string): HTMLLIElement {
   const item = el("li");
   const avatar = el("span", (name.trim()[0] ?? "?").toUpperCase(), "avatar");
   const who = el("span", undefined, "who");
-  who.append(el("span", name), el("span", `${p.title} · ${p.vault_name}`, "sub"));
+  who.append(el("span", name), el("span", `${title} · ${p.vault_name}`, "sub"));
   const use = el("button", "Use", "primary");
   use.setAttribute("aria-label", `Sign in as ${name}`);
   use.addEventListener("click", () => void step({ cmd: "passkey_use", vault: p.vault, item: p.item }, use));
   item.append(avatar, who, use);
   return item;
+}
+
+/** A page that asks for a name and password before it loads. */
+function basic(view: PasskeyView) {
+  const list = el("ul");
+  for (const l of view.logins ?? []) list.append(entry(l, l.username || l.title, l.title));
+  main.replaceChildren(el("h1", `Sign in to ${view.site}`), el("p", "This site asks for a name and password before it opens. Use a login saved in BlackBoxus:"));
+  if (view.insecure) main.append(el("p", "This site isn't secure (http), so others on the network could read the password.", "warn"));
+  main.append(list, hint);
 }
 
 /** Nothing is focused to start with: the window opens at the page's
@@ -107,6 +123,7 @@ function render(view: PasskeyView) {
   siteBox.textContent = view.site;
   footer();
   if (view.locked) return locked(view);
+  if (view.kind === "basic") return basic(view);
   if (view.kind === "create") return create(view);
   return choose(view);
 }

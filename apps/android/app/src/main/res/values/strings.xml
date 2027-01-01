@@ -146,17 +146,57 @@
     <string name="widget_copy_detail">Copy: %1$s</string>
     <string name="widget_someone">Someone</string>
     <string name="widget_pick_details_title">My details</string>
-    <string name="widget_pick_details_note">Choose up to 8. Only what they are shows on your home screen, like Passport number, never the number.</string>
+    <string name="widget_pick_details_note">Choose up to 6. Only what they are shows on your home screen, like Passport number, never the number.</string>
     <string name="widget_pick_details_none">There\'s nothing to choose yet. In the app, add an address with the details you fill in most, such as a passport number.</string>
     <string name="widget_sample_address">Address</string>
     <string name="widget_sample_phone">Phone</string>
     <string name="widget_sample_email">Email</string>
-    <string name="widget_sample_passport">Passport number</string>
+    <string name="widget_sample_pan">PAN</string>
+    <string name="widget_sample_licence">Licence</string>
 
     <!-- The new password widget -->
     <string name="widget_new_password">New password</string>
     <string name="widget_new_password_tap">Tap to make one</string>
     <string name="widget_new_password_about">Make a strong password and copy it, without unlocking.</string>
     <string name="widget_not_copied">Not on the clipboard. Tap Copy.</string>
+    <string name="widget_copy_card">No longer on the clipboard. Tap the card to copy.</string>
     <string name="widget_save_login">Save as a login</string>
+
+    <!-- The Lock everywhere widget -->
+    <string name="widget_lock_all">Lock everywhere</string>
+    <string name="widget_lock_all_short">Lock all</string>
+    <string name="widget_lock_all_about">Lock BlackBoxus on this phone and all your other devices.</string>
+    <string name="widget_lock_all_done">BlackBoxus is locked on this phone and is locking on your other devices. One that\'s offline locks once it\'s back online.</string>
+    <string name="widget_lock_all_failed">Your other devices weren\'t told, because the server couldn\'t be reached. Try again once you\'re online. This phone is locked.</string>
+
+    <!-- The Drop in widget -->
+    <string name="widget_drop">Drop in</string>
+    <string name="widget_drop_tap">Tap to add something</string>
+    <string name="widget_drop_about">Put a note, password, QR code or file in without unlocking. It\'s put away at your next unlock.</string>
+    <plurals name="widget_drop_waiting">
+        <item quantity="one">%1$d waiting to be filed</item>
+        <item quantity="other">%1$d waiting to be filed</item>
+    </plurals>
+    <string name="drop_note">Note</string>
+    <string name="drop_password">Password</string>
+    <string name="drop_code">QR code</string>
+    <string name="drop_file">File</string>
+    <string name="drop_locked">Your vault stays locked. What you add is sealed at once, and put in your vault the next time you unlock.</string>
+    <string name="drop_button">Drop it in</string>
+    <string name="drop_done">It\'s in. Unlock BlackBoxus when you like, and it\'s put in your vault.</string>
+    <string name="drop_more">Add something else</string>
+    <string name="drop_not_ready">Unlock BlackBoxus once first. After that you can drop things in while it\'s locked.</string>
+    <string name="drop_camera">BlackBoxus needs the camera to scan a QR code.</string>
+
+    <!-- The Coming up widget -->
+    <string name="widget_coming">Coming up</string>
+    <string name="widget_coming_about">When your cards, passport or a password run out next. Shows names and dates, never a number.</string>
+    <string name="widget_choose_coming">Tap to choose what to count down to</string>
+    <string name="widget_pick_coming_note">Choose up to 6. The next ones show on your home screen, by name and date, never a number.</string>
+    <string name="widget_pick_coming_none">Nothing in your vault has a date yet. Add a card with its expiry date, or set Runs out on in an address or a note, such as for a passport.</string>
+    <string name="widget_something">Something</string>
+    <string name="widget_sample_passport_short">Passport</string>
+    <string name="widget_sample_card">Bank card</string>
+    <string name="widget_sample_soon">31 Jan</string>
+    <string name="widget_sample_later">9 May</string>
 </resources>

@@ -149,6 +149,18 @@ fun DevicesPage(onBack: () -> Unit, onNotice: (String) -> Unit, preview: List<De
     }
     if (preview == null) LaunchedEffect(Unit) { load() }
 
+    fun lockOthers() {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            runCatching { Api.lockOtherDevices() }
+                .onSuccess { onNotice("Your other devices are locking. One that's offline locks once it's back online.") }
+                .onFailure { error = errorMessage(it) }
+            busy = false
+        }
+    }
+
     fun signOut(id: String) {
         if (busy) return
         if (confirming != id) {
@@ -196,6 +208,10 @@ fun DevicesPage(onBack: () -> Unit, onNotice: (String) -> Unit, preview: List<De
                     }
                 }
                 val others = list.count { !it.current }
+                if (list.any { !it.current && !it.read_only }) {
+                    BigButton("Lock my other devices", ::lockOthers, Modifier.fillMaxWidth(), enabled = !busy, kind = ButtonKind.Ghost, icon = AppIcon.Lock)
+                    Note("They stay signed in. Handy if you left one open.")
+                }
                 if (others > 1) {
                     Box(
                         Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(CircleShape).border(1.dp, Palette.line, CircleShape)

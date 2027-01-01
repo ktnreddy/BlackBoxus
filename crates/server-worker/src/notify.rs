@@ -34,6 +34,9 @@ const CLOSE_SIGNED_OUT: u16 = 4001;
 /// Tag for connections from emergency (read-only) sessions.
 const READ_ONLY_TAG: &str = "ro";
 
+/// Where the last request to lock is kept.
+const LOCK_KEY: &str = "lock";
+
 /// One account's open connections.
 #[durable_object]
 pub struct Notifier {
@@ -48,6 +51,14 @@ struct CloseRequest {
     keep: Option<String>,
     /// Close only connections from emergency sessions.
     read_only: bool,
+}
+
+/// The last time the account's other devices were asked to lock.
+#[derive(Serialize, Deserialize)]
+struct Lock {
+    at_ms: u64,
+    /// The session that asked, which stays as it is.
+    by: String,
 }
 
 impl Notifier {
@@ -75,6 +86,18 @@ impl DurableObject for Notifier {
                 self.state
                     .accept_websocket_with_tags(&pair.server, &[tag.as_str(), kind]);
                 pair.server.serialize_attachment(now)?;
+                // A device that was asleep or offline when it was asked to
+                // lock hears of it now. It knows when it was opened, so
+                // it can tell whether that was before or after.
+                if !read_only
+                    && let Ok(Some(lock)) = self.state.storage().get::<Lock>(LOCK_KEY).await
+                    && lock.by != tag
+                {
+                    let ago = now.saturating_sub(lock.at_ms);
+                    let _ = pair
+                        .server
+                        .send_with_str(format!(r#"{{"t":"locked","ago_ms":{ago}}}"#));
+                }
                 Response::from_websocket(pair.client)
             }
             (Method::Post, "/notify") => {
@@ -86,6 +109,20 @@ impl DurableObject for Notifier {
                         let _ = ws.send_with_str(&message);
                     }
                 }
+                Response::empty()
+            }
+            (Method::Post, "/lock") => {
+                let by = req.text().await?;
+                for ws in self.state.get_websockets() {
+                    let tags = self.state.get_tags(&ws);
+                    if !tags.iter().any(|t| *t == by || t == READ_ONLY_TAG) {
+                        let _ = ws.send_with_str(r#"{"t":"locked","ago_ms":0}"#);
+                    }
+                }
+                self.state
+                    .storage()
+                    .put(LOCK_KEY, &Lock { at_ms: now, by })
+                    .await?;
                 Response::empty()
             }
             (Method::Post, "/close") => {
@@ -181,6 +218,16 @@ pub async fn send(env: &Env, accounts: &[AccountId], message: &str) {
     for account in accounts {
         let _ = post(env, account, "/notify", message.to_owned()).await;
     }
+}
+
+/// Asks every device of the account but the one with this session to lock:
+/// now if it's connected, or when it next is.
+///
+/// # Errors
+///
+/// Returns an error if it couldn't be asked. The person must know then.
+pub async fn lock_others(env: &Env, account: &AccountId, session_tag: &str) -> Result<()> {
+    post(env, account, "/lock", session_tag.to_owned()).await
 }
 
 /// Which of an account's connections to close.

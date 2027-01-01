@@ -9,11 +9,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -380,6 +377,14 @@ fun ItemPage(
             onNotice("File saved.")
         }
     }
+    var picture by remember(itemId) { mutableStateOf<ShownPicture?>(null) }
+    fun viewFile(index: Int) = fileTask {
+        val found = Api.viewAttachment(vault, itemId, index)
+        picture = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { decodePicture(found) }
+            ?: throw IllegalStateException("This picture couldn't be shown. Save it to open it in another app.")
+    }
+    picture?.let { PictureView(it) { picture = null } }
+
     fun attach() {
         if (filing) return
         scope.launch {
@@ -602,6 +607,7 @@ fun ItemPage(
                                     Text(file.name, style = Type.body.copy(fontSize = 17.sp))
                                     Text(fileSize(file.size), style = Type.small)
                                 }
+                                if (isPicture(file.name)) RoundButton(AppIcon.Eye, "Look at ${file.name}", enabled = !filing) { viewFile(n) }
                                 RoundButton(AppIcon.Save, "Save ${file.name}", enabled = !filing) { saveFile(n, file.name) }
                                 if (canFile) {
                                     val sure = confirmRemoveFile == n
@@ -793,8 +799,13 @@ private fun StateNotes(item: ItemView) {
         if (date != null) {
             val overdue = !date.isAfter(LocalDate.now())
             val ms = date.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val words = if (item.type == "login") {
+                if (overdue) "This password was due for a change on" else "Change this password by"
+            } else {
+                if (overdue) "Ran out on" else "Runs out on"
+            }
             StateNote(
-                (if (overdue) "This password was due for a change on " else "Change this password by ") + "${day(ms)}.",
+                "$words ${day(ms)}.",
                 due = overdue,
             )
         }
@@ -828,8 +839,12 @@ internal fun CodeDial(code: TotpCode?) {
     val left = code?.remaining?.coerceIn(0, period) ?: period
     val gone = period - left
     val ending = code != null && left <= 5
-    val pulse = rememberInfiniteTransition(label = "ending")
-    val beat by pulse.animateFloat(1f, 1.08f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "beat")
+    // One beat for each of the last seconds, so nothing runs in between.
+    val beat = remember { Animatable(1f) }
+    LaunchedEffect(left, ending) {
+        if (ending && left > 0) beat.animateTo(1.08f, tween(400))
+        beat.animateTo(1f, tween(400))
+    }
     val lit by animateColorAsState(if (ending) Palette.danger else Palette.accent, tween(300), label = "lit")
     // Each second clicks one step on; a new code spins the dial back.
     val turn by animateFloatAsState(
@@ -838,7 +853,7 @@ internal fun CodeDial(code: TotpCode?) {
         label = "turn",
     )
     Box(
-        Modifier.size(64.dp).scale(if (ending) beat else 1f)
+        Modifier.size(64.dp).scale(beat.value)
             .semantics { contentDescription = "${code?.remaining ?: 0} seconds left" },
         contentAlignment = Alignment.Center,
     ) {

@@ -1,5 +1,6 @@
 package io.github.ktnreddy.blackboxus.ui
 
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.Composable
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.ktnreddy.blackboxus.core.SecurityKey
@@ -349,6 +350,15 @@ class ScreensTest {
                 DeviceView("b", "Windows · BlackBoxus 0.3.0", now - 30 * 86_400_000L, now - 5 * 3_600_000L),
             ))
         }
+    }
+
+    @Test
+    fun anAttachedPicture() {
+        val made = android.graphics.Bitmap.createBitmap(900, 560, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(made).drawColor(0xFF4B7F8C.toInt())
+        shot("21-picture") { io.github.ktnreddy.blackboxus.ui.screens.PictureScreen(io.github.ktnreddy.blackboxus.ui.screens.ShownPicture("Passport scan.png", made.asImageBitmap())) {} }
+        // Not something Android can draw: said, not a crash.
+        org.junit.Assert.assertNull(io.github.ktnreddy.blackboxus.ui.screens.decodePicture(io.github.ktnreddy.blackboxus.core.Picture("x.png", "image/png", "aGVsbG8=")))
     }
 
     @Test

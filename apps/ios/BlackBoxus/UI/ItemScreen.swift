@@ -25,6 +25,8 @@ struct ItemScreen: View {
     @State private var picking = false
     @State private var saving: (url: URL, name: String)?
     @State private var filing = false
+    /// The attached picture being looked at.
+    @State private var picture: ShownPicture?
     @State private var confirmRemove: Int?
 
     private var vault: String { store.vault?.id ?? "" }
@@ -130,6 +132,7 @@ struct ItemScreen: View {
             if let s = saving { Files.discard(s.url) }
             saving = nil
         }
+        .fullScreenCover(item: $picture) { PictureScreen(picture: $0) }
         .privacySensitive()
     }
 
@@ -171,7 +174,9 @@ struct ItemScreen: View {
         if let expires = item.expires, item.trashedMs == nil {
             let overdue = expires <= Dates.today
             Section {
-                Text(overdue ? "This password was due for a change on \(expires)." : "Change this password by \(expires).")
+                Text(item.type == "login"
+                    ? (overdue ? "This password was due for a change on \(expires)." : "Change this password by \(expires).")
+                    : (overdue ? "Ran out on \(expires)." : "Runs out on \(expires)."))
                     .font(.callout).foregroundStyle(overdue ? Color.bbError : Color.bbAccentSoft)
             }
             .listRowBackground((overdue ? Color.bbError : Color.bbAccent).opacity(0.1))
@@ -380,6 +385,10 @@ struct ItemScreen: View {
                             Text(fileSize(file.size)).font(.footnote).foregroundStyle(Color.bbMuted)
                         }
                         Spacer()
+                        if isPicture(file.name) {
+                            Button { viewFile(n) } label: { Image("eye") }
+                                .buttonStyle(.glass).disabled(filing).accessibilityLabel("Look at \(file.name)")
+                        }
                         Button { saveFile(n, file.name) } label: { Image("save") }
                             .buttonStyle(.glass).disabled(filing).accessibilityLabel("Save \(file.name)")
                         if canFile {
@@ -444,6 +453,17 @@ struct ItemScreen: View {
         Task {
             do { try await task() } catch { store.notify(errorMessage(error)) }
             filing = false
+        }
+    }
+
+    private func viewFile(_ index: Int) {
+        fileTask {
+            let found = try await Api.viewAttachment(vault, itemId, index)
+            guard let shown = ShownPicture(found) else {
+                store.notify("This picture couldn't be shown. Save it to open it in another app.")
+                return
+            }
+            picture = shown
         }
     }
 

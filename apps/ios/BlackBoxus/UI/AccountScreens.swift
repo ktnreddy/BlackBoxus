@@ -50,6 +50,13 @@ struct DevicesScreen: View {
                     if devices.count > 1 { Text("Swipe left on a device to sign it out.") }
                 }
                 .listRowBackground(Color.bbPanel)
+                if devices.contains(where: { !$0.current && !$0.readOnly }) {
+                    Section {
+                        Button { lockOthers() } label: { Label("Lock my other devices", image: "lock") }
+                            .disabled(busy)
+                    } footer: { Text("They stay signed in. Handy if you left one open.") }
+                    .listRowBackground(Color.bbPanel)
+                }
                 if devices.filter({ !$0.current }).count > 1 {
                     Button("Sign out all other devices", role: .destructive) { signOut("others") }
                         .disabled(busy).listRowBackground(Color.bbPanel)
@@ -67,6 +74,17 @@ struct DevicesScreen: View {
     private func load() async {
         if Preview.isOn { return }
         do { devices = try await Api.listDevices() } catch { self.error = errorMessage(error) }
+    }
+
+    private func lockOthers() {
+        busy = true
+        Task {
+            do {
+                try await Api.lockOtherDevices()
+                store.notify("Your other devices are locking. One that's offline locks once it's back online.")
+            } catch { self.error = errorMessage(error) }
+            busy = false
+        }
     }
 
     private func signOut(_ id: String) {

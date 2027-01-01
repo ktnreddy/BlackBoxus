@@ -94,6 +94,9 @@ pub struct ItemSummary {
     pub tags: Vec<String>,
     /// When the password should be changed by, `YYYY-MM-DD`.
     pub expires: Option<String>,
+    /// The last day it's good for, `YYYY-MM-DD`: a card's last month's end,
+    /// or the date above.
+    pub due: Option<String>,
     /// When it was moved to the trash, if it's there.
     pub trashed_ms: Option<u64>,
     /// When it was archived, if it is.
@@ -270,9 +273,23 @@ pub fn summary(id: &ItemId, item: &Item) -> ItemSummary {
         favorite: item.is_favorite(),
         tags: item.tags().into_iter().map(str::to_owned).collect(),
         expires: item.expires().map(str::to_owned),
+        due: due(item),
         trashed_ms: item.trashed_ms(),
         archived_ms: item.archived_ms(),
     }
+}
+
+/// The last day an item is good for, `YYYY-MM-DD`. A card works to the end
+/// of the month on it.
+fn due(item: &Item) -> Option<String> {
+    let on_card = first(item, FieldKind::CardExpiry).and_then(crate::autofill::expiry_parts);
+    let Some((month, year)) = on_card else {
+        return item.expires().map(str::to_owned);
+    };
+    (28..=31)
+        .rev()
+        .map(|day| format!("{year}-{month}-{day}"))
+        .find(|date| vault_core::is_date(date))
 }
 
 /// The host name of a web link, without "www.", a port or sign-in details.
@@ -669,6 +686,22 @@ mod tests {
 
         let s = summary(&id, &login());
         assert_eq!(s.subtitle, "alex.r@example.com");
+    }
+
+    #[test]
+    fn a_card_is_good_to_the_end_of_its_month() {
+        let card = |expiry: &str| Item {
+            item_type: ItemType::Card,
+            fields: vec![Field::new(FieldKind::CardExpiry, expiry)],
+            ..login()
+        };
+        assert_eq!(due(&card("02/28")).as_deref(), Some("2028-02-29"));
+        assert_eq!(due(&card("04/2027")).as_deref(), Some("2027-04-30"));
+        assert_eq!(due(&card("soon")), None);
+        let mut passport = login();
+        assert_eq!(due(&passport), None);
+        passport.set_expires(Some("2031-05-09"));
+        assert_eq!(due(&passport).as_deref(), Some("2031-05-09"));
     }
 
     #[test]

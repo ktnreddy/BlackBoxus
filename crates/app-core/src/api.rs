@@ -723,6 +723,63 @@ pub fn open_attachment(
     })
 }
 
+/// An attached picture, to look at without saving it anywhere.
+#[derive(Debug, serde::Serialize)]
+pub struct Picture {
+    /// Its cleaned file name.
+    pub name: String,
+    /// Its media type, from what the file is rather than what it's called.
+    pub mime: &'static str,
+    /// The file, in standard Base64.
+    pub data: Zeroizing<String>,
+}
+
+/// The media type of a picture the screens can draw, by its first bytes.
+/// Not SVG: that is a document, which can refer to others.
+fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+    let brand = bytes.get(4..12);
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else if [b"ftypheic", b"ftypheix", b"ftypmif1"]
+        .iter()
+        .any(|b| brand == Some(b.as_slice()))
+    {
+        Some("image/heic")
+    } else {
+        None
+    }
+}
+
+/// Downloads and decrypts an attached picture to show it. It is never
+/// written to the disk.
+pub fn view_attachment(
+    state: &AppState,
+    vault: String,
+    item: String,
+    index: usize,
+    owner: Option<String>,
+) -> Result<Picture, AppError> {
+    let (name, bytes) = open_attachment(state, vault, item, index, owner)?;
+    let mime = picture_type(&bytes).ok_or(AppError::NotAPicture)?;
+    let url_safe = Zeroizing::new(wire::b64(&bytes));
+    let mut data = Zeroizing::new(String::with_capacity(url_safe.len().saturating_add(3)));
+    data.extend(url_safe.chars().map(|c| match c {
+        '-' => '+',
+        '_' => '/',
+        c => c,
+    }));
+    while !data.len().is_multiple_of(4) {
+        data.push('=');
+    }
+    Ok(Picture { name, mime, data })
+}
+
 /// The named site logos ([`crate::logos`]), drawn `size` pixels square;
 /// names the app doesn't know are left out. Needs nothing unlocked: logos
 /// aren't secret.
@@ -2392,7 +2449,17 @@ pub fn sign_out_device(state: &AppState, id: String) -> Result<(), AppError> {
     )?)
 }
 
-/// Signs out every device but this one. Returns how many.
+/// Locks every other device: at once if it's online, or else once it is.
+pub fn lock_other_devices(state: &AppState) -> Result<(), AppError> {
+    state.require_online()?;
+    state.read_session(|s| {
+        let request = client_core::devices::lock_others_request(&s.unlocked.session);
+        client_core::vaults::written(&crate::http::Transport::send(&state.transport, &request)?)?;
+        Ok(())
+    })
+}
+
+/// Signs out every device but this one, and answers how many.
 pub fn sign_out_other_devices(state: &AppState) -> Result<u64, AppError> {
     state.require_online()?;
     let request = state.read_session(|s| {

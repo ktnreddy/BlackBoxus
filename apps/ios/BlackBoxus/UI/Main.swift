@@ -328,7 +328,8 @@ struct MainScreen: View {
                     try? await Task.sleep(for: .seconds(1.5))
                     if !store.syncing { await store.sync() }
                 case "locked-away":
-                    if let s = try? await Api.status() { model.changed(s, notice: "Locked because you left the app.") }
+                    if let s = try? await Api.status() { model.changed(s, notice: event.payload.contains("elsewhere")
+                            ? "Locked from another of your devices." : "Locked because you left the app.") }
                 case "changes-sent":
                     // Changes kept on this device reached the server, or one
                     // clashed with a change made elsewhere.

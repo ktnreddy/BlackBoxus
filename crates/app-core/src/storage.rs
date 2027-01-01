@@ -302,7 +302,7 @@ impl Storage {
     }
 
     /// The folder of the account in use.
-    fn account_dir(&self) -> PathBuf {
+    pub(crate) fn account_dir(&self) -> PathBuf {
         self.slot_dir(&self.slot())
     }
 
@@ -520,10 +520,11 @@ impl Storage {
         }
         let slot = self.slot();
         if slot.is_empty() {
-            for file in [ACCOUNT_FILE, OFFLINE_FILE] {
+            for file in [ACCOUNT_FILE, OFFLINE_FILE, crate::drops::KEY_FILE] {
                 remove_file(&self.dir.join(file))?;
             }
             remove_dir(&self.vault_dir())?;
+            remove_dir(&self.dir.join(crate::drops::DIR))?;
         } else {
             // The account first, so a failure never leaves half of one.
             remove_file(&self.account_dir().join(ACCOUNT_FILE))?;

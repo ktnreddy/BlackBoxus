@@ -168,7 +168,7 @@
           .split(",")
           .map((t) => t.trim())
           .filter((t) => t !== ""),
-        expires: type === "login" ? expires : undefined,
+        expires: type === "card" ? undefined : expires,
       });
       values = {};
       onsaved(id);
@@ -328,16 +328,21 @@
       </button>
     </div>
 
-    {#if type === "login"}
+    <!-- A card has its own expiry date. -->
+    {#if type !== "card"}
       <div>
-        <label class="label" for="item-expires">Change the password by</label>
+        <label class="label" for="item-expires">{type === "login" ? "Change the password by" : "Runs out on"}</label>
         <div class="field">
           <input id="item-expires" type="date" bind:value={expires} disabled={busy || loading} />
           {#if expires}
             <button type="button" class="btn ghost sm" onclick={() => (expires = "")}>Clear</button>
           {/if}
         </div>
-        <p class="small hint">Optional. Password health reminds you 30 days before.</p>
+        <p class="small hint">
+          {type === "login"
+            ? "Optional. Password health reminds you 30 days before."
+            : "Optional, for a passport, a warranty or the like. Password health reminds you two months before."}
+        </p>
       </div>
     {/if}
 
@@ -371,6 +376,7 @@
 {#if generating}
   {const kind = $derived(generating)}
   <GeneratorDialog
+    url={type === "login" ? values.url : undefined}
     onuse={(password) => useGenerated(kind, password)}
     onclose={() => (generating = null)}
     {onnotice}

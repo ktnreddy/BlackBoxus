@@ -33,6 +33,7 @@
 
 mod aead;
 pub mod device;
+pub mod dropbox;
 mod error;
 pub mod export;
 pub mod file;

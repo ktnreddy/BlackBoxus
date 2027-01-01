@@ -342,12 +342,15 @@ export function deleteItem(vault: string, item: string): Promise<void> {
 
 export type GeneratorOptions =
   | { kind: "random"; length: number; digits: boolean; symbols: boolean }
-  | { kind: "passphrase"; words: number; separator: string; capitalise: boolean; number: boolean };
+  | { kind: "passphrase"; words: number; separator: string; capitalise: boolean; number: boolean }
+  | { kind: "site"; url: string };
 
 export interface Generated {
   password: string;
   bits: number;
   label: string;
+  /** Made to fit the site's own rules. */
+  fits_site: boolean;
 }
 
 export const DEFAULT_GENERATOR: GeneratorOptions = {
@@ -659,9 +662,12 @@ export function onBrowserSaved(f: () => void): Promise<() => void> {
   return listen("browser-saved", () => f());
 }
 
-/** Phones: the vaults were locked because the app left the screen. */
-export function onLockedAway(f: () => void): Promise<() => void> {
-  return listen("locked-away", () => f());
+/**
+ * The vaults were locked from outside the window: "elsewhere" when another
+ * device asked (spec 12.12).
+ */
+export function onLockedAway(f: (why: string | null) => void): Promise<() => void> {
+  return listen<string | null>("locked-away", (e) => f(e.payload));
 }
 
 /** Phones: the app is back on the screen and still unlocked. */
@@ -751,7 +757,7 @@ export interface SiteAdvice {
   site: string;
 }
 
-/** A card that has expired or soon will. */
+/** A card or document that has run out or soon will. */
 export interface CardDue {
   vault: string;
   vault_name: string;
@@ -759,6 +765,8 @@ export interface CardDue {
   title: string;
   /** The last month it works, YYYY-MM. */
   month: string;
+  /** The day it runs out, for anything but a card. */
+  date: string | null;
   expired: boolean;
 }
 
@@ -771,7 +779,7 @@ export interface Health {
   two_step: SiteAdvice[];
   /** Advice: websites saved without https. */
   insecure: SiteAdvice[];
-  /** Advice: cards that have expired or soon will. */
+  /** Advice: cards and documents that have run out or soon will. */
   cards: CardDue[];
 }
 
@@ -810,6 +818,12 @@ export function signOutDevice(id: string): Promise<void> {
 }
 
 /** Signs out every device but this one. Returns how many. */
+/** Locks every other device: now, or once it's online. */
+export function lockOtherDevices(): Promise<void> {
+  return invoke("lock_other_devices");
+}
+
+/** Signs out every device but this one; answers how many. */
 export function signOutOtherDevices(): Promise<number> {
   return invoke<number>("sign_out_other_devices");
 }
@@ -901,6 +915,23 @@ export function addAttachment(vault: string, item: string): Promise<boolean> {
 /** Saves an attached file where the user chooses. False if cancelled. */
 export function saveAttachment(vault: string, item: string, index: number, owner?: string): Promise<boolean> {
   return invoke<boolean>("save_attachment", { vault, item, index, owner });
+}
+
+export interface Picture {
+  name: string;
+  mime: string;
+  /** Standard Base64. */
+  data: string;
+}
+
+/** An attached picture, to look at. Only ever in memory. */
+export function viewAttachment(vault: string, item: string, index: number, owner?: string): Promise<Picture> {
+  return invoke<Picture>("view_attachment", { vault, item, index, owner });
+}
+
+/** Whether a file's name is one of a picture the window can show. */
+export function isPicture(name: string): boolean {
+  return /\.(png|jpe?g|gif|webp)$/i.test(name);
 }
 
 /** Removes an attached file from the item and the server. */

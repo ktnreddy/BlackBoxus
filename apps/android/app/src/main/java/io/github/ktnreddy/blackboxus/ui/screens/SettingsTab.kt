@@ -65,9 +65,13 @@ import io.github.ktnreddy.blackboxus.ui.Palette
 import io.github.ktnreddy.blackboxus.ui.Sheet
 import io.github.ktnreddy.blackboxus.ui.Switch
 import io.github.ktnreddy.blackboxus.ui.Type
+import io.github.ktnreddy.blackboxus.widgets.ComingSetupActivity
+import io.github.ktnreddy.blackboxus.widgets.ComingWidget
 import io.github.ktnreddy.blackboxus.widgets.DetailsSetupActivity
 import io.github.ktnreddy.blackboxus.widgets.DetailsWidget
 import io.github.ktnreddy.blackboxus.widgets.DrawnWidget
+import io.github.ktnreddy.blackboxus.widgets.DropWidget
+import io.github.ktnreddy.blackboxus.widgets.LockAllWidget
 import io.github.ktnreddy.blackboxus.widgets.LockTile
 import io.github.ktnreddy.blackboxus.widgets.NewPasswordWidget
 import io.github.ktnreddy.blackboxus.widgets.PicksSetupActivity
@@ -789,7 +793,7 @@ private fun WidgetGroups(onNotice: (String) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val manager = remember { android.appwidget.AppWidgetManager.getInstance(context) }
     var placed by remember { mutableStateOf(emptySet<Class<*>>()) }
-    val all = listOf(PicksWidget::class.java, DetailsWidget::class.java, NewPasswordWidget::class.java)
+    val all = listOf(PicksWidget::class.java, DetailsWidget::class.java, NewPasswordWidget::class.java, LockAllWidget::class.java, DropWidget::class.java, ComingWidget::class.java)
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         placed = all.filter { Widgets.placed(context, it) }.toSet()
     }
@@ -814,12 +818,23 @@ private fun WidgetGroups(onNotice: (String) -> Unit) {
     Group {
         widget("My details", "Copy an address or passport number into forms", DetailsWidget::class.java)
         Hair()
-        SetRow("What's on My details", "Choose up to 8, from your addresses") {
+        SetRow("What's on My details", "Choose up to 6, from your addresses") {
             context.startActivity(android.content.Intent(context, DetailsSetupActivity::class.java))
         }
     }
     Group {
+        widget("Coming up", "When cards, a passport or a password run out", ComingWidget::class.java)
+        Hair()
+        SetRow("What's on Coming up", "Choose up to 6, from what has a date") {
+            context.startActivity(android.content.Intent(context, ComingSetupActivity::class.java))
+        }
+    }
+    Group {
+        widget("Drop in", "Add a note, password, QR code or file without unlocking", DropWidget::class.java)
+        Hair()
         widget("New password", "Make and copy a strong password", NewPasswordWidget::class.java)
+        Hair()
+        widget("Lock everywhere", "Lock this phone and all your other devices", LockAllWidget::class.java)
         Hair()
         SetRow("Lock tile", "Lock from any app, or unlock, in Quick Settings", value = "Add") {
             val asked = LockTile.offer(context) { added -> if (added) onNotice("The tile is in Quick Settings.") }
