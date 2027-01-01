@@ -840,7 +840,7 @@ async function upgrade(tabId: number, origin: string, user: string, request: str
   await session.remove(`filled:${tabId}`);
   const status = await quietly({ op: "status" });
   if (status?.unlocked !== true) return null;
-  const made = await quietly({ op: "passkey_create", origin, request });
+  const made = await quietly({ op: "passkey_upgrade", origin, request });
   if (typeof made?.response !== "string") return null;
   await session.set({ [`upgraded:${tabId}`]: { site: new URL(origin).hostname, user: filled.username } satisfies Upgraded });
   await chrome.action.setBadgeBackgroundColor({ tabId, color: "#ff6a1a" }).catch(() => {});

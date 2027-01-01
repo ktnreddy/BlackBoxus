@@ -178,6 +178,14 @@ pub enum Request {
         /// The page's request (`PublicKeyCredentialCreationOptionsJSON`).
         request: String,
     },
+    /// Adds a passkey to the login just filled, which the page asked for
+    /// without interrupting (a passkey upgrade).
+    PasskeyUpgrade {
+        /// The page's origin.
+        origin: String,
+        /// The page's request (`PublicKeyCredentialCreationOptionsJSON`).
+        request: String,
+    },
     /// Signs a page's sign-in request with one login's passkey, after the
     /// user chose it.
     PasskeyGet {

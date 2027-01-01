@@ -94,6 +94,10 @@ alarm wakes the app soon after it to erase the keys from memory. Locking
 because the app was left "straight away" keeps what was just copied until
 its own time is up.
 
+The app's own system screens, such as the file picker, take it off the
+screen too. "Straight away" then waits five minutes, so a file can be
+chosen, but a phone put down with the picker open still locks.
+
 Apps can only read the clipboard while they are on
 screen. If BlackBoxus is in the background when the 30 seconds are up, it
 clears the clipboard without checking whether you copied something else

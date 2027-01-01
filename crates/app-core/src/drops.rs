@@ -207,6 +207,7 @@ pub fn put_away(state: &AppState) -> Result<Filed, AppError> {
         Ok((into.id.clone(), into.name.clone()))
     })?;
     let mut count: usize = 0;
+    let mut failed = None;
     for path in waiting_files {
         let sealed = fs::read(&path).map_err(|_| AppError::Storage)?;
         let opened = state.read_session(|s| {
@@ -227,9 +228,21 @@ pub fn put_away(state: &AppState) -> Result<Filed, AppError> {
         if drop.file.is_some() && state.is_offline() {
             continue;
         }
-        save(state, &vault, &drop)?;
+        // One that can't be saved (no room for its file, say) stays, and
+        // doesn't hold up the others.
+        match save(state, &vault, &drop) {
+            Ok(()) => {}
+            Err(e @ (AppError::Locked | AppError::Offline)) => return Err(e),
+            Err(e) => {
+                failed = Some(e);
+                continue;
+            }
+        }
         fs::remove_file(&path).map_err(|_| AppError::Storage)?;
         count = count.saturating_add(1);
+    }
+    if let (0, Some(e)) = (count, failed) {
+        return Err(e);
     }
     Ok(Filed {
         count,

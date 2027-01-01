@@ -12,23 +12,44 @@ struct BlackBoxusApp: App {
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
                 .tint(.bbAccent)
-                // The app switcher's snapshot shows no vault contents.
-                .overlay {
-                    if phase != .active && !Preview.isOn {
-                        ZStack {
-                            Color.bbBackground.ignoresSafeArea()
-                            Logo(size: 72)
-                        }
-                    }
-                }
         }
         .onChange(of: phase) { _, now in
             guard !Preview.isOn else { return }
+            // The app switcher's picture shows no vault contents.
+            Cover.show(now != .active)
             Task {
                 // The Rust side locks or keeps the keys as "Lock after" says.
                 if now == .background { await Api.appLeft() }
                 if now == .active { await Api.appBack() }
             }
+        }
+    }
+}
+
+/// Hides the app while it isn't in use. A window of its own, above every
+/// other: something laid over the main view would leave open sheets, such
+/// as a form with a password in it, on show.
+@MainActor
+enum Cover {
+    private static var windows: [UIWindow] = []
+
+    static func show(_ on: Bool) {
+        guard on else {
+            windows.forEach { $0.isHidden = true }
+            windows = []
+            return
+        }
+        guard windows.isEmpty else { return }
+        windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.map { scene in
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = .dark
+            window.rootViewController = UIHostingController(rootView: ZStack {
+                Color.bbBackground.ignoresSafeArea()
+                Logo(size: 72)
+            })
+            window.isHidden = false
+            return window
         }
     }
 }

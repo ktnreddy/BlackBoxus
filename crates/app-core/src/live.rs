@@ -212,6 +212,8 @@ fn listen(host: &impl Host, url: &str, authorization: &str, stop: &AtomicBool) -
             return Ended::Stopped;
         }
         match ws.read() {
+            // Locked while waiting: it's for a session that ended.
+            Ok(Message::Text(_)) if stop.load(Ordering::Relaxed) => {}
             Ok(Message::Text(text)) => {
                 match parse(text.as_str()) {
                     // Done here, not by the window: a phone's screens may

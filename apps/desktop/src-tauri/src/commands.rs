@@ -773,13 +773,19 @@ pub(crate) async fn show_emergency_kit(
 /// Locks and switches to another account on this computer.
 #[tauri::command]
 pub(crate) async fn switch_account(app: AppHandle, id: String) -> Result<AppStatus, AppError> {
-    blocking(app, move |state| api::switch_account(state, id)).await
+    let handle = app.clone();
+    let done = blocking(app, move |state| api::switch_account(state, id)).await?;
+    handle.state::<crate::browser::Bridge>().forget_offers();
+    Ok(done)
 }
 
 /// Locks and gets ready for another account to be signed in to or made.
 #[tauri::command]
 pub(crate) async fn add_account(app: AppHandle) -> Result<AppStatus, AppError> {
-    blocking(app, api::add_account).await
+    let handle = app.clone();
+    let done = blocking(app, api::add_account).await?;
+    handle.state::<crate::browser::Bridge>().forget_offers();
+    Ok(done)
 }
 
 /// Signs out and removes the account from this computer: its Secret Key,

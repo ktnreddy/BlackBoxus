@@ -340,8 +340,8 @@ fun Main(
             if (vaults.none { it.id == vaultId }) vaultId = startVault(vaults, LastVault.get(context))
             syncedAt = System.currentTimeMillis()
             refreshItems()
-            // Items in the trash for 30 days are deleted for good.
             putDropsAway()
+            // Items in the trash for 30 days are deleted for good.
             runCatching { Api.purgeOldTrash() }.onSuccess { if (it > 0) refreshItems() }
         } catch (e: CoreException) {
             if (e.code == "signed_out") {

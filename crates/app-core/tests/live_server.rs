@@ -2173,7 +2173,21 @@ fn two_step_login_asks_new_devices_for_a_code() -> Result<(), AppError> {
     let left = serde_json::to_value(app_core::api::two_step_status(&owner)?)
         .map_err(|_| AppError::Internal)?;
     assert_eq!(left["backup_codes_left"], 9);
-    app_core::api::two_step_turn_off(&owner, pw())?;
+    // Asking for the account to be deleted keeps the other backup codes:
+    // every device is forgotten, so signing in to keep it needs one.
+    app_core::api::delete_account(&owner, pw())?;
+    let back = device("back")?;
+    app_core::api::sign_in_with_code(
+        &back,
+        mail.clone(),
+        key.clone().into(),
+        pw(),
+        Some(codes.get(1).cloned().unwrap_or_default().into()),
+    )?;
+    let left = serde_json::to_value(app_core::api::two_step_status(&back)?)
+        .map_err(|_| AppError::Internal)?;
+    assert_eq!(left["backup_codes_left"], 8);
+    app_core::api::two_step_turn_off(&back, pw())?;
     app_core::api::sign_in(&other, mail, key.into(), pw())?;
     Ok(())
 }

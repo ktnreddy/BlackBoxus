@@ -520,7 +520,15 @@ impl Storage {
         }
         let slot = self.slot();
         if slot.is_empty() {
-            for file in [ACCOUNT_FILE, OFFLINE_FILE, crate::drops::KEY_FILE] {
+            // The device ID too, as in the other accounts' folders: the
+            // server would tell the next account from this one's device.
+            for file in [
+                ACCOUNT_FILE,
+                OFFLINE_FILE,
+                DEVICE_FILE,
+                SIGN_INS_SEEN_FILE,
+                crate::drops::KEY_FILE,
+            ] {
                 remove_file(&self.dir.join(file))?;
             }
             remove_dir(&self.vault_dir())?;
