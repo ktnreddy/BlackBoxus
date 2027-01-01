@@ -3,7 +3,7 @@
 - `icon.png`: the app icon, a white B with a keyhole on a black rounded
   tile. Every app's icons are made from it by resizing only: the desktop app
   (`apps/desktop/src-tauri/icons`), the Android launcher icons
-  (`apps/desktop/src-tauri/gen/android/app/src/main/res/mipmap-*`), the
+  (`apps/android/app/src/main/res/mipmap-*`), the
   in-app logo (`apps/desktop/public/logo.png`), the browser extension
   (`apps/extension/static/icons`) and the website (`apps/website/src`).
 - `logo-glow.png`: the same icon with an orange glow around the tile. For

@@ -16,7 +16,6 @@
   import Unlock from "./lib/screens/Unlock.svelte";
   import Vault from "./lib/screens/Vault.svelte";
   import Welcome from "./lib/screens/Welcome.svelte";
-  import MobileApp from "./mobile/MobileApp.svelte";
 
   let status = $state<AppStatus | null>(null);
   let failure = $state("");
@@ -61,10 +60,6 @@
   ).finally(() => document.getElementById("splash")?.remove());
 </script>
 
-{#if status?.mobile}
-  <!-- Phones get their own screens, made for one hand and a small screen. -->
-  <MobileApp initial={status} />
-{:else}
 {#if pairingRequest}
   <PairingDialog request={pairingRequest} />
 {/if}
@@ -147,7 +142,6 @@
     />
   {/if}
 </div>
-{/if}
 
 <style>
   .shell {
