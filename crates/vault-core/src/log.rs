@@ -369,6 +369,23 @@ pub struct VaultState {
     pub head: Checkpoint,
 }
 
+/// Checks one signed entry's signature with its author's signed public key
+/// bundle. Does not check the bundle's own signature or that the log pins
+/// it, nor anything else about the entry; [`verify_log`] does.
+///
+/// # Errors
+///
+/// Returns [`Error::LogMismatch`] if the bundle is not the author's, or
+/// [`Error::BadSignature`] or a parsing error.
+pub fn verify_entry(signed: &[u8], signed_bundle: &[u8]) -> Result<()> {
+    let (entry, unsigned, signature) = LogEntry::parse(signed)?;
+    let bundle = PublicKeyBundle::parse_signed(signed_bundle)?.0;
+    if bundle.account_id != entry.author || bundle.key_set_version != entry.author_key_set_version {
+        return Err(Error::LogMismatch);
+    }
+    bundle.identity.verify(LABEL_ENTRY, unsigned, &signature)
+}
+
 impl VaultState {
     /// Checks that an envelope is the current, authorised revision of an
     /// item (spec section 8.5). Returns the vault key version to open it

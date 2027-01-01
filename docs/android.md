@@ -146,6 +146,9 @@ Beyond logins:
   is uninstalled) gets nothing; an address typed without `cert` matches
   the package alone. The item page shows it as an "App" row that opens
   the app.
+- **Frames.** Fields in a frame from another site, such as an advert or a
+  payment form, are kept apart from the page's own: a login is matched to,
+  filled into and saved for the site its field belongs to.
 - **Browsers.** A page's domain is trusted only from known browsers
   (`AutofillFields.BROWSERS`). Most, Chrome among them, report the domain
   but not the scheme: a page that says it's `http` gets no login saved for

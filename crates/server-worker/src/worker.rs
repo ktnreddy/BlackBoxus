@@ -25,7 +25,7 @@ use server_core::security_key;
 use server_core::transparency::KtLog;
 use server_core::vaults::{
     ItemWrite, MAX_ITEMS_PAGE, MAX_LOG_PAGE, VaultRules, accept_append, accept_owner_key,
-    accept_share, touched_item,
+    accept_share, check_signature, touched_item,
 };
 use vault_core::log::Checkpoint;
 use vault_core::recovery::EMERGENCY_GRANT_LEN;
@@ -2212,6 +2212,19 @@ async fn log_append(
         }
         (rules, _) => rules,
     };
+    #[derive(Deserialize)]
+    struct Bundle {
+        signed_bundle: String,
+    }
+    let author: Bundle = first(
+        db,
+        "SELECT signed_bundle FROM accounts WHERE account_id = ?1",
+        &[text(&account)],
+    )
+    .await?
+    .ok_or(ApiError::Storage)?;
+    let bundle = unb64(&author.signed_bundle, SIGNED_PUBLIC_BUNDLE_LEN)?;
+    check_signature(rules.as_ref(), &entry, &bundle)?;
     let accepted = accept_append(
         vault_id,
         rules,

@@ -350,6 +350,8 @@ pub struct Synced {
     pub waiting: usize,
     /// Items changed both here and elsewhere, for the user to settle.
     pub conflicts: usize,
+    /// Vaults that couldn't be checked, so are missing or out of date here.
+    pub unchecked: usize,
 }
 
 /// The vaults as this device has them, straight away and without the
@@ -368,6 +370,7 @@ pub fn local_vaults(state: &AppState) -> Result<Synced, AppError> {
             emergency_request: None,
             waiting: pending.waiting,
             conflicts: pending.conflicts.len(),
+            unchecked: s.vaults.unchecked(),
         })
     })
 }
@@ -2714,6 +2717,7 @@ pub fn sync_vaults(host: &impl Host) -> Result<Synced, AppError> {
             emergency_request,
             waiting: pending.waiting,
             conflicts: pending.conflicts.len(),
+            unchecked: s.vaults.unchecked(),
         })
     })
 }

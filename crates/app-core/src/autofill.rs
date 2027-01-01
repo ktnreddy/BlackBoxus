@@ -214,6 +214,10 @@ pub enum Ask {
         /// offered there next time.
         #[serde(default)]
         app: Option<AppId>,
+        /// The vault chosen for it; otherwise wherever the login is
+        /// already saved, or the first vault of one's own.
+        #[serde(default)]
+        vault: Option<String>,
     },
 }
 
@@ -406,6 +410,7 @@ pub fn save(
     password: &str,
     page: Option<&str>,
     app: Option<&AppId>,
+    chosen: Option<&str>,
 ) -> Value {
     if password.is_empty() || password.len() > 4096 || title.len() > 512 || username.len() > 4096 {
         return json!({ "error": "invalid" });
@@ -416,7 +421,9 @@ pub fn save(
         let summaries = s.vaults.summaries(&s.unlocked);
         // An existing login for this, in any vault this account may change.
         let mut target = None;
-        for vault in summaries.iter().filter(|v| v.writable) {
+        let allowed =
+            |v: &crate::vaults::VaultSummary| v.writable && chosen.is_none_or(|c| c == v.id);
+        for vault in summaries.iter().filter(|v| allowed(v)) {
             let Some(id) = wire::unb64_array(&vault.id).map(vault_core::VaultId::from_bytes) else {
                 continue;
             };
@@ -436,7 +443,7 @@ pub fn save(
             None => {
                 let vault = summaries
                     .iter()
-                    .find(|v| v.owner && v.writable)
+                    .find(|v| allowed(v) && (v.owner || chosen.is_some()))
                     .ok_or(AppError::ReadOnly)?;
                 let id = wire::unb64_array(&vault.id)
                     .map(vault_core::VaultId::from_bytes)
@@ -790,6 +797,7 @@ pub fn answer(state: &AppState, ask: &Ask) -> Value {
         password,
         page,
         app,
+        vault,
     } = ask
     {
         return save(
@@ -799,6 +807,7 @@ pub fn answer(state: &AppState, ask: &Ask) -> Value {
             password,
             page.as_deref(),
             app.as_ref(),
+            vault.as_deref(),
         );
     }
     let answered = state.read_session(|s| {

@@ -580,6 +580,13 @@ impl Server {
                     }
                     None => r,
                 });
+                let bundle = self
+                    .accounts
+                    .iter()
+                    .find(|a| a.account_id == s.account_id)
+                    .map(|a| a.signed_bundle.clone())
+                    .unwrap();
+                server_vaults::check_signature(rules.as_ref(), &entry, &bundle)?;
                 let a = accept_append(&v, rules, &s.account_id, &entry, envelope.as_deref())?;
                 let seq = a.checkpoint.seq;
                 self.vaults
@@ -1331,11 +1338,22 @@ fn two_devices_writing_at_once_conflict_instead_of_forking() {
 }
 
 /// Accepts every share waiting for `who`.
+/// The shared vault's log, verified, as an app reads it before accepting.
+fn checked_log(server: &mut Server, who: &Unlocked, info: &vault_core::ShareInfo) -> VaultReplica {
+    let mut replica = VaultReplica::new(info.vault_id);
+    sync(server, &mut replica, who).unwrap();
+    replica
+}
+
 fn accept_all(server: &mut Server, who: &Unlocked) {
     let shares = receive_shares(&server.send(&shares_request(who))).unwrap();
     for (info, share) in &shares {
+        let vault = checked_log(server, who, info);
+        if vault.has_key(info.vault_key_version) {
+            continue;
+        }
         let sender = lookup(server, who, &info.sender);
-        let (_, req) = accept_share(who, share, &sender).unwrap();
+        let (_, req) = accept_share(who, share, &sender, &vault).unwrap();
         written(&server.send(&req)).unwrap();
     }
 }
@@ -1496,7 +1514,8 @@ fn sharing_a_vault_and_enforcing_roles() {
         let shares = receive_shares(&server.send(&shares_request(who))).unwrap();
         let (info, share) = &shares[0];
         let sender = lookup(&mut server, who, &info.sender);
-        let (vault_id, req) = accept_share(who, share, &sender).unwrap();
+        let (vault_id, req) =
+            accept_share(who, share, &sender, &checked_log(&mut server, who, info)).unwrap();
         assert_eq!(vault_id, *vault.vault_id());
         written(&server.send(&req)).unwrap();
     }
@@ -1538,6 +1557,101 @@ fn sharing_a_vault_and_enforcing_roles() {
     );
     assert_eq!(vault.checkpoint(), before);
     assert_eq!(titles(&vault), ["from bob", "shared"]);
+}
+
+#[test]
+fn a_key_from_someone_outside_the_vault_is_refused() {
+    let mut server = Server::new();
+    let mut account = |email: &str| {
+        let made = sign_up(&mut server, email);
+        sign_in(&mut server, email, PASSWORD, &made.secret_key).unwrap()
+    };
+    let a = account("alice@example.com");
+    let m = account("mallory@example.com");
+    let vault = new_vault(&mut server, &a);
+    let id = *vault.vault_id();
+    let alice = lookup(&mut server, &m, a.session.account_id());
+    let mallory = lookup(&mut server, &a, m.session.account_id());
+
+    // Mallory signs a share for Alice's own vault with a key she made up,
+    // and the server passes it on.
+    let forged = |version| {
+        vault_core::VaultKey::generate(version)
+            .unwrap()
+            .share(
+                &id,
+                &m.key_set,
+                m.session.account_id(),
+                m.key_set_version,
+                &alice.bundle,
+            )
+            .unwrap()
+    };
+    for version in [1, 2] {
+        assert_eq!(
+            accept_share(&a, &forged(version), &mallory, &vault).unwrap_err(),
+            ClientError::InvalidResponse
+        );
+    }
+    // Nor with a log that was never verified.
+    assert!(accept_share(&a, &forged(1), &mallory, &VaultReplica::new(id)).is_err());
+}
+
+#[test]
+fn an_entry_with_a_bad_signature_never_reaches_the_log() {
+    let mut server = Server::new();
+    let made = sign_up(&mut server, "alice@example.com");
+    let a = sign_in(&mut server, "alice@example.com", PASSWORD, &made.secret_key).unwrap();
+    let mut vault = new_vault(&mut server, &a);
+    let mut req = vault
+        .put_item(&a, None, &login_item("x", "x"), 2)
+        .unwrap()
+        .1;
+    let mut r: http::LogAppendRequest = serde_json::from_str(req.body.as_deref().unwrap()).unwrap();
+    let good = r.entry.clone();
+    let mut entry = http::unb64(&good, 4096).unwrap();
+    *entry.last_mut().unwrap() ^= 1;
+    r.entry = http::b64(&entry);
+    req.body = Some(serde_json::to_string(&r).unwrap());
+    assert_eq!(server.send(&req).status, 400);
+    r.entry = good;
+    req.body = Some(serde_json::to_string(&r).unwrap());
+    written(&server.send(&req)).unwrap();
+    sync(&mut server, &mut vault, &a).unwrap();
+}
+
+#[test]
+fn a_key_lost_while_being_replaced_is_replaced_again() {
+    let mut server = Server::new();
+    let made = sign_up(&mut server, "alice@example.com");
+    let a = sign_in(&mut server, "alice@example.com", PASSWORD, &made.secret_key).unwrap();
+    let mut vault = new_vault(&mut server, &a);
+    let req = vault
+        .put_item(&a, None, &login_item("kept", "x"), 2)
+        .unwrap()
+        .1;
+    written(&server.send(&req)).unwrap();
+    sync(&mut server, &mut vault, &a).unwrap();
+    assert!(!vault.key_was_lost(&a));
+
+    // Only the log entry arrives, not the new key.
+    let requests = vault.rotate_key(&a, &[], 3).unwrap();
+    written(&server.send(&requests[0])).unwrap();
+    sync(&mut server, &mut vault, &a).unwrap();
+    assert!(vault.key_was_lost(&a));
+    assert!(vault.put_item(&a, None, &login_item("no", "x"), 4).is_err());
+
+    for req in vault.rotate_key(&a, &[], 5).unwrap() {
+        written(&server.send(&req)).unwrap();
+    }
+    sync(&mut server, &mut vault, &a).unwrap();
+    assert!(!vault.key_was_lost(&a));
+    for req in vault.reencrypt_items(&a, 6).unwrap() {
+        written(&server.send(&req)).unwrap();
+    }
+    sync(&mut server, &mut vault, &a).unwrap();
+    assert_eq!(titles(&vault), ["kept"]);
+    assert!(vault.put_item(&a, None, &login_item("ok", "x"), 7).is_ok());
 }
 
 #[test]

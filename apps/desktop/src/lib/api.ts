@@ -124,6 +124,8 @@ export interface VaultSummary {
   writable: boolean;
   /** This account owns it. */
   owner: boolean;
+  /** This account created it, rather than being made an owner later. */
+  mine: boolean;
   /** Someone else is a member too. */
   shared: boolean;
   /** Items saved by a newer version of the app, not shown here. */
@@ -263,6 +265,8 @@ export interface Synced {
   waiting: number;
   /** Items changed both here and elsewhere, for the user to settle. */
   conflicts: number;
+  /** Vaults that couldn't be checked, so are missing or out of date here. */
+  unchecked: number;
 }
 
 /** Syncs with the server. The app stays usable meanwhile. */
@@ -1155,6 +1159,6 @@ export function startVault(vaults: VaultSummary[]): string | null {
   } catch {
     // As if none was open before.
   }
-  const start = vaults.find((v) => v.id === last) ?? vaults.find((v) => v.owner && v.name === "Personal") ?? vaults[0];
+  const start = vaults.find((v) => v.id === last) ?? vaults.find((v) => v.mine && v.name === "Personal") ?? vaults[0];
   return start?.id ?? null;
 }

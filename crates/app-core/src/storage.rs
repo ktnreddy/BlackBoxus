@@ -29,9 +29,11 @@ const ACCOUNTS_DIR: &str = "accounts";
 /// Most accounts on one device.
 pub const MAX_ACCOUNTS: usize = 5;
 
-/// Preferences for this computer. Nothing secret.
+/// Preferences for this computer. Nothing secret. Fields a newer version
+/// wrote are ignored, so going back to an older one keeps the rest, such as
+/// the auto-lock time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Settings {
     /// Lock after this many minutes without keyboard or mouse input.
     pub auto_lock_minutes: u32,
@@ -601,11 +603,16 @@ fn entry(record: &AccountRecord) -> Result<Entry, AppError> {
     keychain_entry(&format!("secret-key/{}", record.account_id))
 }
 
-/// Writes a file so a crash leaves either the old or the new contents.
+/// Writes a file so a crash leaves either the old or the new contents. Where
+/// other people have accounts on the computer, only this one can read it.
 pub fn write_atomically(dir: &Path, name: &str, contents: &[u8]) -> Result<(), AppError> {
     fs::create_dir_all(dir).map_err(|_| AppError::Storage)?;
     let tmp = dir.join(format!("{name}.tmp"));
-    let mut file = fs::File::create(&tmp).map_err(|_| AppError::Storage)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&tmp).map_err(|_| AppError::Storage)?;
     file.write_all(contents).map_err(|_| AppError::Storage)?;
     file.sync_all().map_err(|_| AppError::Storage)?;
     drop(file);
@@ -730,10 +737,21 @@ mod tests {
         assert_eq!(storage.settings().auto_lock_minutes, 5);
         assert!(storage.settings().browser_integration);
 
-        // Settings files from before the browser bridge still load.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(storage.dir.join(SETTINGS_FILE))
+                .map_err(|_| AppError::Storage)?
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        // Settings files from before the browser bridge still load, and so
+        // do those from a newer version.
         std::fs::write(
             storage.dir.join(SETTINGS_FILE),
-            br#"{"auto_lock_minutes":15}"#,
+            br#"{"auto_lock_minutes":15,"from_a_newer_version":true}"#,
         )
         .map_err(|_| AppError::Storage)?;
         assert_eq!(

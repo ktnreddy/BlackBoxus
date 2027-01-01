@@ -148,6 +148,7 @@ fun Main(
     var signIns by remember { mutableStateOf<List<io.github.ktnreddy.blackboxus.core.SignInNotice>>(emptyList()) }
     var offline by remember { mutableStateOf(preview?.offline ?: false) }
     var unknownKeys by remember { mutableStateOf(preview?.unknown_keys ?: false) }
+    var unchecked by remember { mutableStateOf(preview?.unchecked ?: 0) }
     var emergencyRequest by remember { mutableStateOf<GrantView?>(preview?.emergency_request) }
     var waiting by remember { mutableIntStateOf(preview?.waiting ?: 0) }
     var conflicts by remember { mutableIntStateOf(preview?.conflicts ?: 0) }
@@ -334,6 +335,7 @@ fun Main(
             vaults = synced.vaults
             offline = synced.offline
             unknownKeys = synced.unknown_keys
+            unchecked = synced.unchecked
             emergencyRequest = synced.emergency_request
             waiting = synced.waiting
             conflicts = synced.conflicts
@@ -518,7 +520,7 @@ fun Main(
                         searchRequest = searchRequest,
                         vault = vault,
                         items = items,
-                        banners = VaultBanners(offline, waiting, conflicts, emergencyRequest, unknownKeys),
+                        banners = VaultBanners(offline, waiting, conflicts, emergencyRequest, unknownKeys, unchecked),
                         syncing = syncing,
                         denying = denying,
                         writable = writable,

@@ -17,7 +17,7 @@
 //! envelope must be exactly the one the log records. Writes return requests
 //! to send; sync again afterwards to see them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use vault_core::log::{
@@ -253,11 +253,93 @@ impl VaultReplica {
             &self.vault_id,
         )
         .map_err(|_| ClientError::InvalidResponse)?;
-        self.keys.insert(key.version, key);
-        if !self.wrapped_keys.contains(&wrapped) {
+        // A key once held is never replaced: a second one for the same
+        // version could only come from someone else.
+        if !self.has_key(key.version) {
+            self.keys.insert(key.version, key);
             self.wrapped_keys.push(wrapped);
         }
         Ok(())
+    }
+
+    /// Whether this copy holds the vault key with this version.
+    #[must_use]
+    pub fn has_key(&self, version: u32) -> bool {
+        self.keys.contains_key(&version)
+    }
+
+    /// The account that created the vault, from the verified log.
+    #[must_use]
+    pub fn creator(&self) -> Option<AccountId> {
+        self.state.as_ref()?;
+        let (first, _, _) = LogEntry::parse(self.entries.first()?).ok()?;
+        Some(first.author)
+    }
+
+    /// Whether the verified log allows this share (spec section 7.5, step
+    /// 6): it is for this vault and a present member, and its sender was an
+    /// owner while the vault key had the share's version.
+    fn allows(&self, info: &ShareInfo) -> bool {
+        let Some(state) = &self.state else {
+            return false;
+        };
+        if info.vault_id != self.vault_id || !state.members.contains_key(&info.recipient) {
+            return false;
+        }
+        let mut owners = BTreeSet::new();
+        let mut version = 1;
+        for entry in &self.entries {
+            let Ok((parsed, _, _)) = LogEntry::parse(entry) else {
+                return false;
+            };
+            match parsed.operation {
+                Operation::CreateVault { .. } => {
+                    owners.insert(parsed.author);
+                }
+                Operation::AddMember {
+                    account_id, role, ..
+                }
+                | Operation::ChangeRole { account_id, role } => {
+                    if role == Role::Owner {
+                        owners.insert(account_id);
+                    } else {
+                        owners.remove(&account_id);
+                    }
+                }
+                Operation::RemoveMember { account_id } => {
+                    owners.remove(&account_id);
+                }
+                Operation::RotateKey { new_version } => version = new_version,
+                _ => {}
+            }
+            if version == info.vault_key_version && owners.contains(&info.sender) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether this account made the current vault key but never stored its
+    /// copy: the connection was lost while the key was being replaced, or
+    /// while the vault was being created. No one can write until it is
+    /// replaced again with [`VaultReplica::rotate_key`].
+    #[must_use]
+    pub fn key_was_lost(&self, unlocked: &Unlocked) -> bool {
+        let Some(state) = &self.state else {
+            return false;
+        };
+        if self.has_key(state.vault_key_version) {
+            return false;
+        }
+        let made_by = self.entries.iter().rev().find_map(|entry| {
+            let (parsed, _, _) = LogEntry::parse(entry).ok()?;
+            matches!(
+                parsed.operation,
+                Operation::RotateKey { .. } | Operation::CreateVault { .. }
+            )
+            .then_some(parsed.author)
+        });
+        made_by.as_ref() == Some(unlocked.session.account_id())
     }
 
     // -- Items -------------------------------------------------------------
@@ -781,14 +863,7 @@ impl VaultReplica {
             unlocked.session.account_id(),
             &self.vault_id,
         )?;
-        let mut out = vec![Request::json(
-            Method::Put,
-            self.path("keys"),
-            &VaultKeyPutRequest {
-                wrapped: b64(&wrapped),
-            },
-            Some(&unlocked.session),
-        )?];
+        let mut out = Vec::with_capacity(members.len().saturating_add(1));
         for member in members {
             let share = key.share(
                 &self.vault_id,
@@ -804,6 +879,16 @@ impl VaultReplica {
                 Some(&unlocked.session),
             )?);
         }
+        // Last, so that holding it means every member was sent theirs
+        // (`key_was_lost`).
+        out.push(Request::json(
+            Method::Put,
+            self.path("keys"),
+            &VaultKeyPutRequest {
+                wrapped: b64(&wrapped),
+            },
+            Some(&unlocked.session),
+        )?);
         Ok(out)
     }
 
@@ -1132,7 +1217,14 @@ pub fn accept_share(
     unlocked: &Unlocked,
     share: &[u8],
     sender: &VerifiedKeys,
+    vault: &VaultReplica,
 ) -> Result<(VaultId, Request)> {
+    // Without this, anyone working with the server could slip in a key of
+    // their own for a vault they were never part of.
+    let info = ShareInfo::inspect(share).map_err(|_| ClientError::InvalidResponse)?;
+    if !vault.allows(&info) || vault.has_key(info.vault_key_version) {
+        return Err(ClientError::InvalidResponse);
+    }
     let (vault_id, key) = VaultKey::open_share(
         share,
         &unlocked.key_set,

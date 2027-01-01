@@ -203,6 +203,10 @@ pub struct VaultSummary {
     pub owner: bool,
     /// Whether anyone else is a member.
     pub shared: bool,
+    /// Whether this account created it. Being made an owner of someone
+    /// else's vault doesn't make it one's own: nothing is saved there unless
+    /// it is chosen.
+    pub mine: bool,
     /// Items saved by a newer version of the app, which this one can't
     /// show until it is updated.
     pub newer: usize,
@@ -258,6 +262,10 @@ pub struct Vaults {
     pending_contact: Option<VerifiedKeys>,
     /// Changes made while offline, read from disk the first time needed.
     queue: Option<Queue>,
+    /// Vaults that couldn't be checked in the last sync.
+    unchecked: BTreeSet<VaultId>,
+    /// Never writes, not even to finish replacing a key.
+    read_only: bool,
 }
 
 /// Which version to keep when an item was changed in two places.
@@ -369,6 +377,8 @@ impl Vaults {
             pending: None,
             pending_contact: None,
             queue: None,
+            unchecked: BTreeSet::new(),
+            read_only: false,
         }
     }
 
@@ -385,6 +395,8 @@ impl Vaults {
             pending: None,
             pending_contact: None,
             queue: None,
+            unchecked: BTreeSet::new(),
+            read_only: self.read_only,
         }
     }
 
@@ -394,6 +406,28 @@ impl Vaults {
         synced.pending = self.pending.take();
         synced.pending_contact = self.pending_contact.take();
         *self = synced;
+    }
+
+    /// These vaults, only ever read: for a trusted contact, whose session
+    /// can't write.
+    #[must_use]
+    pub const fn read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+
+    /// How many vaults of other people couldn't be checked in the last sync
+    /// and are missing or out of date here.
+    #[must_use]
+    pub fn unchecked(&self) -> usize {
+        self.unchecked.len()
+    }
+
+    /// Whether this account created the vault and still owns it.
+    fn is_mine(&self, id: &VaultId, unlocked: &Unlocked) -> bool {
+        self.my_role(id, unlocked) == Some(Role::Owner)
+            && self.replicas.get(id).and_then(VaultReplica::creator)
+                == Some(*unlocked.session.account_id())
     }
 
     /// Whether no vault has been read yet, from the server or this device.
@@ -409,6 +443,14 @@ impl Vaults {
             self.queue = Some(Queue::load(&self.files.dir, unlocked)?);
         }
         self.queue.as_mut().ok_or(AppError::Storage)
+    }
+
+    /// The waiting changes as they are on this device now. On an iPhone the
+    /// `AutoFill` extension writes the same file, so a change is always added
+    /// to what's there, never to an older copy in memory.
+    fn fresh_queue(&mut self, unlocked: &Unlocked) -> Result<&mut Queue, AppError> {
+        self.queue = Some(Queue::load(&self.files.dir, unlocked)?);
+        self.queue(unlocked)
     }
 
     fn save_queue(&self, unlocked: &Unlocked) -> Result<(), AppError> {
@@ -459,7 +501,7 @@ impl Vaults {
         self.require_writable(&id, unlocked)?;
         let (item_id, base) = match item_id {
             Some(i) => {
-                let queued = self.queue(unlocked)?.get(&id, &i).map(|c| c.base);
+                let queued = self.fresh_queue(unlocked)?.get(&id, &i).map(|c| c.base);
                 let base = match queued {
                     Some(b) => b,
                     None => self.revision(&id, &i).ok_or(AppError::NotFound)?,
@@ -468,7 +510,7 @@ impl Vaults {
             }
             None => (ItemId::generate().map_err(|_| AppError::Storage)?, 0),
         };
-        self.queue(unlocked)?
+        self.fresh_queue(unlocked)?
             .record(id, item_id, base, Some(item.clone()), now_ms())?;
         self.save_queue(unlocked)?;
         Ok(item_id)
@@ -486,12 +528,15 @@ impl Vaults {
         item_id: &ItemId,
     ) -> Result<(), AppError> {
         self.require_writable(&id, unlocked)?;
-        let queued = self.queue(unlocked)?.get(&id, item_id).map(|c| c.base);
+        let queued = self
+            .fresh_queue(unlocked)?
+            .get(&id, item_id)
+            .map(|c| c.base);
         let base = match queued {
             Some(b) => b,
             None => self.revision(&id, item_id).ok_or(AppError::NotFound)?,
         };
-        self.queue(unlocked)?
+        self.fresh_queue(unlocked)?
             .record(id, *item_id, base, None, now_ms())?;
         self.save_queue(unlocked)
     }
@@ -584,6 +629,7 @@ impl Vaults {
             .filter(|c| !c.conflict)
             .cloned()
             .collect();
+        let mut refused = false;
         for change in &todo {
             // A deleted item's files go too, once the deletion is sent.
             let files = if change.edit.is_none() {
@@ -599,6 +645,12 @@ impl Vaults {
                 // The vault is gone or can no longer be edited here: the
                 // user decides what happens to the change.
                 Err(AppError::NotFound | AppError::ReadOnly) => false,
+                // Refused for now: it stays waiting, and doesn't hold up
+                // the changes after it.
+                Err(AppError::Server) => {
+                    refused = true;
+                    continue;
+                }
                 Err(e) => {
                     self.save_queue(unlocked)?;
                     return Err(e);
@@ -618,13 +670,16 @@ impl Vaults {
                     }
                 }
             }
-            let queue = self.queue(unlocked)?;
+            let queue = self.fresh_queue(unlocked)?;
             if sent {
                 queue.remove(&change.vault, &change.item);
             } else {
                 queue.mark_conflict(&change.vault, &change.item);
             }
             self.save_queue(unlocked)?;
+        }
+        if refused {
+            return Err(AppError::Server);
         }
         Ok(())
     }
@@ -767,7 +822,7 @@ impl Vaults {
                 self.put(transport, unlocked, id, None, edit)?;
             }
         }
-        self.queue(unlocked)?.remove(&id, &item_id);
+        self.fresh_queue(unlocked)?.remove(&id, &item_id);
         self.save_queue(unlocked)
     }
 
@@ -881,14 +936,20 @@ impl Vaults {
         unlocked: &Unlocked,
         id: VaultId,
     ) -> Result<(), AppError> {
-        if self.my_role(&id, unlocked) != Some(Role::Owner) {
+        if self.read_only || self.my_role(&id, unlocked) != Some(Role::Owner) {
             return Ok(());
         }
-        for _ in 0..3 {
-            let pending = self
-                .replica(&id)?
+        for round in 0..3 {
+            let replica = self.replica(&id)?;
+            let (required, version) = replica
                 .state()
-                .is_some_and(|s| s.rotation_required);
+                .map_or((false, 0), |s| (s.rotation_required, s.vault_key_version));
+            // Cut off while replacing the key last time: start over, once.
+            let pending = required || (round == 0 && replica.key_was_lost(unlocked));
+            if !pending && !replica.has_key(version) {
+                // Another owner replaced it, and their share is on its way.
+                return Ok(());
+            }
             let requests = if pending {
                 let members = self.other_members(transport, unlocked, &id, None)?;
                 self.replica(&id)?
@@ -1081,13 +1142,10 @@ impl Vaults {
         if state.members.len() > 1 {
             return Err(AppError::VaultShared);
         }
-        let others_owned = self.order.iter().filter(|v| **v != id).any(|v| {
-            self.replica(v)
-                .ok()
-                .and_then(VaultReplica::state)
-                .and_then(|s| s.members.get(&me).map(|m| m.role == Role::Owner))
-                .unwrap_or(false)
-        });
+        let others_owned = self
+            .order
+            .iter()
+            .any(|v| *v != id && self.is_mine(v, unlocked));
         if !others_owned {
             return Err(AppError::LastVault);
         }
@@ -1117,26 +1175,11 @@ impl Vaults {
     ) -> Result<(), AppError> {
         // The fetched answers are to the requests this replica makes first,
         // so they're used in exactly the same order as answers sent for.
-        let (mut log, keys, mut items) = match fetched {
+        let (log, keys, mut items) = match fetched {
             Some(f) => (Some(f.log), Some(f.keys), Some(f.items)),
             None => (None, None, None),
         };
-        let mut more = true;
-        for _ in 0..MAX_PAGES {
-            if !more {
-                break;
-            }
-            let answer = match log.take() {
-                Some(answer) => answer,
-                None => transport.send(&replica.log_request(unlocked))?,
-            };
-            more = replica.receive_log(&answer).map_err(vault_error)?;
-        }
-        for author in replica.missing_authors().map_err(vault_error)? {
-            let keys = self.lookup(transport, unlocked, &author)?;
-            replica.add_author(&keys);
-        }
-        replica.verify().map_err(vault_error)?;
+        self.sync_log(transport, unlocked, replica, log)?;
         let keys = match keys {
             Some(answer) => answer,
             None => transport.send(&replica.keys_request(unlocked))?,
@@ -1153,6 +1196,33 @@ impl Vaults {
             };
             more = replica.receive_items(&answer).map_err(vault_error)?;
         }
+        Ok(())
+    }
+
+    /// Fetches the rest of a vault's log and verifies all of it.
+    fn sync_log(
+        &mut self,
+        transport: &impl Transport,
+        unlocked: &Unlocked,
+        replica: &mut VaultReplica,
+        mut log: Option<Response>,
+    ) -> Result<(), AppError> {
+        let mut more = true;
+        for _ in 0..MAX_PAGES {
+            if !more {
+                break;
+            }
+            let answer = match log.take() {
+                Some(answer) => answer,
+                None => transport.send(&replica.log_request(unlocked))?,
+            };
+            more = replica.receive_log(&answer).map_err(vault_error)?;
+        }
+        for author in replica.missing_authors().map_err(vault_error)? {
+            let keys = self.lookup(transport, unlocked, &author)?;
+            replica.add_author(&keys);
+        }
+        replica.verify().map_err(vault_error)?;
         Ok(())
     }
 
@@ -1211,8 +1281,22 @@ impl Vaults {
             let requests = self.first_requests(unlocked, &missing);
             fetched.extend(Self::fetched(&missing, transport.send_many(&requests)?));
         }
+        self.unchecked.clear();
         for id in &ids {
-            self.sync_fetched(transport, unlocked, *id, fetched.remove(id))?;
+            match self.sync_fetched(transport, unlocked, *id, fetched.remove(id)) {
+                Ok(()) => {}
+                // Someone else's vault that doesn't check out must not keep
+                // this account from its own. One's own failing is reported.
+                Err(
+                    AppError::Tampered
+                    | AppError::Server
+                    | AppError::NeedsUpdate
+                    | AppError::NotFound,
+                ) if !self.is_mine(id, unlocked) => {
+                    self.unchecked.insert(*id);
+                }
+                Err(e) => return Err(e),
+            }
         }
         self.replicas.retain(|id, _| ids.contains(id));
         self.order = ids;
@@ -1294,19 +1378,19 @@ impl Vaults {
         self.sync_listed(transport, unlocked, ids, fetched)?;
 
         // Every account has a vault of its own; a new one gets it here.
-        let me = *unlocked.session.account_id();
-        let owns_one = self.replicas.values().any(|r| {
-            r.state()
-                .and_then(|s| s.members.get(&me))
-                .is_some_and(|m| m.role == Role::Owner)
-        });
-        if !owns_one {
+        let owns_one = self.order.iter().any(|id| self.is_mine(id, unlocked));
+        // One that couldn't be checked may be it.
+        if !owns_one && self.unchecked.is_empty() {
             let id = self.create(transport, unlocked, "Personal")?;
             // `create` adds it last; the first vault goes first.
             self.order.retain(|v| *v != id);
             self.order.insert(0, id);
         }
-        self.flush(transport, unlocked)?;
+        match self.flush(transport, unlocked) {
+            // Changes the server refused stay waiting, and are shown so.
+            Ok(()) | Err(AppError::Server) => {}
+            Err(e) => return Err(e),
+        }
         Ok(extra_answers)
     }
 
@@ -1447,13 +1531,35 @@ impl Vaults {
             if info.recipient != me || accepted.contains(&tag) {
                 continue;
             }
+            // The vault's own log decides whether the sender may share it
+            // (spec section 7.5). Read into a copy of its own: the answers
+            // already fetched for this sync follow the one in use.
+            let mut vault = self
+                .files
+                .load(info.vault_id, unlocked)
+                .unwrap_or_else(|| VaultReplica::new(info.vault_id));
+            match self.sync_log(transport, unlocked, &mut vault, None) {
+                Ok(()) => {}
+                Err(e @ (AppError::Offline | AppError::SignedOut | AppError::RateLimited(_))) => {
+                    return Err(e);
+                }
+                Err(_) => continue,
+            }
+            if vault.has_key(info.vault_key_version) {
+                accepted.insert(tag);
+                continue;
+            }
             let Ok(sender) = self.lookup(transport, unlocked, &info.sender) else {
                 continue;
             };
-            let Ok((_, request)) = accept_share(unlocked, &share, &sender) else {
+            let Ok((_, request)) = accept_share(unlocked, &share, &sender, &vault) else {
                 continue;
             };
-            written(&transport.send(&request)?).map_err(vault_error)?;
+            match written(&transport.send(&request)?).map_err(vault_error) {
+                Ok(()) => {}
+                Err(AppError::Server) => continue,
+                Err(e) => return Err(e),
+            }
             accepted.insert(tag);
         }
         if accepted.len() == before {
@@ -1725,13 +1831,15 @@ impl Vaults {
                         .unwrap_or_default(),
                     writable: matches!(role, Some(Role::Owner | Role::Editor)),
                     owner: role == Some(Role::Owner),
+                    mine: replica.creator().as_ref() == Some(me),
                     shared: replica.state().is_some_and(|s| s.members.len() > 1),
                     newer: replica.newer_items().unwrap_or_default(),
                 }
             })
             .collect::<Vec<_>>();
-        // Your own vaults first, then those shared with you, each by name.
-        list.sort_by_cached_key(|v| (!v.owner, v.name.to_lowercase()));
+        // The vaults you made first, then those you were made an owner of,
+        // then the rest, each by name.
+        list.sort_by_cached_key(|v| (!v.mine, !v.owner, v.name.to_lowercase()));
         list
     }
 

@@ -17,4 +17,4 @@ internal object LastVault {
  * "Personal", else the first in the list (its own ones come first).
  */
 internal fun startVault(vaults: List<VaultSummary>, last: String?): String? =
-    (vaults.firstOrNull { it.id == last } ?: vaults.firstOrNull { it.owner && it.name == "Personal" } ?: vaults.firstOrNull())?.id
+    (vaults.firstOrNull { it.id == last } ?: vaults.firstOrNull { it.mine && it.name == "Personal" } ?: vaults.firstOrNull())?.id

@@ -7,8 +7,8 @@ import org.junit.Test
 
 class StartVaultTest {
     private val vaults = listOf(
-        VaultSummary("a", "Bank", owner = true),
-        VaultSummary("b", "Personal", owner = true),
+        VaultSummary("a", "Bank", owner = true, mine = true),
+        VaultSummary("b", "Personal", owner = true, mine = true),
         VaultSummary("c", "Personal"),
     )
 
@@ -18,6 +18,9 @@ class StartVaultTest {
         assertEquals("b", startVault(vaults, null))
         assertEquals("b", startVault(vaults, "left"))
         assertEquals("a", startVault(vaults.filter { it.id != "b" }, null))
+        // Being made an owner of someone else's "Personal" doesn't make it one's own.
+        val given = VaultSummary("d", "Personal", owner = true)
+        assertEquals("b", startVault(listOf(given) + vaults, null))
         assertEquals(null, startVault(emptyList(), "a"))
     }
 }

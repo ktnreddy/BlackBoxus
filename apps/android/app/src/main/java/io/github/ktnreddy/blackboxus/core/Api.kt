@@ -110,6 +110,8 @@ data class VaultSummary(
     val items: Int = 0,
     val writable: Boolean = false,
     val owner: Boolean = false,
+    /** This account created it, rather than being made an owner later. */
+    val mine: Boolean = false,
     val shared: Boolean = false,
     val newer: Int = 0,
 )
@@ -372,6 +374,8 @@ data class Synced(
     val emergency_request: GrantView? = null,
     val waiting: Int = 0,
     val conflicts: Int = 0,
+    /** Vaults that couldn't be checked, so are missing or out of date here. */
+    val unchecked: Int = 0,
 )
 
 @Serializable

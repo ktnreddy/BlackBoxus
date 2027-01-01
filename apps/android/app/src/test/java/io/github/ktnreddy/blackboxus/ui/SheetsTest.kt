@@ -34,7 +34,7 @@ class SheetsTest {
             BlackBoxusTheme {
                 OrganizeSheet(
                     "3 items", listOf("Bank", "Travel"),
-                    listOf(VaultSummary("v2", "Work", items = 2, writable = true, owner = true), VaultSummary("v3", "Family", items = 9, writable = true, shared = true)),
+                    listOf(VaultSummary("v2", "Work", items = 2, writable = true, owner = true, mine = true), VaultSummary("v3", "Family", items = 9, writable = true, shared = true)),
                     false, {}, {}, {},
                 )
             }

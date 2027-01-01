@@ -275,7 +275,8 @@ open class CredentialActivity : FragmentActivity() {
                                 .put("title", confirm.site)
                                 .put("username", r.id)
                                 .put("password", r.password)
-                                .put("page", Credentials.page(caller) ?: JSONObject.NULL),
+                                .put("page", Credentials.page(caller) ?: JSONObject.NULL)
+                                .put("vault", vault.id),
                         )
                     }
                     if (answer.has("error")) {

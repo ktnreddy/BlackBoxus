@@ -92,8 +92,8 @@ class ScreensTest {
         val now = 1_764_700_000_000L
         val synced = Synced(
             vaults = listOf(
-                VaultSummary("v1", "Personal", items = 6, writable = true, owner = true),
-                VaultSummary("v2", "Family", items = 3, writable = true, owner = true, shared = true),
+                VaultSummary("v1", "Personal", items = 6, writable = true, owner = true, mine = true),
+                VaultSummary("v2", "Family", items = 3, writable = true, owner = true, mine = true, shared = true),
             ),
             offline = true,
             waiting = 2,
@@ -119,7 +119,7 @@ class ScreensTest {
         val synced = Synced(
             vaults = listOf(
                 VaultSummary("v1", "Shared with me", writable = false),
-                VaultSummary("v2", "Personal", writable = true, owner = true),
+                VaultSummary("v2", "Personal", writable = true, owner = true, mine = true),
             ),
         )
         QuickActions.newLogin("harvest-canyon-violet-7-lantern")
@@ -143,7 +143,7 @@ class ScreensTest {
             ItemSummary("$i", "login", name, "maya@example.com", now - i * 1000L, favorite = i % 9 == 4, logo = logo)
         }
         preloadLogos(sites.mapNotNull { it.second })
-        val vault = VaultSummary("v1", "Personal", items = items.size, writable = true, owner = true)
+        val vault = VaultSummary("v1", "Personal", items = items.size, writable = true, owner = true, mine = true)
         shot("19-vaults-a-z") {
             io.github.ktnreddy.blackboxus.ui.screens.VaultsTab(
                 vault, items, io.github.ktnreddy.blackboxus.ui.screens.VaultBanners(), syncing = false, denying = false, writable = true,
@@ -177,7 +177,7 @@ class ScreensTest {
             ItemSummary("6", "login", "Spotify", "maya@example.com", now - 5000, logo = "spotify"),
         )
         val items = live + bin
-        val vault = VaultSummary("v1", "Personal", items = live.size, writable = true, owner = true)
+        val vault = VaultSummary("v1", "Personal", items = live.size, writable = true, owner = true, mine = true)
         fun tab(filter: String, picked: Set<String> = emptySet(), list: List<ItemSummary> = items) = @Composable {
             io.github.ktnreddy.blackboxus.ui.screens.VaultsTab(
                 vault, list, io.github.ktnreddy.blackboxus.ui.screens.VaultBanners(), syncing = false, denying = false, writable = true,
@@ -191,7 +191,7 @@ class ScreensTest {
         shot("43-archive", tab("archive"))
         shot("44-list-selecting", tab("all", setOf("3", "4")))
         shot("45-trash-empty", tab("trash", list = live))
-        val work = VaultSummary("v2", "Work", items = 2, writable = true, owner = true)
+        val work = VaultSummary("v2", "Work", items = 2, writable = true, owner = true, mine = true)
         val workItems = listOf(
             ItemSummary("w1", "login", "GitHub (work)", "maya@acme.dev", now, logo = "github"),
             ItemSummary("w2", "note", "Office door code", "Note", now),
@@ -282,7 +282,7 @@ class ScreensTest {
             ),
         )
         shot("12-card") { ItemPage("v1", "Personal", "3", "•••• 4242", true, {}, {}, {}, {}, preview = card) }
-        val vault = VaultSummary("v1", "Personal", items = 6, writable = true, owner = true)
+        val vault = VaultSummary("v1", "Personal", items = 6, writable = true, owner = true, mine = true)
         val vaults = listOf(vault, VaultSummary("v2", "Family", writable = true))
         shot("13b-new-address") { EditItem(vault, vaults, null, "identity", {}, { _, _ -> }, preview = emptyMap()) }
         shot("13-new-login") { EditItem(vault, vaults, null, "login", {}, { _, _ -> }, preview = emptyMap()) }

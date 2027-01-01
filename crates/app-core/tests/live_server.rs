@@ -1563,6 +1563,7 @@ fn passkeys_are_made_kept_and_used() -> Result<(), AppError> {
             password: "a long shop password".to_owned().into(),
             page: Some("https://shop.example.net/login".into()),
             app: None,
+            vault: None,
         },
     );
     assert!(saved.get("error").is_none(), "{saved}");
@@ -2726,6 +2727,111 @@ fn what_is_dropped_in_while_locked_is_put_away() -> Result<(), AppError> {
     api::unlock(state, password())?;
     api::sign_out(state)?;
     assert!(!dir.join("drop-in").exists() && !dir.join("drop-in.key").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// A connection that drops at the `PUT` of a vault key, while `cut`.
+struct Cut {
+    inner: Https,
+    cut: std::cell::Cell<bool>,
+}
+
+impl app_core::http::Transport for Cut {
+    fn send(&self, request: &client_core::Request) -> Result<client_core::Response, AppError> {
+        if self.cut.get()
+            && request.method == client_core::Method::Put
+            && request.path.ends_with("/keys")
+        {
+            return Err(AppError::Offline);
+        }
+        app_core::http::Transport::send(&self.inner, request)
+    }
+}
+
+#[test]
+#[ignore = "needs a running server and BLACKBOXUS_LOG_KEY"]
+fn other_peoples_vaults_and_cut_connections() -> Result<(), AppError> {
+    use app_core::vaults::{VaultFiles, Vaults, log_key};
+    use vault_core::log::Role;
+    use vault_core::{Field, FieldKind, Item, ItemType, VaultId};
+
+    let transport = Cut {
+        inner: Https::new(),
+        cut: std::cell::Cell::new(false),
+    };
+    let server = ServerIdentity::new(ORIGIN)?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("blackboxus-others-{nonce}"));
+    let person = |name: &str| -> Result<_, AppError> {
+        let email = format!("{name}-{nonce}@example.com");
+        let (unlocked, _, _, _) = create_account(&transport.inner, &server, &email, PASSWORD)?;
+        Ok((
+            unlocked,
+            Vaults::new(VaultFiles::new(dir.join(name)), log_key()?),
+        ))
+    };
+    let (alice, mut a) = person("alice")?;
+    let (bob, mut b) = person("bob")?;
+    let first = |v: &Vaults, who: &client_core::login::Unlocked| {
+        v.summaries(who)
+            .first()
+            .map(|v| v.id.clone())
+            .unwrap_or_default()
+    };
+    let id_of = |text: &str| VaultId::from_bytes(wire::unb64_array(text).unwrap_or_default());
+
+    // The connection drops before the first vault's key is stored: the next
+    // sync gives the vault a new key instead of leaving it unusable.
+    transport.cut.set(true);
+    assert_eq!(a.sync(&transport, &alice), Err(AppError::Offline));
+    transport.cut.set(false);
+    a.sync(&transport, &alice)?;
+    let id = id_of(&first(&a, &alice));
+    let item = Item {
+        item_type: ItemType::Login,
+        created_ms: 1,
+        modified_ms: 1,
+        fields: vec![Field::new(FieldKind::Title, "Family Wi-Fi")],
+    };
+    a.put(&transport, &alice, id, None, &item)?;
+    assert_eq!(a.items(&id)?.len(), 1);
+
+    // Bob is made an owner before his own first sync, of a vault with a
+    // name before his own. He still gets a vault of his own, listed first,
+    // so nothing he saves goes to Alice's by itself.
+    let bob_id = app_core::sharing_id::encode(bob.session.account_id());
+    a.rename(&transport, &alice, id, "Accounts")?;
+    a.look_up(&transport, &alice, id, &bob_id)?;
+    a.share(&transport, &alice, id, &bob_id, Role::Owner)?;
+    b.sync(&transport, &bob)?;
+    let listed = b.summaries(&bob);
+    assert_eq!(listed.len(), 2);
+    assert!(listed[0].mine && listed[0].owner && listed[0].name == "Personal");
+    assert!(!listed[1].mine && listed[1].owner && listed[1].name == "Accounts");
+    assert_eq!(b.items(&id)?.len(), 1);
+    // The last vault of one's own can't be deleted, whatever else is owned.
+    assert_eq!(
+        b.delete_vault(&transport, &bob, &bob, id_of(&listed[0].id)),
+        Err(AppError::LastVault)
+    );
+
+    // Bob's connection drops while he replaces the key; his next sync
+    // finishes it, and Alice's old item is still there.
+    let alice_id = app_core::sharing_id::encode(alice.session.account_id());
+    transport.cut.set(true);
+    assert_eq!(
+        b.remove_member(&transport, &bob, id, &alice_id),
+        Err(AppError::Offline)
+    );
+    transport.cut.set(false);
+    b.sync(&transport, &bob)?;
+    b.put(&transport, &bob, id, None, &item)?;
+    assert_eq!(b.items(&id)?.len(), 2);
+    assert_eq!(b.unchecked(), 0);
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
