@@ -33,7 +33,6 @@ import androidx.fragment.app.FragmentActivity
 import io.github.ktnreddy.blackboxus.BlackBoxusApp
 import io.github.ktnreddy.blackboxus.core.Api
 import io.github.ktnreddy.blackboxus.core.AppStatus
-import io.github.ktnreddy.blackboxus.core.Core
 import io.github.ktnreddy.blackboxus.core.CoreException
 import io.github.ktnreddy.blackboxus.core.errorMessage
 import io.github.ktnreddy.blackboxus.hideOverlays
@@ -68,8 +67,6 @@ class AutofillPickerActivity : FragmentActivity() {
   private lateinit var unlock: BackAfterUnlock
   /** The login tapped under the field, to fill without showing a list. */
   private var direct: JSONObject? = null
-  /** Unlocked from this sheet: the app's away rules apply again on leaving. */
-  private var unlockedHere = false
   /** The fingerprint is asked for once by itself; after that, on a tap. */
   private var askedFingerprint = false
   private val app get() = application as BlackBoxusApp
@@ -133,10 +130,6 @@ class AutofillPickerActivity : FragmentActivity() {
   override fun onDestroy() {
     unlock.stop()
     worker.shutdownNow()
-    // The person is back in the other app, not in BlackBoxus: the vaults
-    // lock (or the keys are erased) as chosen in Settings, just as when
-    // they leave the app itself.
-    if (unlockedHere) Thread { Core.invoke("app_left", "{}") }.start()
     super.onDestroy()
   }
 
@@ -386,7 +379,6 @@ class AutofillPickerActivity : FragmentActivity() {
     }
     fun unlocked() {
       busy = false
-      unlockedHere = true
       start()
     }
     fun withPassword() {

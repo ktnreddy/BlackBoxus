@@ -99,4 +99,64 @@
     <string name="transfer_give">Give everything</string>
     <string name="transfer_verify">Give your passwords to %1$s</string>
     <string name="transfer_failed">Something went wrong with the transfer. Try again from the other app.</string>
+
+    <!-- The countdown after copying -->
+    <string name="copied_channel">Clearing what you copied</string>
+    <string name="copied_title">Copied</string>
+    <string name="copied_text">BlackBoxus clears it from the clipboard when the time is up.</string>
+    <string name="copied_clear">Clear now</string>
+
+    <!-- The Quick Settings tile -->
+    <string name="tile_open">Open</string>
+    <string name="tile_locked">Locked</string>
+    <string name="tile_signed_out">Signed out</string>
+
+    <!-- The Quick picks widget -->
+    <string name="widget_picks">Quick picks</string>
+    <string name="widget_picks_about">The logins, codes and cards you use most. Shows logos and names, never a password.</string>
+    <string name="widget_choose_picks">Tap to choose your quick picks</string>
+    <string name="widget_codes">One-time codes</string>
+    <string name="widget_search">Search vault</string>
+    <string name="widget_new_login">New login</string>
+    <string name="widget_signed_out">Sign in to BlackBoxus first</string>
+    <string name="widget_get">Get the %1$s code</string>
+    <string name="widget_open">Open %1$s</string>
+    <string name="widget_login">Login</string>
+    <string name="widget_card">Card</string>
+    <string name="widget_item_gone">This isn\'t in your vault any more. It\'s been taken off the widget.</string>
+    <string name="widget_verify">Get a one-time code</string>
+    <string name="widget_verify_item">Open a quick pick</string>
+    <string name="widget_verify_detail">Copy one of your details</string>
+    <string name="widget_verify_sub">Confirm it\'s you</string>
+    <string name="widget_cancel">Cancel</string>
+    <string name="widget_copied">Copied. Clears %1$s.</string>
+    <string name="widget_copy_again">New code. Tap to copy it.</string>
+    <string name="widget_tap_to_copy">Tap to copy</string>
+    <string name="widget_field_copied">%1$s copied. Clears %2$s.</string>
+    <string name="widget_nothing">There\'s nothing to copy in this item.</string>
+    <string name="widget_pick_title">Quick picks</string>
+    <string name="widget_pick_note">Choose up to 8. Their logos and names show on your home screen, so anyone who sees it can tell which sites you use.</string>
+    <string name="widget_pick_none">You have no logins or cards yet. Add one in the app first.</string>
+    <string name="widget_save">Save</string>
+
+    <!-- The My details widget -->
+    <string name="widget_details">My details</string>
+    <string name="widget_details_about">Copy your address or a passport number into forms. Never shows the number itself.</string>
+    <string name="widget_choose_details">Tap to choose your details</string>
+    <string name="widget_copy_detail">Copy: %1$s</string>
+    <string name="widget_someone">Someone</string>
+    <string name="widget_pick_details_title">My details</string>
+    <string name="widget_pick_details_note">Choose up to 8. Only what they are shows on your home screen, like Passport number, never the number.</string>
+    <string name="widget_pick_details_none">There\'s nothing to choose yet. In the app, add an address with the details you fill in most, such as a passport number.</string>
+    <string name="widget_sample_address">Address</string>
+    <string name="widget_sample_phone">Phone</string>
+    <string name="widget_sample_email">Email</string>
+    <string name="widget_sample_passport">Passport number</string>
+
+    <!-- The new password widget -->
+    <string name="widget_new_password">New password</string>
+    <string name="widget_new_password_tap">Tap to make one</string>
+    <string name="widget_new_password_about">Make a strong password and copy it, without unlocking.</string>
+    <string name="widget_not_copied">Not on the clipboard. Tap Copy.</string>
+    <string name="widget_save_login">Save as a login</string>
 </resources>

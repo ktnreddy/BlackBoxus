@@ -80,8 +80,21 @@ the phone, with no Google Play services.
 | Filling logins | The browser extension | Android's autofill service, in browsers and other apps (below) |
 | One-time code setup | Paste the setup key | Paste it, or scan the site's QR code with the camera |
 
-Clearing the clipboard 30 seconds after a copy works as on the desktop,
-with one Android rule: apps can only read the clipboard while they are on
+Clearing the clipboard after its time (30 seconds unless changed) can't
+rely on a timer inside the app: Android 14 and later freezes an app about
+ten seconds after it was left. So copying starts a short service
+(`core/CopiedTimer.kt`), which keeps the app running until the copy is
+cleared and never knows what was copied. An alarm backs it up in case
+Android closes the app altogether; that one can be some minutes late.
+
+"Lock after" has the same problem, so it isn't left to a timer either
+(`core/Away.kt`, `away.rs`): the time is checked before anything is
+answered, whoever asks (autofill, passkeys, the tile, the widget), and an
+alarm wakes the app soon after it to erase the keys from memory. Locking
+because the app was left "straight away" keeps what was just copied until
+its own time is up.
+
+Apps can only read the clipboard while they are on
 screen. If BlackBoxus is in the background when the 30 seconds are up, it
 clears the clipboard without checking whether you copied something else
 since, because leaving a password there is worse than losing a later copy.
@@ -168,6 +181,58 @@ show "New sign-in" at the top, with "That was me" and "Sign it out".
 Pressing and holding the icon offers New password (the generator) and
 Search (the vault list, ready to type). They wait until the vaults are
 unlocked (`ui/QuickActions.kt`, `res/xml/shortcuts.xml`).
+
+## The lock tile and the widgets
+
+All are in `widgets/`, and offered in Settings › Widgets.
+
+- **The lock tile** (`LockTile.kt`) in Quick Settings says Open or Locked.
+  Open, a tap locks at once, also from the phone's lock screen. Locked, it
+  opens a sheet that unlocks with the fingerprint or master password. With
+  "Lock after" set to straight away it opens the app instead, because the
+  vaults would lock again as the sheet closes.
+- **Quick picks** shows up to eight logins, one-time codes and cards. It
+  goes from one logo (1 by 1) to a small way into the vault (4 by 4), with
+  search, a new login and a new password. A tap asks for the fingerprint,
+  then opens a sheet that copies the username, password, code or card
+  number; a pick that is a code (with a clock on its logo) is already
+  copied. Starred items are ticked the first time. A card is only ever
+  called "Card", because its name may hold its number.
+- **My details** copies one detail of an address at a time into forms: the
+  address on one line, a phone number, a passport, PAN or licence number.
+  It shows only what a detail is, from a closed list (`DETAILS`), because a
+  field someone named may hold the number itself. With more than one
+  person, each line adds the address's label.
+- **The new password widget** is one button. It makes a password in a sheet
+  and copies it, without unlocking, since the vaults aren't touched. "Save
+  as a login" opens the app's own form with it filled in. The password is
+  handed over in memory, never in an intent, and dropped after five minutes
+  if the app isn't unlocked.
+
+The home screen draws a widget, so `FLAG_SECURE` can't hide it, and anyone
+holding the phone can read it. No password, code, username, card or
+document number is ever on one. A login's title may hold any of those, so the widget shows
+the website's name, and keeps the title only when it's the same name
+written properly ("GitHub" for github.com); `widgetName` decides, with
+tests. The names, logos and item IDs are kept outside the vault, encrypted
+with a Keystore key of their own (`WidgetStore.kt`), and deleted on signing
+out or switching account. Items deleted or without a code are taken off
+the next time the app is left. Each size is a layout of its own
+(`Widgets.picks`, `Widgets.details`): Android 12 and later switch between
+them, and the app does it on older ones. The widgets stay off Android 16's lock
+screen (`not_keyguard`).
+
+To check on a real phone, because no test here can:
+
+1. Copy a password, go to another app, wait past the time: pasting must
+   give nothing. Again with the screen off meanwhile.
+2. Set "Lock after" to 1 minute, leave the app for two, then tap a
+   sign-in field elsewhere: autofill must ask to unlock.
+3. Add the tile. Lock from another app and from the lock screen; unlock.
+4. Add Quick picks and My details, resize both, copy from each locked and
+   unlocked, then sign out: both must be empty.
+5. Add the new password widget. While locked, make one, save it as a
+   login, unlock: the form must open with the password in it.
 
 ## Update over the Tauri app: checking on a real phone
 

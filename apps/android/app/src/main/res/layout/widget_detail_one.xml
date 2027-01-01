@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One of My details: what it is, never what it says. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/cell"
+    style="@style/WidgetCell"
+    android:background="@drawable/widget_press">
+
+    <LinearLayout
+        style="@style/WidgetNames"
+        android:layout_marginStart="0dp">
+
+        <TextView
+            android:id="@+id/cell_name"
+            style="@style/WidgetName"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/cell_who"
+            style="@style/WidgetWho" />
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="17dp"
+        android:layout_height="17dp"
+        android:layout_marginStart="6dp"
+        android:importantForAccessibility="no"
+        android:src="@drawable/widget_copy" />
+</LinearLayout>

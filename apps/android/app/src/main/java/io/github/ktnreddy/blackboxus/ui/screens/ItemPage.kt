@@ -823,7 +823,7 @@ private fun StateNote(text: String, due: Boolean = false) {
  * to come are lit; the last five seconds turn red and beat gently.
  */
 @Composable
-private fun CodeDial(code: TotpCode?) {
+internal fun CodeDial(code: TotpCode?) {
     val period = code?.period?.coerceAtLeast(1) ?: 30
     val left = code?.remaining?.coerceIn(0, period) ?: period
     val gone = period - left

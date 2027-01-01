@@ -5,38 +5,23 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CreatePasswordRequest
@@ -66,7 +51,6 @@ import io.github.ktnreddy.blackboxus.BlackBoxusApp
 import io.github.ktnreddy.blackboxus.R
 import io.github.ktnreddy.blackboxus.core.Api
 import io.github.ktnreddy.blackboxus.core.AppStatus
-import io.github.ktnreddy.blackboxus.core.Core
 import io.github.ktnreddy.blackboxus.core.CoreException
 import io.github.ktnreddy.blackboxus.core.VaultSummary
 import io.github.ktnreddy.blackboxus.core.errorMessage
@@ -75,10 +59,10 @@ import io.github.ktnreddy.blackboxus.ui.BigButton
 import io.github.ktnreddy.blackboxus.ui.BlackBoxusTheme
 import io.github.ktnreddy.blackboxus.ui.ButtonKind
 import io.github.ktnreddy.blackboxus.ui.ErrorText
-import io.github.ktnreddy.blackboxus.ui.Field
 import io.github.ktnreddy.blackboxus.ui.Gap
-import io.github.ktnreddy.blackboxus.ui.Palette
+import io.github.ktnreddy.blackboxus.ui.OverSheet
 import io.github.ktnreddy.blackboxus.ui.Type
+import io.github.ktnreddy.blackboxus.ui.UnlockPart
 import io.github.ktnreddy.blackboxus.ui.screens.Dropdown
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
@@ -118,10 +102,8 @@ open class CredentialActivity : FragmentActivity() {
 
     private var step by mutableStateOf<Step>(Step.Working)
     private var busy by mutableStateOf(false)
-    private var askedFingerprint = false
     /** The vaults were unlocked here: that already checked the person. */
     private var verified = false
-    private var unlockedHere = false
     private var answered = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -146,13 +128,6 @@ open class CredentialActivity : FragmentActivity() {
     override fun onPause() {
         if (app.platform.activity === this) app.platform.activity = null
         super.onPause()
-    }
-
-    override fun onDestroy() {
-        // Back in the other app, not in BlackBoxus: the vaults lock (or the
-        // keys are erased) as chosen in Settings, as when leaving the app.
-        if (unlockedHere && isFinishing) Thread { Core.invoke("app_left", "{}") }.start()
-        super.onDestroy()
     }
 
     // ----- The work -----------------------------------------------------
@@ -439,7 +414,6 @@ open class CredentialActivity : FragmentActivity() {
     }
 
     private suspend fun unlocked() {
-        unlockedHere = true
         verified = true
         step = Step.Working
         carryOn()
@@ -534,80 +508,35 @@ open class CredentialActivity : FragmentActivity() {
 
     @Composable
     private fun Sheet() {
-        BackHandler { cancel() }
-        Box(
-            Modifier.fillMaxSize().background(Color(0x99000000))
-                .clickable(remember { MutableInteractionSource() }, null) { if (!busy) cancel() },
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Column(
-                Modifier.widthIn(max = 560.dp).fillMaxWidth()
-                    .background(Palette.panel, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .clickable(remember { MutableInteractionSource() }, null) {}
-                    .navigationBarsPadding().imePadding()
-                    .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                when (val s = step) {
-                    Step.Working -> {
-                        Text(getString(R.string.app_name), style = Type.rowMain)
-                        Text(getString(R.string.passkeys_working), style = Type.note)
-                        Gap(12.dp)
-                    }
-                    is Step.Unlock -> UnlockPart(s)
-                    is Step.Confirm -> ConfirmPart(s)
-                    is Step.Export -> {
-                        Text(getString(R.string.transfer_title, s.app), style = Type.rowMain)
-                        Text(getString(R.string.transfer_body, s.app), style = Type.note)
-                        ErrorText(s.error)
-                        Gap(6.dp)
-                        BigButton(getString(R.string.transfer_give), ::export, Modifier.fillMaxWidth(), enabled = !busy)
-                        BigButton(getString(R.string.passkeys_not_now), ::cancel, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost, enabled = !busy)
-                    }
-                    is Step.Failed -> {
-                        Text(getString(R.string.app_name), style = Type.rowMain)
-                        Text(s.message, style = Type.note)
-                        Gap(8.dp)
-                        BigButton(getString(R.string.passkeys_close), ::cancel, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost)
-                    }
+        OverSheet({ if (!busy) cancel() }) {
+            when (val s = step) {
+                Step.Working -> {
+                    Text(getString(R.string.app_name), style = Type.rowMain)
+                    Text(getString(R.string.passkeys_working), style = Type.note)
+                    Gap(12.dp)
+                }
+                is Step.Unlock -> UnlockPart(
+                    s.email, s.fingerprint, s.error, busy,
+                    onFingerprint = ::unlockWithFingerprint,
+                    onPassword = ::unlockWithPassword,
+                )
+                is Step.Confirm -> ConfirmPart(s)
+                is Step.Export -> {
+                    Text(getString(R.string.transfer_title, s.app), style = Type.rowMain)
+                    Text(getString(R.string.transfer_body, s.app), style = Type.note)
+                    ErrorText(s.error)
+                    Gap(6.dp)
+                    BigButton(getString(R.string.transfer_give), ::export, Modifier.fillMaxWidth(), enabled = !busy)
+                    BigButton(getString(R.string.passkeys_not_now), ::cancel, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost, enabled = !busy)
+                }
+                is Step.Failed -> {
+                    Text(getString(R.string.app_name), style = Type.rowMain)
+                    Text(s.message, style = Type.note)
+                    Gap(8.dp)
+                    BigButton(getString(R.string.passkeys_close), ::cancel, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost)
                 }
             }
         }
-    }
-
-    @Composable
-    private fun UnlockPart(s: Step.Unlock) {
-        var password by remember { mutableStateOf("") }
-        Text(getString(R.string.passkeys_unlock_title), style = Type.rowMain)
-        Text(getString(R.string.passkeys_unlock_as, s.email), style = Type.small)
-        Gap(6.dp)
-        if (s.fingerprint) {
-            BigButton(getString(R.string.autofill_use_fingerprint), ::unlockWithFingerprint, Modifier.fillMaxWidth(), enabled = !busy)
-            // Asked for once by itself; after that, on a tap.
-            LaunchedEffect(Unit) {
-                if (!askedFingerprint) {
-                    askedFingerprint = true
-                    unlockWithFingerprint()
-                }
-            }
-        }
-        ErrorText(s.error)
-        Field(
-            password,
-            { password = it },
-            Modifier.fillMaxWidth(),
-            placeholder = getString(R.string.autofill_master_password),
-            password = true,
-            imeAction = ImeAction.Done,
-            onDone = { unlockWithPassword(password).also { password = "" } },
-        )
-        BigButton(
-            getString(R.string.autofill_unlock),
-            { unlockWithPassword(password).also { password = "" } },
-            Modifier.fillMaxWidth(),
-            kind = if (s.fingerprint) ButtonKind.Ghost else ButtonKind.Primary,
-            enabled = !busy && password.isNotEmpty(),
-        )
     }
 
     @Composable

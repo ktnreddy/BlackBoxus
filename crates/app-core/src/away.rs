@@ -7,8 +7,11 @@
 //!
 //! - "Lock after: straight away" erases the keys as the app leaves the
 //!   screen.
-//! - Any other time is checked when the app comes back: away that long,
-//!   it locks before anything is shown.
+//! - Any other time is checked when the app comes back, and before every
+//!   question from outside it (autofill, the lock tile, a widget): away
+//!   that long, it locks before anything is answered ([`check`]). Android
+//!   also wakes the app once the time is up, so the keys don't stay in
+//!   memory until someone asks.
 //!
 //! Some system screens pause the app without the person leaving it: the
 //! fingerprint prompt, the camera permission, the file picker. While the
@@ -67,6 +70,12 @@ impl Away {
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1));
     }
 
+    /// Whether the app is away, and has been for its time.
+    fn overdue(&self, minutes: u32, now: u64) -> bool {
+        self.since()
+            .is_some_and(|since| locks_after(minutes, now.saturating_sub(since)))
+    }
+
     fn since(&self) -> std::sync::MutexGuard<'_, Option<u64>> {
         self.since
             .lock()
@@ -80,17 +89,26 @@ fn locks_after(minutes: u32, away_ms: u64) -> bool {
     away_ms >= u64::from(minutes).saturating_mul(60_000)
 }
 
-/// The app left the screen.
-pub fn left(host: &impl Host) {
+/// The app left the screen. Answers how many milliseconds later it locks,
+/// if it isn't locked by leaving, so the system can be asked to wake it.
+pub fn left(host: &impl Host) -> Option<u64> {
     let state = host.state();
     let away = &state.away;
     if away.system_screens.load(Ordering::Acquire) > 0 {
-        return;
+        return None;
     }
     *away.since() = Some(now_ms());
-    if state.storage.settings().auto_lock_minutes == 0 {
-        lock(host, state);
+    let minutes = state.storage.settings().auto_lock_minutes;
+    if minutes == 0 {
+        // What was just copied is usually why the app was left. It has its
+        // own time, which runs outside the app, so it stays until then.
+        if !state.status().locked {
+            state.lock_keeping_copied();
+            host.emit(LOCKED_EVENT, Value::Null);
+        }
+        return None;
     }
+    Some(u64::from(minutes) * 60_000)
 }
 
 /// The app is back on the screen.
@@ -107,6 +125,31 @@ pub fn back(host: &impl Host) {
     }
 }
 
+/// Locks if the app has been away for its time. Asked before anything is
+/// answered, so what reaches the vaults without opening the app (autofill,
+/// passkeys, widgets) can't find them open for longer than was chosen.
+pub fn check(host: &impl Host) {
+    let state = host.state();
+    // On the screen, as most questions are: nothing to look up.
+    if state.away.since().is_none() {
+        return;
+    }
+    let minutes = state.storage.settings().auto_lock_minutes;
+    if state.away.overdue(minutes, now_ms()) {
+        lock(host, state);
+    }
+}
+
+/// Locks from outside the app's own screens (the lock tile), and tells the
+/// screens, which may be showing.
+pub fn lock_now(host: &impl Host) {
+    let state = host.state();
+    if !state.status().locked {
+        state.lock();
+        host.emit(LOCKED_EVENT, Value::from("asked"));
+    }
+}
+
 fn lock(host: &impl Host, state: &AppState) {
     if !state.status().locked {
         state.lock();
@@ -116,7 +159,7 @@ fn lock(host: &impl Host, state: &AppState) {
 
 #[cfg(test)]
 mod tests {
-    use super::locks_after;
+    use super::{Away, locks_after};
 
     #[test]
     fn straight_away_locks_on_leaving_and_others_after_their_time() {
@@ -125,5 +168,17 @@ mod tests {
         assert!(locks_after(1, 60_000));
         assert!(!locks_after(15, 10 * 60_000));
         assert!(locks_after(15, 16 * 60_000));
+    }
+
+    #[test]
+    fn only_an_app_that_was_left_runs_out_of_time() {
+        let away = Away::default();
+        // On the screen: never, however long it stays there.
+        assert!(!away.overdue(0, u64::MAX));
+        *away.since() = Some(1_000);
+        assert!(!away.overdue(5, 1_000 + 299_999));
+        assert!(away.overdue(5, 1_000 + 300_000));
+        // Asking doesn't restart the clock.
+        assert!(away.overdue(5, 1_000 + 300_001));
     }
 }
