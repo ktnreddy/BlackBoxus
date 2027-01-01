@@ -380,6 +380,16 @@ pub(crate) fn dispatch<H: app_core::Host>(
             let _busy = state.begin()?;
             out(api::remove_member(state, vault, sharing_id)?)
         }
+        "accept_offer" => {
+            let vault: String = arg(a, "vault")?;
+            let _busy = state.begin()?;
+            out(api::accept_offer(state, vault)?)
+        }
+        "decline_offer" => {
+            let vault: String = arg(a, "vault")?;
+            let _busy = state.begin()?;
+            out(api::decline_offer(state, vault)?)
+        }
         "leave_vault" => {
             let vault: String = arg(a, "vault")?;
             let _busy = state.begin()?;
@@ -719,6 +729,8 @@ const COMMANDS: &[&str] = &[
     "show_emergency_kit",
     "change_member_role",
     "remove_member",
+    "accept_offer",
+    "decline_offer",
     "leave_vault",
     "delete_vault",
     "email_available",

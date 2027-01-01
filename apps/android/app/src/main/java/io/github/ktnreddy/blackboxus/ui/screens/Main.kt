@@ -51,6 +51,7 @@ import io.github.ktnreddy.blackboxus.core.GrantView
 import io.github.ktnreddy.blackboxus.core.ItemSummary
 import io.github.ktnreddy.blackboxus.core.ItemView
 import io.github.ktnreddy.blackboxus.core.Synced
+import io.github.ktnreddy.blackboxus.core.VaultOffer
 import io.github.ktnreddy.blackboxus.core.VaultSummary
 import io.github.ktnreddy.blackboxus.core.errorMessage
 import io.github.ktnreddy.blackboxus.widgets.WidgetKind
@@ -96,6 +97,7 @@ private sealed interface SheetKind {
     data object Vaults : SheetKind
     data class Item(val item: ItemSummary) : SheetKind
     data class Move(val item: ItemSummary) : SheetKind
+    data class Offer(val offer: VaultOffer) : SheetKind
 }
 
 private val MARKED = mapOf(
@@ -149,6 +151,7 @@ fun Main(
     var offline by remember { mutableStateOf(preview?.offline ?: false) }
     var unknownKeys by remember { mutableStateOf(preview?.unknown_keys ?: false) }
     var unchecked by remember { mutableStateOf(preview?.unchecked ?: 0) }
+    var offers by remember { mutableStateOf(preview?.offers ?: emptyList()) }
     var emergencyRequest by remember { mutableStateOf<GrantView?>(preview?.emergency_request) }
     var waiting by remember { mutableIntStateOf(preview?.waiting ?: 0) }
     var conflicts by remember { mutableIntStateOf(preview?.conflicts ?: 0) }
@@ -336,6 +339,7 @@ fun Main(
             offline = synced.offline
             unknownKeys = synced.unknown_keys
             unchecked = synced.unchecked
+            offers = synced.offers
             emergencyRequest = synced.emergency_request
             waiting = synced.waiting
             conflicts = synced.conflicts
@@ -520,7 +524,7 @@ fun Main(
                         searchRequest = searchRequest,
                         vault = vault,
                         items = items,
-                        banners = VaultBanners(offline, waiting, conflicts, emergencyRequest, unknownKeys, unchecked),
+                        banners = VaultBanners(offline, waiting, conflicts, emergencyRequest, unknownKeys, unchecked, offers.map { it.name }),
                         syncing = syncing,
                         denying = denying,
                         writable = writable,
@@ -540,6 +544,7 @@ fun Main(
                         onCopy = { scope.launch { copyKind(it, if (it.type == "card") "card_number" else "password") } },
                         onAdd = { show(Page.Edit(null, "login")) },
                         onSync = { scope.launch { sync() } },
+                        onOffer = { offers.firstOrNull()?.let { sheet = SheetKind.Offer(it) } },
                         onDeny = {
                             val request = emergencyRequest ?: return@VaultsTab
                             denying = true
@@ -737,6 +742,23 @@ fun Main(
                 onShare = {
                     sheet = null
                     show(Page.Share)
+                },
+                onClose = { sheet = null },
+            )
+            is SheetKind.Offer -> OfferFlow(
+                s.offer,
+                onAccepted = { list ->
+                    sheet = null
+                    offers = offers - s.offer
+                    vaults = list
+                    vaultId = s.offer.vault
+                    scope.launch { refreshItems() }
+                    notify("“${s.offer.name}” is in your vaults now.")
+                },
+                onDeclined = {
+                    sheet = null
+                    offers = offers - s.offer
+                    notify("Declined. You're not in that vault.")
                 },
                 onClose = { sheet = null },
             )

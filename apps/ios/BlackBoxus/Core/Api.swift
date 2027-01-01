@@ -273,6 +273,11 @@ enum Api {
     static func removeMember(_ vault: String, _ id: String) async throws -> [MemberView] {
         try await Core.request("remove_member", ["vault": vault, "sharing_id": id])
     }
+    /// Accepts a vault someone shares; the vaults with it.
+    static func acceptOffer(_ vault: String) async throws -> [VaultSummary] {
+        try await Core.request("accept_offer", ["vault": vault])
+    }
+    static func declineOffer(_ vault: String) async throws { try await Core.perform("decline_offer", ["vault": vault]) }
     static func leaveVault(_ vault: String) async throws { try await Core.perform("leave_vault", ["vault": vault]) }
 
     /// Deletes a vault for good, after the master password; the vaults left.

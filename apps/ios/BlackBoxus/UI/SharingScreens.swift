@@ -51,7 +51,7 @@ struct MembersScreen: View {
                                 members = try await Api.shareVault(vault.id, f.sharingId, role: role)
                                 found = nil
                                 sharingId = ""
-                                store.notify("Shared \(vault.name).")
+                                store.notify("Shared \(vault.name). They'll be asked to accept it.")
                                 await store.sync()
                             }
                         }
@@ -125,6 +125,99 @@ struct MembersScreen: View {
     }
 
     private func run(_ task: @escaping () async throws -> Void) {
+        busy = true
+        error = ""
+        Task {
+            do { try await task() } catch { self.error = errorMessage(error) }
+            busy = false
+        }
+    }
+}
+
+/// A vault someone shares with this account, before it's accepted. Until
+/// then it isn't in the list, isn't searched and never fills anything.
+struct OfferScreen: View {
+    let offer: VaultOffer
+    @EnvironmentObject private var store: VaultStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var number: LookedUp?
+    @State private var confirming = false
+    @State private var busy = false
+    @State private var error = ""
+    private static let could = [
+        "owner": "See, change and share everything", "editor": "See and change everything",
+        "viewer": "See everything, change nothing",
+    ]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Text("Someone wants to share this vault with you.").foregroundStyle(Color.bbSoft).listRowBackground(Color.clear)
+                Section {
+                    fact("From this sharing ID", offer.from, mono: true)
+                    fact("You will be able to", Self.could[offer.role] ?? offer.role)
+                    fact("In it now", "\(offer.items == 1 ? "1 item" : "\(offer.items) items"), \(offer.people == 1 ? "1 other person" : "\(offer.people) other people")")
+                    if let number {
+                        SafetyNumberView(found: number)
+                    } else {
+                        Button("Check it's really them") { run { number = try await Api.compareSafetyNumber(offer.from) } }
+                    }
+                } footer: {
+                    Text("Accept only if you were expecting it. They chose the name, and everyone in the vault sees what you save there.")
+                }
+                .listRowBackground(Color.bbPanel)
+                ErrorText(text: error).listRowBackground(Color.clear)
+            }
+            .bbScreen()
+            .navigationTitle(offer.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            }
+            .safeAreaBar(edge: .bottom) {
+                VStack(spacing: 10) {
+                    MainButton(title: "Accept", busy: busy, enabled: true, action: accept)
+                    Button("Decline", role: .destructive) { confirming = true }.disabled(busy)
+                        .frame(minHeight: 44)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+            }
+            .confirmationDialog("Decline “\(offer.name)”?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Decline", role: .destructive, action: decline)
+            } message: { Text("You leave the vault. They'd have to share it again.") }
+        }
+    }
+
+    private func fact(_ label: String, _ value: String, mono: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.footnote).foregroundStyle(Color.bbMuted)
+            Text(value).font(mono ? .callout.monospaced() : .body)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func accept() {
+        run {
+            store.vaults = try await Api.acceptOffer(offer.vault)
+            store.offers.removeAll { $0.id == offer.id }
+            store.choose(offer.vault)
+            store.notify("“\(offer.name)” is in your vaults now.")
+            dismiss()
+        }
+    }
+
+    private func decline() {
+        run {
+            try await Api.declineOffer(offer.vault)
+            store.offers.removeAll { $0.id == offer.id }
+            store.notify("Declined. You're not in that vault.")
+            dismiss()
+        }
+    }
+
+    private func run(_ task: @escaping () async throws -> Void) {
+        guard !busy else { return }
         busy = true
         error = ""
         Task {

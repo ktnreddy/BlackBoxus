@@ -20,7 +20,7 @@ use crate::items::{self, ItemInput, ItemSummary, ItemView};
 use crate::state::{AppState, AppStatus, now_ms};
 use crate::storage::AccountRecord;
 use crate::strength::{self, Rating};
-use crate::vaults::{Keep, LookedUp, MemberView, PendingView, VaultSummary};
+use crate::vaults::{Keep, LookedUp, MemberView, OfferView, PendingView, VaultSummary};
 
 /// The Emergency Kit, shown once after sign-up.
 #[derive(Debug, Serialize)]
@@ -352,6 +352,8 @@ pub struct Synced {
     pub conflicts: usize,
     /// Vaults that couldn't be checked, so are missing or out of date here.
     pub unchecked: usize,
+    /// Vaults others share with this account, not accepted yet.
+    pub offers: Vec<OfferView>,
 }
 
 /// The vaults as this device has them, straight away and without the
@@ -371,6 +373,7 @@ pub fn local_vaults(state: &AppState) -> Result<Synced, AppError> {
             waiting: pending.waiting,
             conflicts: pending.conflicts.len(),
             unchecked: s.vaults.unchecked(),
+            offers: s.vaults.offers(),
         })
     })
 }
@@ -1630,6 +1633,24 @@ pub fn remove_member(
     })
 }
 
+/// Accepts a vault someone shares with this account, and returns the
+/// vaults with it.
+pub fn accept_offer(state: &AppState, vault: String) -> Result<Vec<VaultSummary>, AppError> {
+    let id = vault_id(&vault)?;
+    state.require_online()?;
+    state.with_session(|s| {
+        s.vaults.accept_offer(&state.transport, &s.unlocked, id)?;
+        Ok(s.vaults.summaries(&s.unlocked))
+    })
+}
+
+/// Declines a vault someone shares with this account.
+pub fn decline_offer(state: &AppState, vault: String) -> Result<(), AppError> {
+    let id = vault_id(&vault)?;
+    state.require_online()?;
+    state.with_session(|s| s.vaults.decline_offer(&state.transport, &s.unlocked, id))
+}
+
 /// Leaves a vault shared with this account.
 pub fn leave_vault(state: &AppState, vault: String) -> Result<(), AppError> {
     let id = vault_id(&vault)?;
@@ -2718,6 +2739,7 @@ pub fn sync_vaults(host: &impl Host) -> Result<Synced, AppError> {
             waiting: pending.waiting,
             conflicts: pending.conflicts.len(),
             unchecked: s.vaults.unchecked(),
+            offers: s.vaults.offers(),
         })
     })
 }
@@ -2822,6 +2844,7 @@ pub fn delete_account(state: &AppState, password: Zeroizing<String>) -> Result<u
         &password,
         &account_id_of(&record)?,
     )?;
+    state.with_session(|s| s.vaults.leave_all_unaccepted(&state.transport, &s.unlocked))?;
     for (id, _, _) in shared {
         state.with_session(|s| s.vaults.leave(&state.transport, &s.unlocked, id))?;
     }

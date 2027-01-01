@@ -183,6 +183,8 @@ pub fn run() -> Result<(), StartError> {
             commands::sign_out,
             commands::change_member_role,
             commands::remove_member,
+            commands::accept_offer,
+            commands::decline_offer,
             commands::leave_vault,
             commands::delete_vault,
             commands::email_available,

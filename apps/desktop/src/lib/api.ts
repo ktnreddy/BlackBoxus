@@ -267,6 +267,21 @@ export interface Synced {
   conflicts: number;
   /** Vaults that couldn't be checked, so are missing or out of date here. */
   unchecked: number;
+  /** Vaults others share with this account, not accepted yet. */
+  offers: VaultOffer[];
+}
+
+/** A vault someone shares with this account, to accept or decline. */
+export interface VaultOffer {
+  vault: string;
+  /** The name they gave it. */
+  name: string;
+  /** The sharing ID of who shared it. */
+  from: string;
+  role: "owner" | "editor" | "viewer";
+  items: number;
+  /** How many others are in it. */
+  people: number;
 }
 
 /** Syncs with the server. The app stays usable meanwhile. */
@@ -571,6 +586,16 @@ export function emailAvailable(email: string): Promise<boolean> {
 /** Deletes a vault for good, after the master password; the vaults left. */
 export function deleteVault(vault: string, password: string): Promise<VaultSummary[]> {
   return invoke<VaultSummary[]>("delete_vault", { vault, password });
+}
+
+/** Accepts a vault someone shares with this account; the vaults with it. */
+export function acceptOffer(vault: string): Promise<VaultSummary[]> {
+  return invoke<VaultSummary[]>("accept_offer", { vault });
+}
+
+/** Declines a vault someone shares with this account. */
+export function declineOffer(vault: string): Promise<void> {
+  return invoke<void>("decline_offer", { vault });
 }
 
 export function leaveVault(vault: string): Promise<void> {

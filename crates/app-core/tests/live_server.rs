@@ -185,8 +185,33 @@ fn sharing_a_vault_after_checking_the_safety_number() -> Result<(), AppError> {
         Some(AppError::AlreadyMember)
     );
 
-    // Bob's next sync accepts the share and shows the vault, read-only.
+    // Bob's next sync only offers it: it's in no list, and he can't be made
+    // to save anything there.
     b.sync(&transport, &bob)?;
+    assert_eq!(b.summaries(&bob).len(), 1);
+    assert!(b.item(&id, &item_id).is_err());
+    let offers = b.offers();
+    assert_eq!(offers.len(), 1);
+    assert_eq!(
+        (
+            offers[0].name.as_str(),
+            offers[0].role,
+            offers[0].items,
+            offers[0].people
+        ),
+        ("Personal", "viewer", 1, 1)
+    );
+    assert_eq!(
+        offers[0].from,
+        app_core::sharing_id::encode(alice.session.account_id())
+    );
+    // Still offered after another sync; accepting shows it, read-only.
+    b.sync(&transport, &bob)?;
+    assert_eq!(b.offers().len(), 1);
+    b.accept_offer(&transport, &bob, id)?;
+    assert!(b.offers().is_empty());
+    b.sync(&transport, &bob)?;
+    assert!(b.offers().is_empty());
     let shared = b.summaries(&bob);
     assert_eq!(shared.len(), 2);
     assert!(
@@ -401,6 +426,11 @@ fn removing_and_leaving_replace_the_key() -> Result<(), AppError> {
         alice.1.share(&transport, &alice.0, id, who, Role::Editor)?;
     }
 
+    for person in rest.iter_mut() {
+        person.1.sync(&transport, &person.0)?;
+        person.1.accept_offer(&transport, &person.0, id)?;
+    }
+
     // Removing Bob replaces the key and re-encrypts the item.
     alice.1.remove_member(&transport, &alice.0, id, &bob_id)?;
     assert_eq!(alice.1.members(&id, &alice.0)?.len(), 2);
@@ -416,7 +446,9 @@ fn removing_and_leaving_replace_the_key() -> Result<(), AppError> {
             .all(|v| v.id != wire::b64(id.as_bytes()))
     );
     let carol = rest.get_mut(1).ok_or(AppError::Internal)?;
+    // Carol accepted it before, so its new key comes without asking.
     carol.1.sync(&transport, &carol.0)?;
+    assert!(carol.1.offers().is_empty());
     assert_eq!(carol.1.item(&id, &alice.1.items(&id)?[0].0)?, item);
 
     // Carol leaves; Alice's next sync replaces the key again by itself.
@@ -1316,6 +1348,9 @@ fn deleting_an_account_waits_and_signing_in_cancels() -> Result<(), AppError> {
     // Neither can ask while they share a vault: Alice owns it, Bob is in it.
     assert!(refused(delete(&alice)));
     assert!(refused(delete(&bob)));
+    // Not accepted yet, so nothing Bob is told about.
+    assert!(b.shared_vaults(&bob).is_empty());
+    b.accept_offer(&transport, &bob, alice_vault)?;
     assert_eq!(b.shared_vaults(&bob).len(), 1);
     assert!(!b.shared_vaults(&bob)[0].2, "Bob isn't its only owner");
     assert!(a.shared_vaults(&alice)[0].2, "Alice is");
@@ -2808,6 +2843,7 @@ fn other_peoples_vaults_and_cut_connections() -> Result<(), AppError> {
     a.look_up(&transport, &alice, id, &bob_id)?;
     a.share(&transport, &alice, id, &bob_id, Role::Owner)?;
     b.sync(&transport, &bob)?;
+    b.accept_offer(&transport, &bob, id)?;
     let listed = b.summaries(&bob);
     assert_eq!(listed.len(), 2);
     assert!(listed[0].mine && listed[0].owner && listed[0].name == "Personal");
@@ -2832,6 +2868,98 @@ fn other_peoples_vaults_and_cut_connections() -> Result<(), AppError> {
     b.put(&transport, &bob, id, None, &item)?;
     assert_eq!(b.items(&id)?.len(), 2);
     assert_eq!(b.unchecked(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a running server and BLACKBOXUS_LOG_KEY"]
+fn a_vault_not_accepted_can_be_declined() -> Result<(), AppError> {
+    use app_core::vaults::{VaultFiles, Vaults, log_key};
+    use vault_core::log::Role;
+    use vault_core::{Field, FieldKind, Item, ItemType, VaultId};
+
+    let transport = Https::new();
+    let server = ServerIdentity::new(ORIGIN)?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("blackboxus-offers-{nonce}"));
+    let person = |name: &str| -> Result<_, AppError> {
+        let email = format!("{name}-{nonce}@example.com");
+        let (unlocked, _, _, _) = create_account(&transport, &server, &email, PASSWORD)?;
+        let mut vaults = Vaults::new(VaultFiles::new(dir.join(name)), log_key()?);
+        vaults.sync(&transport, &unlocked)?;
+        Ok((unlocked, vaults))
+    };
+    let (alice, mut a) = person("alice")?;
+    let (bob, mut b) = person("bob")?;
+    let (carol, mut c) = person("carol")?;
+    let id = VaultId::from_bytes(wire::unb64_array(&a.summaries(&alice)[0].id).unwrap_or_default());
+    // A name made to hide the words around it is cleaned.
+    a.create(&transport, &alice, "Spare")?;
+    a.rename(&transport, &alice, id, "Bank \u{202e}knab")?;
+    let bob_id = app_core::sharing_id::encode(bob.session.account_id());
+    let carol_id = app_core::sharing_id::encode(carol.session.account_id());
+    let share = |a: &mut Vaults, who: &str, role| -> Result<(), AppError> {
+        a.look_up(&transport, &alice, id, who)?;
+        a.share(&transport, &alice, id, who, role)
+    };
+
+    // Declining leaves the vault; it isn't offered again until it is shared
+    // again.
+    share(&mut a, &bob_id, Role::Owner)?;
+    b.sync(&transport, &bob)?;
+    assert_eq!(b.offers()[0].name, "Bank knab");
+    b.decline_offer(&transport, &bob, id)?;
+    b.sync(&transport, &bob)?;
+    assert!(b.offers().is_empty());
+    assert_eq!(b.summaries(&bob).len(), 1);
+    a.sync(&transport, &alice)?;
+    assert_eq!(a.members(&id, &alice)?.len(), 1);
+
+    // Shared again, and the key replaced while Bob hasn't answered.
+    share(&mut a, &bob_id, Role::Owner)?;
+    share(&mut a, &carol_id, Role::Viewer)?;
+    a.remove_member(&transport, &alice, id, &carol_id)?;
+    b.sync(&transport, &bob)?;
+    assert_eq!(b.offers().len(), 1);
+    b.accept_offer(&transport, &bob, id)?;
+    let item = Item {
+        item_type: ItemType::Login,
+        created_ms: 1,
+        modified_ms: 1,
+        fields: vec![Field::new(FieldKind::Title, "Heating")],
+    };
+    b.put(&transport, &bob, id, None, &item)?;
+    // On another device of his it is there without asking again.
+    let mut b2 = Vaults::new(VaultFiles::new(dir.join("bob2")), log_key()?);
+    b2.sync(&transport, &bob)?;
+    assert!(b2.offers().is_empty());
+    assert_eq!(b2.items(&id)?.len(), 1);
+    // Left, then shared once more: he is asked again.
+    b.leave(&transport, &bob, id)?;
+    a.sync(&transport, &alice)?;
+    share(&mut a, &bob_id, Role::Viewer)?;
+    b2.sync(&transport, &bob)?;
+    assert_eq!(b2.offers().len(), 1);
+    assert_eq!(b2.summaries(&bob).len(), 1);
+    b2.decline_offer(&transport, &bob, id)?;
+
+    // Carol is made an owner, and Alice leaves: left as the only owner of a
+    // vault she never accepted, Carol can still decline it, and Bob gets it.
+    a.sync(&transport, &alice)?;
+    share(&mut a, &bob_id, Role::Viewer)?;
+    share(&mut a, &carol_id, Role::Owner)?;
+    a.leave(&transport, &alice, id)?;
+    c.sync(&transport, &carol)?;
+    assert_eq!(c.offers()[0].people, 1);
+    c.leave_all_unaccepted(&transport, &carol)?;
+    c.sync(&transport, &carol)?;
+    assert!(c.offers().is_empty());
+    b.sync(&transport, &bob)?;
+    assert_eq!(b.offers()[0].role, "owner");
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

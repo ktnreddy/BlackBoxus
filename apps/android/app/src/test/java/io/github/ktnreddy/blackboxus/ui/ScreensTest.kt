@@ -18,6 +18,7 @@ import io.github.ktnreddy.blackboxus.core.ItemView
 import io.github.ktnreddy.blackboxus.core.KitView
 import io.github.ktnreddy.blackboxus.core.Synced
 import io.github.ktnreddy.blackboxus.core.TotpCode
+import io.github.ktnreddy.blackboxus.core.VaultOffer
 import io.github.ktnreddy.blackboxus.core.VaultSummary
 import io.github.ktnreddy.blackboxus.core.DeviceView
 import io.github.ktnreddy.blackboxus.core.CardDue
@@ -108,6 +109,16 @@ class ScreensTest {
         )
         val status = locked.copy(locked = false)
         shot("09-vaults") { Main(status, { _, _ -> }, preview = synced, previewItems = items) }
+        shot("11-vault-offered") {
+            Main(
+                status, { _, _ -> },
+                preview = synced.copy(
+                    offline = false, waiting = 0,
+                    offers = listOf(VaultOffer("v9", "Home and bills", "4T7K2M-9QXWE-31RVB-HZ5ND-08CJA", "editor", 12, 2)),
+                ),
+                previewItems = items,
+            )
+        }
         shot("10-vaults-online") {
             Main(status, { _, _ -> }, preview = synced.copy(offline = false, waiting = 0), previewItems = items)
         }

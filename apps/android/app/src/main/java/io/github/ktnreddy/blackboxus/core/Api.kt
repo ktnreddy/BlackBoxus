@@ -376,6 +376,22 @@ data class Synced(
     val conflicts: Int = 0,
     /** Vaults that couldn't be checked, so are missing or out of date here. */
     val unchecked: Int = 0,
+    /** Vaults others share with this account, not accepted yet. */
+    val offers: List<VaultOffer> = emptyList(),
+)
+
+/** A vault someone shares with this account, to accept or decline. */
+@Serializable
+data class VaultOffer(
+    val vault: String,
+    /** The name they gave it. */
+    val name: String,
+    /** The sharing ID of who shared it. */
+    val from: String,
+    val role: String,
+    val items: Int = 0,
+    /** How many others are in it. */
+    val people: Int = 1,
 )
 
 @Serializable
@@ -695,6 +711,11 @@ object Api {
         request("change_member_role", args("vault" to vault, "sharing_id" to sharingId, "role" to role))
     suspend fun removeMember(vault: String, sharingId: String): List<MemberView> =
         request("remove_member", args("vault" to vault, "sharing_id" to sharingId))
+    /** Accepts a vault someone shares; the vaults with it. */
+    suspend fun acceptOffer(vault: String): List<VaultSummary> = request("accept_offer", args("vault" to vault))
+
+    suspend fun declineOffer(vault: String) = perform("decline_offer", args("vault" to vault))
+
     suspend fun leaveVault(vault: String) = perform("leave_vault", args("vault" to vault))
 
     /** Whether an account can be made with [email] (sign-up, step 1). */
