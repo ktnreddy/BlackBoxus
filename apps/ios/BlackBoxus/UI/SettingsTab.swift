@@ -112,6 +112,16 @@ struct SettingsTab: View {
                     area(.about, "info", "About", "Feedback, privacy")
                 }
                 Section {
+                    LabeledContent {
+                        AccountsMenu(title: status.accounts.count > 1 ? "Switch" : "Add another", accounts: status.accounts) { store.notify($0) }
+                    } label: {
+                        Text("Accounts")
+                        Text(status.account?.email ?? "")
+                    }
+                } footer: {
+                    Text("Up to 5 on this \(Device.name). Switching locks the one in use, and AutoFill fills only from it.")
+                }
+                Section {
                     Button(role: .destructive) { confirmSignOut = true } label: {
                         Label { Text("Sign out of this \(Device.name)").foregroundStyle(Color.bbError) } icon: {
                             Image("logout").foregroundStyle(Color.bbError)

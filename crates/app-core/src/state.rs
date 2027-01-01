@@ -42,6 +42,17 @@ pub struct AccountView {
     pub email: String,
 }
 
+/// One of the accounts on this device, to switch to.
+#[derive(Debug, Clone, Serialize)]
+pub struct AccountChoice {
+    /// The account's ID, base64url.
+    pub id: String,
+    /// Its email address.
+    pub email: String,
+    /// Whether it is the one in use.
+    pub active: bool,
+}
+
 /// What the window is told about the app.
 #[derive(Debug, Clone, Serialize)]
 pub struct AppStatus {
@@ -51,6 +62,9 @@ pub struct AppStatus {
     pub server: &'static str,
     /// The account on this computer, if one has been set up.
     pub account: Option<AccountView>,
+    /// Every account on this device. While another is being added, none is
+    /// in use.
+    pub accounts: Vec<AccountChoice>,
     /// Whether the vaults are locked.
     pub locked: bool,
     /// Whether the vaults are shown read-only from this computer's copy.
@@ -68,6 +82,8 @@ pub struct AppStatus {
 #[derive(Default)]
 struct Inner {
     account: Option<AccountRecord>,
+    /// Every account on this device: ID and email address.
+    accounts: Vec<(String, String)>,
     /// The session while unlocked.
     session: Option<Session>,
     /// The vaults are shown from this computer's copy because the server
@@ -151,6 +167,7 @@ impl AppState {
         Self {
             inner: Mutex::new(Inner {
                 account,
+                accounts: known_accounts(&storage),
                 session: None,
                 offline: false,
                 limited_until: None,
@@ -222,6 +239,15 @@ impl AppState {
             account: inner.account.as_ref().map(|a| AccountView {
                 email: a.email.clone(),
             }),
+            accounts: inner
+                .accounts
+                .iter()
+                .map(|(id, email)| AccountChoice {
+                    id: id.clone(),
+                    email: email.clone(),
+                    active: inner.account.as_ref().is_some_and(|a| a.account_id == *id),
+                })
+                .collect(),
             locked: inner.session.is_none(),
             offline: inner.offline,
             hello: self.device.status(account_id.as_ref(), now_ms()),
@@ -257,8 +283,10 @@ impl AppState {
     /// Returns [`AppError::NotConfigured`] if this build has no log key.
     pub fn set_account(&self, account: AccountRecord, unlocked: Unlocked) -> Result<(), AppError> {
         let session = self.session_for(unlocked)?;
+        let accounts = known_accounts(&self.storage);
         let mut inner = self.inner();
         inner.account = Some(account);
+        inner.accounts = accounts;
         inner.session = Some(session);
         Ok(())
     }
@@ -274,9 +302,11 @@ impl AppState {
         account: AccountRecord,
         unlocked: Unlocked,
     ) -> Result<(), AppError> {
+        let accounts = known_accounts(&self.storage);
         let mut inner = self.inner();
         let session = inner.session.as_mut().ok_or(AppError::Locked)?;
         session.unlocked = Arc::new(unlocked);
+        inner.accounts = accounts;
         inner.account = Some(account);
         Ok(())
     }
@@ -383,12 +413,66 @@ impl AppState {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Forgets the account after it was removed from this computer.
+    /// After the account was removed from this device: another one on it is
+    /// used next, locked, or none.
     pub fn forget_account(&self) {
+        let next = self
+            .storage
+            .accounts()
+            .first()
+            .and_then(|(_, r)| self.storage.switch_to(&r.account_id).ok());
+        self.use_account(next);
+    }
+
+    /// Locks, and uses another account on this device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NoAccount`] if it isn't on this device.
+    pub fn switch_account(&self, account_id: &str) -> Result<(), AppError> {
+        self.lock();
+        let record = self.storage.switch_to(account_id)?;
+        self.use_account(Some(record));
+        Ok(())
+    }
+
+    /// Locks, and makes room for another account to be signed in to or
+    /// made. [`Self::switch_account`] goes back.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::TooManyAccounts`].
+    pub fn add_account(&self) -> Result<(), AppError> {
+        self.lock();
+        self.storage.new_slot()?;
+        self.use_account(None);
+        Ok(())
+    }
+
+    /// Nothing of the account used before may reach the next one.
+    fn use_account(&self, account: Option<AccountRecord>) {
+        if let Ok(mut slot) = self.pending_code.lock()
+            && let Some(waiting) = slot.take()
+        {
+            waiting.abandon(&self.transport);
+        }
+        for clear in [
+            self.two_step_secret.lock().map(|mut s| *s = None).is_ok(),
+            self.enrolling.lock().map(|mut s| *s = None).is_ok(),
+            self.recent_fill.lock().map(|mut s| *s = None).is_ok(),
+        ] {
+            debug_assert!(clear);
+        }
+        if let Ok(id) = self.storage.device_id() {
+            self.transport.set_device(id);
+        }
+        let accounts = known_accounts(&self.storage);
         let session = {
             let mut inner = self.inner();
             inner.offline = false;
-            inner.account = None;
+            inner.limited_until = None;
+            inner.account = account;
+            inner.accounts = accounts;
             inner.session.take()
         };
         drop(session);
@@ -420,6 +504,14 @@ impl AppState {
     pub fn remove_emergency_copies(&self) {
         let _ = std::fs::remove_dir_all(self.emergency_dir());
     }
+}
+
+fn known_accounts(storage: &Storage) -> Vec<(String, String)> {
+    storage
+        .accounts()
+        .into_iter()
+        .map(|(_, r)| (r.account_id, r.email))
+        .collect()
 }
 
 /// The time, Unix milliseconds.

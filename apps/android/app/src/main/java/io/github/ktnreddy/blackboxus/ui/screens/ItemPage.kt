@@ -253,16 +253,47 @@ fun ItemPage(
             return
         }
         scope.launch {
-            runCatching { Api.revealOldPassword(vault, itemId, index) }
+            runCatching { Api.revealOldValue(vault, itemId, index) }
                 .onSuccess { oldShown[index] = it }
                 .onFailure { onNotice(errorMessage(it)) }
         }
     }
     fun copyOld(index: Int) {
         scope.launch {
-            runCatching { Api.copyOldPassword(vault, itemId, index) }
-                .onSuccess { onNotice("Old password copied. It clears in 30 seconds.") }
+            runCatching { Api.copyOldValue(vault, itemId, index) }
+                .onSuccess { onNotice("Copied · clears in 30 s") }
                 .onFailure { onNotice(errorMessage(it)) }
+        }
+    }
+    fun putBack(index: Int) {
+        if (preview != null) return
+        scope.launch {
+            try {
+                Api.restoreOldValue(vault, itemId, index)
+                // Shown values are kept by their place, which moves.
+                oldShown.clear()
+                revealed.clear()
+                item = Api.getItem(vault, itemId)
+                onChanged()
+                onNotice("Put back. What it replaced is in the history.")
+            } catch (e: Exception) {
+                onNotice(errorMessage(e))
+            }
+        }
+    }
+    var clearingHistory by remember { mutableStateOf(false) }
+    fun clearHistory() {
+        clearingHistory = false
+        if (preview != null) return
+        scope.launch {
+            try {
+                Api.markItem(vault, itemId, "clear_history")
+                oldShown.clear()
+                item = Api.getItem(vault, itemId)
+                onNotice("History cleared")
+            } catch (e: Exception) {
+                onNotice(errorMessage(e))
+            }
         }
     }
     var removingKey by remember { mutableStateOf(false) }
@@ -490,16 +521,32 @@ fun ItemPage(
                             FieldRow(f, revealed[i], { toggle(i) }, { copy(f, i) })
                         }
                     }
-                    if (it.password_history.isNotEmpty()) BoxCard {
-                        val count = it.password_history.size
-                        BoxHead(AppIcon.History, "Password history", Modifier.clickable(role = Role.Button) { historyOpen = !historyOpen }) {
-                            Text("$count old ${if (count == 1) "password" else "passwords"}", style = Type.label)
+                    if (it.history.isNotEmpty()) BoxCard {
+                        val count = it.history.size
+                        val mayChange = writable && it.trashed_ms == null
+                        BoxHead(AppIcon.History, "History", Modifier.clickable(role = Role.Button) { historyOpen = !historyOpen }) {
+                            Text("$count earlier ${if (count == 1) "value" else "values"}", style = Type.label)
                         }
                         if (historyOpen) {
-                            it.password_history.forEachIndexed { n, at ->
+                            it.history.forEachIndexed { n, old ->
                                 Hair()
-                                val f = FieldView("password", "Used until ${day(at)}", concealed = true)
-                                FieldRow(f, oldShown[n], { toggleOld(n) }, { copyOld(n) }, copyLabel = "Copy old password")
+                                val name = old.label.ifEmpty { if (old.kind == "title") "Name" else FIELD_LABELS[old.kind] ?: "Field" }
+                                val f = FieldView(old.kind, "$name · until ${day(old.at_ms)}", old.value, old.concealed)
+                                FieldRow(f, oldShown[n], { toggleOld(n) }, { copyOld(n) }, copyLabel = "Copy earlier $name")
+                                if (mayChange) {
+                                    Box(Modifier.padding(start = 12.dp, bottom = 12.dp)) { Pill("Put back", color = Palette.accentSoft) { putBack(n) } }
+                                }
+                            }
+                            if (mayChange) {
+                                Hair()
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (clearingHistory) {
+                                        SmallButton("Clear for good", ::clearHistory, kind = ButtonKind.Primary)
+                                        SmallButton("Keep it", { clearingHistory = false }, kind = ButtonKind.Ghost)
+                                    } else {
+                                        Pill("Clear history", color = Palette.muted) { clearingHistory = true }
+                                    }
+                                }
                             }
                         }
                     }

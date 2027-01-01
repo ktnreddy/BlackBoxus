@@ -21,6 +21,7 @@ use server_core::recovery::{
     GrantState, NewPassword, RecoveryRecord, StoredGrant, accept_emergency, accept_recovery_key,
     change_password, recovery_finish, recovery_start,
 };
+use server_core::security_key;
 use server_core::transparency::KtLog;
 use server_core::vaults::{
     ItemWrite, MAX_ITEMS_PAGE, MAX_LOG_PAGE, VaultRules, accept_append, accept_owner_key,
@@ -323,6 +324,10 @@ async fn handle(req: &mut Request, env: &Env, now: u64) -> Answer {
         Route::TwoStepOn => two_step_on(req, &db, api, now).await,
         Route::TwoStepOff => two_step_off(req, &db, api, now).await,
         Route::TwoStepBackup => two_step_backup(req, &db, api, now).await,
+        Route::KeyAsk => key_ask(req, &db, api, now).await,
+        Route::KeyStart => key_start(req, &db, api, now).await,
+        Route::KeyAdd => key_add(req, &db, api, now).await,
+        Route::KeyRemove(id) => key_remove(req, &db, api, id, now).await,
         Route::SignInHistory => sign_in_history(req, &db, api, now).await,
         Route::OwnLeaves => own_leaves(req, &db, api, now).await,
         Route::EmergencyPut => {
@@ -705,21 +710,27 @@ async fn two_step_code(req: &mut Request, db: &D1Database, api: &Api, now: u64) 
         .map(unb64_array::<{ server_core::two_step::SECRET_LEN }>)
         .transpose()?;
     let mut backup_used = false;
-    let accepted = if server_core::two_step::is_backup_code(&r.code) {
+    let code = Zeroizing::new(r.code.unwrap_or_default());
+    let accepted = if secret.is_none() {
+        // Two-step login was turned off meanwhile.
+        true
+    } else if let Some(answer) = &r.key {
+        key_answered(db, &account, &token, answer, now).await?
+    } else if server_core::two_step::is_backup_code(&code) {
         // Deleted as it's used, so it works once.
         let used: Option<CountOnly> = first(
             db,
             "DELETE FROM two_step_backup WHERE account_id = ?1 AND code_hash = ?2 RETURNING 1 AS n",
             &[
                 text(&account),
-                text(&server_core::two_step::backup_hash(&r.code)),
+                text(&server_core::two_step::backup_hash(&code)),
             ],
         )
         .await?;
         backup_used = used.is_some();
         backup_used
     } else if let Some(secret) = secret {
-        match server_core::two_step::check_code(&secret, &r.code, now / 1000, state.two_step_last) {
+        match server_core::two_step::check_code(&secret, &code, now / 1000, state.two_step_last) {
             Some(step) => {
                 exec(
                     db,
@@ -732,8 +743,7 @@ async fn two_step_code(req: &mut Request, db: &D1Database, api: &Api, now: u64) 
             None => false,
         }
     } else {
-        // Two-step login was turned off meanwhile.
-        true
+        false
     };
     if !accepted {
         log_sign_in(db, &account, &row.device, 3, now).await;
@@ -789,7 +799,226 @@ async fn two_step_status(req: &Request, db: &D1Database, api: &Api, now: u64) ->
     json(&wire::TwoStepStatusResponse {
         enabled: state.two_step.is_some(),
         backup_codes_left: backup_left(db, &account).await?,
+        keys: security_keys(db, &account)
+            .await?
+            .into_iter()
+            .map(|k| wire::SecurityKeyJson {
+                id: k.key_id,
+                added_ms: k.added_ms,
+            })
+            .collect(),
     })
+}
+
+#[derive(Deserialize)]
+struct KeyRow {
+    key_id: String,
+    public_key: String,
+    uses: u32,
+    added_ms: u64,
+}
+
+/// The account's security keys, oldest first.
+async fn security_keys(db: &D1Database, account: &str) -> Result<Vec<KeyRow>, ApiError> {
+    all(
+        db,
+        "SELECT key_id, public_key, uses, added_ms FROM security_keys WHERE account_id = ?1 \
+         ORDER BY added_ms, key_id",
+        &[text(account)],
+    )
+    .await
+}
+
+/// Makes a challenge for a security key: for the sign-in `token`, or for
+/// adding a key (`""`). It replaces any the same one was waiting on.
+async fn new_challenge(
+    db: &D1Database,
+    account: &str,
+    token: &str,
+    now: u64,
+) -> Result<String, ApiError> {
+    let mut bytes = [0_u8; 32];
+    getrandom_04::fill(&mut bytes).map_err(|_| ApiError::Storage)?;
+    let challenge = b64(&bytes);
+    db.batch(vec![
+        stmt(
+            db,
+            "DELETE FROM key_challenges WHERE account_id = ?1 AND (token_hash = ?2 OR at_ms < ?3)",
+            &[
+                text(account),
+                text(token),
+                num(now.saturating_sub(security_key::CHALLENGE_MS)),
+            ],
+        )?,
+        stmt(
+            db,
+            "INSERT INTO key_challenges (challenge, account_id, token_hash, at_ms) \
+             VALUES (?1, ?2, ?3, ?4)",
+            &[text(&challenge), text(account), text(token), num(now)],
+        )?,
+    ])
+    .await
+    .map_err(storage)?;
+    Ok(challenge)
+}
+
+/// Whether `client_data` answers a challenge made for this. The challenge
+/// is deleted as it's read, so each works once.
+async fn challenge_answered(
+    db: &D1Database,
+    account: &str,
+    token: &str,
+    client_data: &[u8],
+    kind: &str,
+    now: u64,
+) -> Result<bool, ApiError> {
+    let Some(challenge) = security_key::challenge_of(client_data, kind) else {
+        return Ok(false);
+    };
+    let found: Option<CountOnly> = first(
+        db,
+        "DELETE FROM key_challenges WHERE challenge = ?1 AND account_id = ?2 AND token_hash = ?3 \
+         AND at_ms > ?4 RETURNING 1 AS n",
+        &[
+            text(&challenge),
+            text(account),
+            text(token),
+            num(now.saturating_sub(security_key::CHALLENGE_MS)),
+        ],
+    )
+    .await?;
+    Ok(found.is_some())
+}
+
+/// `POST /v1/login/two-step/key`: a challenge for a sign-in that waits for
+/// its second step. No challenge when the account has no security key.
+async fn key_ask(req: &Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    let account = b64(session.account_id.as_bytes());
+    let keys: Vec<String> = security_keys(db, &account)
+        .await?
+        .into_iter()
+        .map(|k| k.key_id)
+        .collect();
+    let challenge = if keys.is_empty() {
+        String::new()
+    } else {
+        new_challenge(db, &account, &b64(&session.token_hash), now).await?
+    };
+    json(&wire::KeyChallengeResponse { challenge, keys })
+}
+
+/// Checks a security key's answer for the sign-in `token`.
+async fn key_answered(
+    db: &D1Database,
+    account: &str,
+    token: &str,
+    answer: &wire::KeyAnswer,
+    now: u64,
+) -> Result<bool, ApiError> {
+    let client_data = http::unb64(&answer.client_data, 1024)?;
+    let auth_data = http::unb64(&answer.auth_data, 1024)?;
+    let signature = http::unb64(&answer.signature, 80)?;
+    if !challenge_answered(db, account, token, &client_data, "webauthn.get", now).await? {
+        return Ok(false);
+    }
+    let Some(key) = security_keys(db, account)
+        .await?
+        .into_iter()
+        .find(|k| k.key_id == answer.id)
+    else {
+        return Ok(false);
+    };
+    let public_key = unb64_array::<65>(&key.public_key)?;
+    let Some(uses) =
+        security_key::check(&public_key, key.uses, &client_data, &auth_data, &signature)
+    else {
+        return Ok(false);
+    };
+    exec(
+        db,
+        "UPDATE security_keys SET uses = ?3 WHERE account_id = ?1 AND key_id = ?2",
+        &[text(account), text(&key.key_id), num(u64::from(uses))],
+    )
+    .await?;
+    Ok(true)
+}
+
+/// `POST /v1/two-step/keys/start`: a challenge for adding a security key,
+/// with the keys already added, which must not be added again.
+async fn key_start(req: &Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    let account = b64(session.account_id.as_bytes());
+    // A key comes on top of the authenticator app and the backup codes,
+    // which still work where a key can't be used.
+    if two_step_row(db, &account).await?.two_step.is_none() {
+        return Err(ApiError::Core(CoreError::NotAllowed));
+    }
+    let keys: Vec<String> = security_keys(db, &account)
+        .await?
+        .into_iter()
+        .map(|k| k.key_id)
+        .collect();
+    if keys.len() >= security_key::MAX_KEYS as usize {
+        return Err(ApiError::Core(CoreError::NotAllowed));
+    }
+    let challenge = new_challenge(db, &account, "", now).await?;
+    json(&wire::KeyChallengeResponse { challenge, keys })
+}
+
+/// `POST /v1/two-step/keys`: adds a security key. Needs a fresh session.
+async fn key_add(req: &mut Request, db: &D1Database, api: &Api, now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_fresh_session(&session, now)?;
+    let r: wire::KeyAddRequest = body(req).await?;
+    let client_data = http::unb64(&r.client_data, 1024)?;
+    let auth_data = http::unb64(&r.auth_data, 2048)?;
+    let account = b64(session.account_id.as_bytes());
+    if !challenge_answered(db, &account, "", &client_data, "webauthn.create", now).await? {
+        return Err(ApiError::WrongCode);
+    }
+    let key = security_key::new_key(&auth_data).ok_or(ApiError::WrongCode)?;
+    // Counted as it's added, so adding several at once can't pass the limit.
+    let added: Option<CountOnly> = first(
+        db,
+        "INSERT INTO security_keys (account_id, key_id, public_key, uses, added_ms) \
+         SELECT ?1, ?2, ?3, ?4, ?5 \
+         WHERE (SELECT COUNT(*) FROM security_keys WHERE account_id = ?1) < ?6 \
+         AND EXISTS (SELECT 1 FROM accounts WHERE account_id = ?1 AND two_step IS NOT NULL) \
+         ON CONFLICT DO NOTHING RETURNING 1 AS n",
+        &[
+            text(&account),
+            text(&b64(&key.id)),
+            text(&b64(&key.public_key)),
+            num(u64::from(key.uses)),
+            num(now),
+            num(u64::from(security_key::MAX_KEYS)),
+        ],
+    )
+    .await?;
+    if added.is_none() {
+        return Err(ApiError::Core(CoreError::NotAllowed));
+    }
+    Ok("{}".into())
+}
+
+/// `DELETE /v1/two-step/keys/{hash}`: needs a fresh session.
+async fn key_remove(req: &Request, db: &D1Database, api: &Api, hash: [u8; 32], now: u64) -> Answer {
+    let session = authenticate(req, db, api, now).await?;
+    require_fresh_session(&session, now)?;
+    let account = b64(session.account_id.as_bytes());
+    for key in security_keys(db, &account).await? {
+        let id = http::unb64(&key.key_id, security_key::MAX_ID_LEN)?;
+        if <sha2::Sha256 as sha2::Digest>::digest(id).as_slice() == hash {
+            exec(
+                db,
+                "DELETE FROM security_keys WHERE account_id = ?1 AND key_id = ?2",
+                &[text(&account), text(&key.key_id)],
+            )
+            .await?;
+        }
+    }
+    Ok("{}".into())
 }
 
 /// New backup codes for the account, replacing any left.
@@ -866,6 +1095,16 @@ async fn two_step_off(req: &Request, db: &D1Database, api: &Api, now: u64) -> An
         stmt(
             db,
             "DELETE FROM two_step_backup WHERE account_id = ?1",
+            &[text(&account)],
+        )?,
+        stmt(
+            db,
+            "DELETE FROM security_keys WHERE account_id = ?1",
+            &[text(&account)],
+        )?,
+        stmt(
+            db,
+            "DELETE FROM key_challenges WHERE account_id = ?1",
             &[text(&account)],
         )?,
     ])
@@ -1257,6 +1496,16 @@ async fn recovery_finish_handler(req: &mut Request, db: &D1Database, ip: &str, n
         stmt(
             db,
             "DELETE FROM two_step_backup WHERE account_id = ?1",
+            core::slice::from_ref(&account_id),
+        )?,
+        stmt(
+            db,
+            "DELETE FROM security_keys WHERE account_id = ?1",
+            core::slice::from_ref(&account_id),
+        )?,
+        stmt(
+            db,
+            "DELETE FROM key_challenges WHERE account_id = ?1",
             core::slice::from_ref(&account_id),
         )?,
     ];
@@ -2541,6 +2790,16 @@ async fn account_delete(
         )?,
         stmt(
             db,
+            "DELETE FROM security_keys WHERE account_id = ?1",
+            core::slice::from_ref(&text(&me)),
+        )?,
+        stmt(
+            db,
+            "DELETE FROM key_challenges WHERE account_id = ?1",
+            core::slice::from_ref(&text(&me)),
+        )?,
+        stmt(
+            db,
             "DELETE FROM sign_in_log WHERE account_id = ?1",
             core::slice::from_ref(&text(&me)),
         )?,
@@ -2639,6 +2898,16 @@ async fn delete_due_accounts(db: &D1Database, now: u64) -> Result<(), ApiError> 
         stmt(
             db,
             &format!("DELETE FROM two_step_backup WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM security_keys WHERE account_id IN ({DUE})"),
+            &at,
+        )?,
+        stmt(
+            db,
+            &format!("DELETE FROM key_challenges WHERE account_id IN ({DUE})"),
             &at,
         )?,
         stmt(
@@ -3159,7 +3428,10 @@ async fn authenticate(
             .await;
             return Err(UNAUTHENTICATED);
         }
-        if path != "/v1/login/two-step" && path != "/v1/logout" {
+        if !matches!(
+            path.as_str(),
+            "/v1/login/two-step" | "/v1/login/two-step/key" | "/v1/logout"
+        ) {
             return Err(ApiError::TwoStepRequired);
         }
     }

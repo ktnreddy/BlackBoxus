@@ -80,12 +80,6 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "android": {
-      "minSdkVersion": 28
-    },
-    "iOS": {
-      "minimumSystemVersion": "16.0"
-    },
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-"

@@ -53,7 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-// The phone design's building blocks (apps/desktop/src/mobile/mobile.css),
+// The phone design's building blocks,
 // one composable per class. Sizes are the design's, in dp.
 
 private fun Modifier.press(

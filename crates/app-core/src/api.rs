@@ -84,6 +84,34 @@ pub fn account_id_of(record: &AccountRecord) -> Result<vault_core::AccountId, Ap
         .ok_or(AppError::Storage)
 }
 
+/// Checks the address isn't one of the other accounts on this device,
+/// before anything is asked of the server.
+fn not_here_yet(state: &AppState, identity: &ClientIdentity) -> Result<(), AppError> {
+    let here = state
+        .status()
+        .accounts
+        .iter()
+        .any(|a| !a.active && a.email == identity.as_str());
+    if here {
+        Err(AppError::AccountHere)
+    } else {
+        Ok(())
+    }
+}
+
+/// Locks and switches to another account on this device.
+pub fn switch_account(state: &AppState, id: String) -> Result<AppStatus, AppError> {
+    state.switch_account(&id)?;
+    Ok(state.status())
+}
+
+/// Locks and gets ready for another account to be signed in to or made.
+/// [`switch_account`] goes back.
+pub fn add_account(state: &AppState) -> Result<AppStatus, AppError> {
+    state.add_account()?;
+    Ok(state.status())
+}
+
 /// Creates an account, stores its Secret Key on this computer, signs in
 /// and returns the Emergency Kit.
 pub fn create_account(
@@ -95,6 +123,7 @@ pub fn create_account(
     if state.account().is_some() {
         return Err(AppError::AccountExists);
     }
+    not_here_yet(state, &ClientIdentity::new(&email)?)?;
     check_new_password(&email, &password, &confirm)?;
     let server = server()?;
     let (unlocked, offline, secret_key, kit) =
@@ -152,6 +181,7 @@ pub fn sign_in_with_code(
         return Err(AppError::EmptyPassword);
     }
     let identity = ClientIdentity::new(&email)?;
+    not_here_yet(state, &identity)?;
     let secret_key = SecretKey::parse(&secret_key)?;
     let (unlocked, offline) = signed_in(state, &email, &secret_key, &password, code)?;
     let record = AccountRecord::new(&identity, unlocked.session.account_id(), ORIGIN);
@@ -439,8 +469,8 @@ pub fn copy_field(
         .copy(value, state.storage.settings().clear_after())
 }
 
-/// An old password of a login (its history, newest first), shown.
-pub fn reveal_old_password(
+/// What a field held before (the item's history, newest first), shown.
+pub fn reveal_old_value(
     state: &AppState,
     vault: String,
     item: String,
@@ -450,24 +480,44 @@ pub fn reveal_old_password(
     let (id, item_id) = (vault_id(&vault)?, item_id(&item)?);
     state.read_session(|s| {
         let item = vaults_of(s, owner.as_deref())?.item(&id, &item_id)?;
-        let history = item.password_history();
-        let (_, value) = history.get(index).ok_or(AppError::NotFound)?;
-        Ok(Zeroizing::new((*value).to_owned()))
+        let old = item.history().into_iter().nth(index);
+        Ok(old.ok_or(AppError::NotFound)?.field.value)
     })
 }
 
-/// Copies an old password of a login, like [`copy_field`].
-pub fn copy_old_password(
+/// Copies what a field held before, like [`copy_field`].
+pub fn copy_old_value(
     state: &AppState,
     vault: String,
     item: String,
     index: usize,
     owner: Option<String>,
 ) -> Result<(), AppError> {
-    let value = reveal_old_password(state, vault, item, index, owner)?;
+    let value = reveal_old_value(state, vault, item, index, owner)?;
     state
         .clipboard
         .copy(value, state.storage.settings().clear_after())
+}
+
+/// Puts what a field held before back in it. What it holds now joins the
+/// history.
+pub fn restore_old_value(
+    state: &AppState,
+    vault: String,
+    item: String,
+    index: usize,
+) -> Result<(), AppError> {
+    let (id, item_id) = (vault_id(&vault)?, item_id(&item)?);
+    let offline = state.is_offline();
+    state.with_session(|s| {
+        let mut changed = s.vaults.item(&id, &item_id)?;
+        let now = now_ms();
+        if !changed.restore_old(index, now) {
+            return Err(AppError::NotFound);
+        }
+        changed.modified_ms = now;
+        store(state, s, offline, id, Some(item_id), &changed).map(|_| ())
+    })
 }
 
 /// Saves `item`, sending it now or, offline, keeping it until online.
@@ -737,11 +787,132 @@ pub fn mark_item(
             "archive" => changed.set_archived(Some(now)),
             "unarchive" => changed.set_archived(None),
             // The login and its password stay; only the passkey goes.
+            // Earlier values can hold secrets one wants gone.
+            "clear_history" => changed.clear_history(),
             "remove_passkey" => crate::items::remove_passkey(&mut changed)?,
             _ => return Err(AppError::InvalidSetting),
         }
         changed.modified_ms = now;
         store(state, s, offline, id, Some(item_id), &changed).map(|_| ())
+    })
+}
+
+/// The items named in `items`, each once.
+fn item_ids(items: &[String]) -> Result<Vec<vault_core::ItemId>, AppError> {
+    let mut ids = Vec::with_capacity(items.len());
+    for item in items {
+        let id = item_id(item)?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+/// [`mark_item`] for several items of a vault. Stops at the first that
+/// fails; the ones before it stay changed.
+pub fn mark_items(
+    state: &AppState,
+    vault: String,
+    items: Vec<String>,
+    action: String,
+) -> Result<(), AppError> {
+    item_ids(&items)?;
+    for item in items {
+        mark_item(state, vault.clone(), item, action.clone())?;
+    }
+    Ok(())
+}
+
+/// Adds a tag to several items of a vault, or takes it off them. Items
+/// that have it already (or don't) are left as they are.
+pub fn tag_items(
+    state: &AppState,
+    vault: String,
+    items: Vec<String>,
+    tag: String,
+    remove: bool,
+) -> Result<(), AppError> {
+    let id = vault_id(&vault)?;
+    let ids = item_ids(&items)?;
+    let tag = tag.trim().to_owned();
+    if tag.is_empty() || tag.len() > vault_core::MAX_TAG_BYTES {
+        return Err(AppError::InvalidItem);
+    }
+    let offline = state.is_offline();
+    state.with_session(|s| {
+        for item_id in ids {
+            let mut changed = s.vaults.item(&id, &item_id)?;
+            let mut tags: Vec<String> = changed.tags().iter().map(|t| (*t).to_owned()).collect();
+            let has = tags.iter().any(|t| t.to_lowercase() == tag.to_lowercase());
+            if has != remove {
+                continue;
+            }
+            if remove {
+                tags.retain(|t| t.to_lowercase() != tag.to_lowercase());
+            } else {
+                tags.push(tag.clone());
+            }
+            changed.set_tags(tags.iter().map(String::as_str));
+            changed.modified_ms = now_ms();
+            store(state, s, offline, id, Some(item_id), &changed)?;
+        }
+        Ok(())
+    })
+}
+
+/// What [`move_items`] did.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub struct Moved {
+    /// Items now in the other vault.
+    pub moved: usize,
+    /// Items left where they were because they have files attached, which
+    /// are encrypted for their vault.
+    pub with_files: usize,
+}
+
+/// Moves items to another vault. Each is written there first and only then
+/// deleted here, so one that fails halfway is in both, never in neither;
+/// for the same reason it needs a connection. Earlier values don't go
+/// along to a vault other people can read.
+pub fn move_items(
+    state: &AppState,
+    vault: String,
+    items: Vec<String>,
+    to: String,
+) -> Result<Moved, AppError> {
+    let (from, target) = (vault_id(&vault)?, vault_id(&to)?);
+    let ids = item_ids(&items)?;
+    if from == target {
+        return Err(AppError::InvalidSetting);
+    }
+    state.require_online()?;
+    state.with_session(|s| {
+        let vaults = s.vaults.summaries(&s.unlocked);
+        let writable = |id: &str| vaults.iter().find(|v| v.id == id).filter(|v| v.writable);
+        // Both, before anything is written: a copy that can't be taken out
+        // of the first vault isn't a move.
+        writable(&vault).ok_or(AppError::ReadOnly)?;
+        let shared = writable(&to).ok_or(AppError::ReadOnly)?.shared;
+        let mut done = Moved {
+            moved: 0,
+            with_files: 0,
+        };
+        for item_id in ids {
+            let mut item = s.vaults.item(&from, &item_id)?;
+            if !items::attachments(&item).is_empty() {
+                done.with_files = done.with_files.saturating_add(1);
+                continue;
+            }
+            if shared {
+                item.clear_history();
+            }
+            s.vaults
+                .put(&state.transport, &s.unlocked, target, None, &item)?;
+            erase(state, s, false, from, &item_id)?;
+            done.moved = done.moved.saturating_add(1);
+        }
+        Ok(done)
     })
 }
 
@@ -1623,6 +1794,7 @@ pub fn new_secret_key(state: &AppState, password: Zeroizing<String>) -> Result<K
 pub struct TwoStepView {
     enabled: bool,
     backup_codes_left: u32,
+    keys: Vec<wire::SecurityKeyJson>,
 }
 
 /// Whether two-step login is on.
@@ -1635,6 +1807,151 @@ pub fn two_step_status(state: &AppState) -> Result<TwoStepView, AppError> {
     Ok(TwoStepView {
         enabled: status.enabled,
         backup_codes_left: status.backup_codes_left,
+        keys: status.keys,
+    })
+}
+
+/// What a security key is asked (spec section 4.9), as Web Authentication
+/// describes. Every value but `rp_id` is base64url.
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct KeyAsk {
+    /// The name keys are bound to.
+    pub rp_id: String,
+    /// The client data the key signs, to send back with its answer.
+    pub client_data: String,
+    /// Its SHA-256, which is what the key is given.
+    pub client_data_hash: String,
+    /// The credential IDs on the account: the ones that may answer, or when
+    /// adding a key, the ones that must not be added again.
+    pub keys: Vec<String>,
+}
+
+/// The name security keys are bound to. It stays this whatever address the
+/// website moves to, or keys added before would stop working.
+const KEY_RP_ID: &str = "blackboxus.pages.dev";
+
+fn key_ask(kind: &str, challenge: &str, keys: Vec<String>) -> KeyAsk {
+    // The challenge is checked to be base64url, so nothing needs escaping.
+    let client_data = format!(
+        r#"{{"type":"{kind}","challenge":"{challenge}","origin":"https://{KEY_RP_ID}","crossOrigin":false}}"#
+    );
+    KeyAsk {
+        rp_id: KEY_RP_ID.into(),
+        client_data_hash: wire::b64(
+            <sha2::Sha256 as sha2::Digest>::digest(&client_data).as_slice(),
+        ),
+        client_data: wire::b64(client_data.as_bytes()),
+        keys,
+    }
+}
+
+/// What to ask a security key for the sign-in waiting for its second step;
+/// `None` when the account has no key. The key's answer
+/// ([`wire::KeyAnswer`] as JSON) is then given in place of the code.
+pub fn sign_in_key_ask(state: &AppState) -> Result<Option<KeyAsk>, AppError> {
+    let slot = state.pending_code.lock().map_err(|_| AppError::Internal)?;
+    let Some(pending) = slot.as_ref() else {
+        return Ok(None);
+    };
+    Ok(pending
+        .key_challenge(&state.transport)?
+        .map(|(challenge, keys)| key_ask("webauthn.get", &challenge, keys)))
+}
+
+/// What to ask a new security key, to add it with [`security_key_add`].
+/// Two-step login must be on already.
+pub fn security_key_start(state: &AppState) -> Result<KeyAsk, AppError> {
+    state.require_online()?;
+    let request = state.read_session(|s| {
+        Ok(client_core::two_step::key_start_request(
+            &s.unlocked.session,
+        ))
+    })?;
+    let answer = crate::http::Transport::send(&state.transport, &request)?;
+    let (challenge, keys) =
+        client_core::two_step::key_challenge(&answer)?.ok_or(AppError::Internal)?;
+    Ok(key_ask("webauthn.create", &challenge, keys))
+}
+
+/// Adds the security key that answered [`security_key_start`], after the
+/// master password.
+pub fn security_key_add(
+    state: &AppState,
+    password: Zeroizing<String>,
+    client_data: String,
+    auth_data: String,
+) -> Result<(), AppError> {
+    state.require_online()?;
+    let key = wire::KeyAddRequest {
+        client_data,
+        auth_data,
+    };
+    two_step_job(state, &password, |u| {
+        let request = client_core::two_step::key_add_request(&u.session, &key)?;
+        Ok(client_core::two_step::turned_off(
+            &crate::http::Transport::send(&state.transport, &request)?,
+        )?)
+    })
+}
+
+/// Adds a security key in one go, for computers: checks the master
+/// password first, then `touch` asks the key and returns the client data
+/// and authenticator data (base64url).
+pub fn security_key_add_with(
+    state: &AppState,
+    password: &str,
+    touch: impl FnOnce(&KeyAsk) -> Result<(String, String), AppError>,
+) -> Result<(), AppError> {
+    state.require_online()?;
+    two_step_job(state, password, |u| {
+        let ask = security_key_start(state)?;
+        let (client_data, auth_data) = touch(&ask)?;
+        let request = client_core::two_step::key_add_request(
+            &u.session,
+            &wire::KeyAddRequest {
+                client_data,
+                auth_data,
+            },
+        )?;
+        Ok(client_core::two_step::turned_off(
+            &crate::http::Transport::send(&state.transport, &request)?,
+        )?)
+    })
+}
+
+/// The authenticator data inside an attestation object, which is where
+/// Windows puts it: the last entry of the CBOR map, `"authData"` and a byte
+/// string that runs to the end.
+#[must_use]
+pub fn auth_data_of(attestation: &[u8]) -> Option<&[u8]> {
+    const NAME: &[u8] = b"\x68authData";
+    attestation
+        .windows(NAME.len())
+        .enumerate()
+        .filter(|(_, w)| *w == NAME)
+        .find_map(|(at, _)| {
+            let rest = attestation.get(at.checked_add(NAME.len())?..)?;
+            let (len, data) = match rest {
+                [0x58, n, data @ ..] => (usize::from(*n), data),
+                [0x59, a, b, data @ ..] => (usize::from(u16::from_be_bytes([*a, *b])), data),
+                _ => return None,
+            };
+            (data.len() == len).then_some(data)
+        })
+}
+
+/// Removes a security key from the account, after the master password.
+pub fn security_key_remove(
+    state: &AppState,
+    password: Zeroizing<String>,
+    id: String,
+) -> Result<(), AppError> {
+    state.require_online()?;
+    two_step_job(state, &password, |u| {
+        let request = client_core::two_step::key_remove_request(&u.session, &id)?;
+        Ok(client_core::two_step::turned_off(
+            &crate::http::Transport::send(&state.transport, &request)?,
+        )?)
     })
 }
 
@@ -2178,6 +2495,7 @@ pub fn recover_account(
     {
         return Err(AppError::AccountExists);
     }
+    not_here_yet(state, &identity)?;
     check_new_password(&email, &password, &confirm)?;
     let kept = existing
         .as_ref()
@@ -2452,6 +2770,16 @@ pub fn delete_account(state: &AppState, password: Zeroizing<String>) -> Result<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_authenticator_data_in_an_attestation() {
+        let mut object = b"\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x58\x25".to_vec();
+        object.extend([7; 37]);
+        assert_eq!(auth_data_of(&object), Some(&[7_u8; 37][..]));
+        object.pop();
+        assert_eq!(auth_data_of(&object), None);
+        assert_eq!(auth_data_of(b""), None);
+    }
 
     #[test]
     fn actions_asked_together_take_turns() -> Result<(), AppError> {

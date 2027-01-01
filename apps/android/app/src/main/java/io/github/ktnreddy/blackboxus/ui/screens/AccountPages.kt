@@ -1,8 +1,10 @@
 package io.github.ktnreddy.blackboxus.ui.screens
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,12 +18,17 @@ import androidx.compose.ui.text.style.TextAlign
 import io.github.ktnreddy.blackboxus.core.Api
 import io.github.ktnreddy.blackboxus.core.AppStatus
 import io.github.ktnreddy.blackboxus.core.KitView
+import io.github.ktnreddy.blackboxus.core.SecurityKeys
 import io.github.ktnreddy.blackboxus.core.errorMessage
+import io.github.ktnreddy.blackboxus.ui.AppIcon
 import io.github.ktnreddy.blackboxus.ui.BigButton
+import io.github.ktnreddy.blackboxus.ui.ButtonKind
 import io.github.ktnreddy.blackboxus.ui.ErrorText
 import io.github.ktnreddy.blackboxus.ui.Field
 import io.github.ktnreddy.blackboxus.ui.Note
 import io.github.ktnreddy.blackboxus.ui.Type
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -153,7 +160,7 @@ internal fun needsCode(e: Throwable) = (e as? io.github.ktnreddy.blackboxus.core
  * a backup code.
  */
 @Composable
-internal fun CodeField(code: String, onCode: (String) -> Unit, enabled: Boolean, onDone: () -> Unit) {
+internal fun CodeField(code: String, onCode: (String) -> Unit, enabled: Boolean, onKey: (String) -> Unit, onDone: () -> Unit) {
     Note("Your account has two-step login on. Enter the code your authenticator app shows for BlackBoxus, or one of your backup codes.")
     Field(
         // A full keyboard: backup codes have letters, and a number pad
@@ -162,4 +169,56 @@ internal fun CodeField(code: String, onCode: (String) -> Unit, enabled: Boolean,
         keyboard = KeyboardType.Ascii, capitalization = KeyboardCapitalization.Characters,
         imeAction = ImeAction.Go, onDone = onDone,
     )
+    KeyStep(enabled, onKey)
 }
+
+/**
+ * Under the code: signing in with a security key instead, when the account
+ * has one. [onKey] gets its answer, to give in place of the code.
+ */
+@Composable
+private fun KeyStep(enabled: Boolean, onKey: (String) -> Unit) {
+    val activity = LocalActivity.current ?: return
+    val scope = rememberCoroutineScope()
+    var has by remember { mutableStateOf(false) }
+    var waiting by remember { mutableStateOf<Job?>(null) }
+    var asksPin by remember { mutableStateOf(false) }
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { has = runCatching { Api.signInKeyAsk() }.getOrNull() != null }
+    if (!has) return
+
+    fun use() {
+        if (waiting != null || (asksPin && pin.isEmpty())) return
+        error = ""
+        val typed = pin.ifEmpty { null }
+        pin = ""
+        waiting = scope.launch {
+            try {
+                // Asked for afresh: each one works once.
+                val ask = Api.signInKeyAsk() ?: return@launch
+                val answer = SecurityKeys.sign(activity, ask, typed)
+                asksPin = false
+                onKey(answer)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if ((e as? io.github.ktnreddy.blackboxus.core.CoreException)?.code == "key_pin_needed") asksPin = true
+                else error = errorMessage(e)
+            } finally {
+                waiting = null
+            }
+        }
+    }
+    if (waiting != null) {
+        Note(KEY_HINT)
+        BigButton("Stop", { waiting?.cancel() }, kind = ButtonKind.Ghost)
+    } else {
+        if (asksPin) Field(pin, { pin = it }, label = "Your security key's PIN", password = true, enabled = enabled, imeAction = ImeAction.Go, onDone = ::use)
+        BigButton(if (asksPin) "Continue" else "Use a security key", ::use, kind = ButtonKind.Ghost, enabled = enabled, icon = AppIcon.Key)
+    }
+    ErrorText(error)
+}
+
+/** How to use a security key with a phone. */
+internal const val KEY_HINT = "Hold your security key flat against the back of your phone, or plug it in and touch it when it blinks."

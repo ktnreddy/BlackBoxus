@@ -133,10 +133,16 @@ impl PendingCode {
         transport: &impl Transport,
         code: &str,
     ) -> Result<(Unlocked, OfflineRecord), CodeError> {
-        let request = self
-            .unlocking
-            .code_request(code)
-            .map_err(|e| (e.into(), None))?;
+        // A security key's answer comes as JSON in place of the code.
+        let request = if code.trim_start().starts_with('{') {
+            match serde_json::from_str(code) {
+                Ok(answer) => self.unlocking.key_request(answer),
+                Err(_) => return Err((AppError::WrongCode, Some(Box::new(self)))),
+            }
+        } else {
+            self.unlocking.code_request(code)
+        }
+        .map_err(|e| (e.into(), None))?;
         let answer = transport.send(&request).map_err(|e| (e, None))?;
         match self.unlocking.code_accepted(&answer) {
             Ok(()) => {}
@@ -153,6 +159,20 @@ impl PendingCode {
         self.unlocking
             .unlock_keeping_record(&answer)
             .map_err(|e| (e.into(), None))
+    }
+
+    /// Asks the server for a challenge for the account's security keys;
+    /// `None` when it has none.
+    ///
+    /// # Errors
+    ///
+    /// Returns a server or network failure.
+    pub fn key_challenge(
+        &self,
+        transport: &impl Transport,
+    ) -> Result<Option<(String, Vec<String>)>, AppError> {
+        let answer = transport.send(&self.unlocking.key_ask_request())?;
+        Ok(client_core::two_step::key_challenge(&answer)?)
     }
 
     /// Ends the sign-in on the server. Best effort: it ends by itself after

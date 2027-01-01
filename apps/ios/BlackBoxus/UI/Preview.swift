@@ -156,7 +156,10 @@ enum Preview {
                 FieldView(kind: "concealed", label: "PIN", concealed: true),
             ],
             modifiedMs: now - 3 * 86_400_000, favorite: true, tags: ["work", "dev"],
-            passwordHistory: [now - 40 * 86_400_000],
+            history: [
+                OldValue(atMs: now - 9 * 86_400_000, kind: "username", value: "maya.rao@old-mail.example"),
+                OldValue(atMs: now - 40 * 86_400_000, kind: "password", concealed: true),
+            ],
             attachments: [AttachmentView(name: "passport.pdf", size: 845_000)]
         )
     }
@@ -180,7 +183,7 @@ enum Preview {
             ],
             modifiedMs: now - 3 * 86_400_000, favorite: true,
             tags: ["finance", "family", "house", "shared-with-sam", "important", "paper-copy-in-safe"],
-            passwordHistory: (1...12).map { now - Int64($0) * 30 * 86_400_000 },
+            history: (1...12).map { OldValue(atMs: now - Int64($0) * 30 * 86_400_000, kind: "password", concealed: true) },
             attachments: [
                 AttachmentView(name: "Mortgage offer letter — signed copy (final version 3).pdf", size: 4_812_000),
                 AttachmentView(name: "passport.pdf", size: 845_000),
@@ -212,7 +215,7 @@ enum Preview {
                 },
                 leaksChecked: true, score: 41,
                 twoStep: ["GitHub", "Google", "Microsoft", "Dropbox", "Discord"].map {
-                    TwoStep(vault: "v1", item: $0, title: $0, site: $0.lowercased() + ".com")
+                    SiteAdvice(vault: "v1", item: $0, title: $0, site: $0.lowercased() + ".com")
                 }
             )
         }
@@ -224,7 +227,9 @@ enum Preview {
                 Finding(vault: "v1", vaultName: "Personal", item: "3", title: "Netflix", subtitle: "maya", weak: true, reused: 2),
             ],
             leaksChecked: true, score: 79,
-            twoStep: [TwoStep(vault: "v1", item: "4", title: "GitHub", site: "github.com")]
+            twoStep: [SiteAdvice(vault: "v1", item: "4", title: "GitHub", site: "github.com")],
+            insecure: [SiteAdvice(vault: "v1", item: "5", title: "Book club", site: "books.example.com")],
+            cards: [CardDue(vault: "v1", item: "6", title: "Travel card", month: "2027-01")]
         )
     }
     static var devices: [DeviceView]? {

@@ -86,6 +86,8 @@ fun Unlock(
     var asked by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) AccountsSheet(status.accounts, onChange) { choosing = false }
 
     fun withFingerprint() {
         if (busy) return
@@ -113,9 +115,10 @@ fun Unlock(
         }
     }
 
-    fun submit() {
+    /** [answer]: a security key's, in place of the code. */
+    fun send(answer: String?) {
         val asking = held != null
-        if (busy || (if (asking) code.isBlank() else password.isEmpty())) return
+        if (busy || (answer == null && if (asking) code.isBlank() else password.isEmpty())) return
         busy = true
         error = ""
         // Held while the two-step code is asked for, then dropped.
@@ -123,7 +126,7 @@ fun Unlock(
         password = ""
         scope.launch {
             try {
-                onChange(Api.unlock(typed, code.takeIf { asking }))
+                onChange(Api.unlock(typed, answer ?: code.takeIf { asking }))
                 held = null
                 code = ""
             } catch (e: Exception) {
@@ -140,6 +143,7 @@ fun Unlock(
             }
         }
     }
+    fun submit() = send(null)
 
     fun notYou() {
         if (!confirmSignOut) {
@@ -221,7 +225,7 @@ fun Unlock(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     if (held != null) {
-                        CodeField(code, { code = it }, enabled = !busy, onDone = ::submit)
+                        CodeField(code, { code = it }, enabled = !busy, onKey = ::send, onDone = ::submit)
                     } else {
                         Field(
                             password, { password = it }, label = "Master password", password = true,
@@ -259,6 +263,7 @@ fun Unlock(
                     Text(if (typing) "Use fingerprint" else "Use master password", style = Type.buttonQuiet)
                 }
             }
+            if (status.accounts.size > 1) LinkButton("Switch account", { choosing = true }, enabled = !busy)
             Box(
                 Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
                     .clickable(enabled = !busy, role = Role.Button, onClick = ::notYou)

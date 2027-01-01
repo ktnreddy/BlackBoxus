@@ -5,11 +5,16 @@
   import {
     cleanCode,
     errorMessage,
+    isAppError,
+    securityKeyAdd,
+    securityKeyCancel,
+    securityKeyRemove,
     twoStepNewCodes,
     twoStepSetup,
     twoStepStatus,
     twoStepTurnOff,
     twoStepTurnOn,
+    type SecurityKey,
     type TwoStepSetup,
     type TwoStepStatus,
   } from "../../api";
@@ -19,12 +24,17 @@
   let info = $state<TwoStepStatus | null>(null);
   /** What's open: setting it up, the backup codes to save, or a change
    *  waiting for the master password. */
-  let step = $state<"setup" | "codes" | "off" | "renew" | null>(null);
+  let step = $state<"setup" | "codes" | "off" | "renew" | "add-key" | "remove-key" | null>(null);
   let setup = $state<TwoStepSetup | null>(null);
   let codes = $state<string[]>([]);
   let code = $state("");
   let password = $state("");
   let busy = $state(false);
+  /** The security key being removed. */
+  let removing = $state<SecurityKey | null>(null);
+  /** The key being added wants its own PIN first. */
+  let asksPin = $state(false);
+  let pin = $state("");
   let error = $state("");
 
   async function load() {
@@ -75,6 +85,32 @@
     }
   }
 
+  const day = (ms: number) =>
+    new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+  async function addKey(event: SubmitEvent) {
+    event.preventDefault();
+    if (busy || !password || (asksPin && !pin)) return;
+    busy = true;
+    error = "";
+    // The password stays in its field until the key is added: the key may
+    // ask for its PIN, and needs a second go then.
+    try {
+      await securityKeyAdd(password, pin || undefined);
+      close();
+      onnotice("Security key added. Keep your backup codes too, in case you lose it.");
+      await load();
+    } catch (e) {
+      // Closed meanwhile: nothing to say.
+      if (step !== "add-key") return;
+      if (isAppError(e) && e.code === "key_pin_needed") asksPin = true;
+      else error = errorMessage(e);
+    } finally {
+      pin = "";
+      busy = false;
+    }
+  }
+
   async function withPassword(event: SubmitEvent) {
     event.preventDefault();
     if (busy || !password) return;
@@ -87,6 +123,10 @@
         await twoStepTurnOff(typed);
         step = null;
         onnotice("Two-step login is off. New devices need only your master password and Secret Key.");
+      } else if (step === "remove-key" && removing) {
+        await securityKeyRemove(typed, removing.id);
+        step = null;
+        onnotice("Security key removed.");
       } else {
         codes = await twoStepNewCodes(typed);
         step = "codes";
@@ -100,6 +140,10 @@
   }
 
   function close() {
+    if (step === "add-key" && busy) securityKeyCancel().catch(() => {});
+    asksPin = false;
+    pin = "";
+    removing = null;
     step = null;
     setup = null;
     codes = [];
@@ -118,7 +162,8 @@
       {:else if info === null}
         Checking…
       {:else if info.enabled}
-        On. A new device asks for a code from your authenticator app, once every 30 days.
+        On. A new device asks for a code from your authenticator app{info.keys.length ? " or your security key" : ""},
+        once every 30 days.
         {info.backup_codes_left === 1
           ? "1 backup code left."
           : `${info.backup_codes_left} backup codes left.`}
@@ -175,20 +220,58 @@
       </ul>
       <button type="button" class="btn ghost sm start" onclick={close}>I've saved them</button>
     </div>
-  {:else if step === "off" || step === "renew"}
+  {:else if step === "add-key"}
+    <form class="stack" onsubmit={addKey}>
+      <p class="small">
+        Any FIDO2 key works, such as a YubiKey. After your master password, plug it in and touch it
+        when it blinks.
+      </p>
+      <PasswordField id="two-step-key-password" label="Master password" bind:value={password} disabled={busy} />
+      {#if asksPin}
+        <PasswordField id="two-step-key-pin" label="Your security key's PIN" bind:value={pin} disabled={busy} />
+      {/if}
+      {#if error}<p class="note" role="alert"><Icon name="alert" />{error}</p>{/if}
+      <div class="row">
+        <button type="submit" class="btn ghost" disabled={busy || !password || (asksPin && !pin)}>
+          {busy ? "Touch your key…" : "Add this key"}
+        </button>
+        <button type="button" class="btn ghost" onclick={close}>Cancel</button>
+      </div>
+    </form>
+  {:else if step === "off" || step === "renew" || step === "remove-key"}
     <form class="stack" onsubmit={withPassword}>
       <PasswordField id="two-step-confirm" label="Master password" bind:value={password} disabled={busy} />
       {#if error}<p class="note" role="alert"><Icon name="alert" />{error}</p>{/if}
       <div class="row">
-        <button type="submit" class={["btn", { ghost: step === "renew", danger: step === "off" }]} disabled={busy || !password}>
-          {#if busy}Checking…{:else if step === "off"}Turn off two-step login{:else}Make new backup codes{/if}
+        <button type="submit" class={["btn", { ghost: step === "renew", danger: step !== "renew" }]} disabled={busy || !password}>
+          {#if busy}Checking…{:else if step === "off"}Turn off two-step login{:else if step === "remove-key"}Remove security key{:else}Make new backup codes{/if}
         </button>
         <button type="button" class="btn ghost" disabled={busy} onclick={close}>Cancel</button>
       </div>
     </form>
   {:else if !offline && info}
+    {#if info.keys.length}
+      <ul class="keys">
+        {#each info.keys as k, i (k.id)}
+          <li>
+            <Icon name="key" size={16} />
+            <span>Security key {i + 1}</span>
+            <span class="small">Added {day(k.added_ms)}</span>
+            <button
+              type="button"
+              class="link"
+              aria-label={`Remove security key ${i + 1}`}
+              onclick={() => ((removing = k), (step = "remove-key"))}>Remove</button
+            >
+          </li>
+        {/each}
+      </ul>
+    {/if}
     <div class="row">
       {#if info.enabled}
+        {#if info.keys.length < 5}
+          <button type="button" class="btn ghost sm" onclick={() => (step = "add-key")}>Add a security key</button>
+        {/if}
         <button type="button" class="btn ghost sm" onclick={() => (step = "renew")}>New backup codes</button>
         <button type="button" class="btn ghost sm" onclick={() => (step = "off")}>Turn off</button>
       {:else}
@@ -260,6 +343,22 @@
     list-style: none;
     font-size: 15px;
     color: var(--text);
+  }
+  .keys {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .keys li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .keys .small {
+    flex: 1;
   }
   .stack {
     display: flex;

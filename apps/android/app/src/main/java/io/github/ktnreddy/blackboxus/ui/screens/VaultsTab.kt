@@ -136,6 +136,9 @@ fun VaultsTab(
     onDeleteVault: () -> Unit = {},
     /** Restores, archives, trashes or favourites several items at once. */
     onMarkMany: suspend (List<ItemSummary>, String) -> Unit = { _, _ -> },
+    /** Adds a tag to several items, or moves them to another vault. */
+    onTagMany: suspend (List<ItemSummary>, String) -> Unit = { _, _ -> },
+    onMoveMany: suspend (List<ItemSummary>, VaultSummary) -> Unit = { _, _ -> },
     /** Deletes several items from the trash for good. */
     onDeleteMany: suspend (List<ItemSummary>) -> Unit = {},
     /** Goes up by one to put the cursor in the search (the Search shortcut). */
@@ -145,6 +148,7 @@ fun VaultsTab(
     /** Start on this list, and with these items selected (screenshots). */
     startFilter: String = "all",
     startSelected: Set<String> = emptySet(),
+    startOrganizing: Boolean = false,
     /** The time it is (screenshots, so "deleted in 2 days" stays put). */
     now: Long = System.currentTimeMillis(),
     /** The other vaults, so a search finds things in them too. */
@@ -161,6 +165,7 @@ fun VaultsTab(
     var selecting by rememberSaveable { mutableStateOf(startSelected.isNotEmpty()) }
     val selected = remember { androidx.compose.runtime.mutableStateListOf<String>().apply { addAll(startSelected) } }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
+    var organizing by remember { mutableStateOf(startOrganizing) }
     var working by remember { mutableStateOf(false) }
     val binScope = rememberCoroutineScope()
     fun stopSelecting() {
@@ -491,6 +496,7 @@ fun VaultsTab(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 onMark = { action -> act { onMarkMany(picked, action) } },
                 onDelete = { confirm = Confirm.DeleteSelected },
+                onOrganize = { organizing = true },
             )
         } else if (writable && !inBin) {
             Box(
@@ -503,6 +509,17 @@ fun VaultsTab(
                 AppIconView(AppIcon.Plus, size = 26.dp, weight = 2.2f, tint = Palette.accentInk, label = "Add an item")
             }
         }
+    }
+    if (organizing) {
+        OrganizeSheet(
+            title = if (picked.size == 1) picked[0].title else "${picked.size} items",
+            tags = tags,
+            vaults = otherVaults.filter { it.writable },
+            offline = banners.offline,
+            onTag = { tag -> act { onTagMany(picked, tag) } },
+            onMove = { to -> act { onMoveMany(picked, to) } },
+            onClose = { organizing = false },
+        )
     }
     when (confirm) {
         Confirm.EmptyTrash -> ConfirmSheet(
@@ -601,6 +618,7 @@ private fun SelectActions(
     working: Boolean,
     onMark: (String) -> Unit,
     onDelete: () -> Unit,
+    onOrganize: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val n = picked.size
@@ -628,6 +646,7 @@ private fun SelectActions(
                 )
                 SmallButton("Archive", { onMark("archive") }, grow, kind = ButtonKind.Ghost, enabled = !none)
                 SmallButton("Trash", { onMark("trash") }, grow, kind = ButtonKind.Danger, enabled = !none)
+                RoundButton(AppIcon.More, "Tag or move", size = 44, enabled = !none, onClick = onOrganize)
             }
         }
     }

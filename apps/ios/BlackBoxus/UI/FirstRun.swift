@@ -156,6 +156,10 @@ private struct Welcome: View {
                 MainButton(title: "Create an account") { path.append(.email) }
                 Button("I already have one") { path.append(.signIn) }
                     .fontWeight(.medium).frame(minHeight: 44)
+                if let accounts = model.status?.accounts, !accounts.isEmpty {
+                    AccountsMenu(title: "Back to my other account\(accounts.count == 1 ? "" : "s")", accounts: accounts) { model.lockNotice = $0 }
+                        .frame(minHeight: 44)
+                }
             }
             .frame(maxWidth: 560)
             .padding(.horizontal, 24)

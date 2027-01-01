@@ -18,6 +18,8 @@ struct VaultsTab: View {
     @State private var editMode: EditMode = .inactive
     @State private var picked = Set<String>()
     @State private var working = false
+    @State private var typingTag = false
+    @State private var newTag = ""
     /// Other vaults' items, read when a search starts, so one search finds
     /// things everywhere.
     @State private var elsewhere: [(VaultSummary, [ItemSummary])]?
@@ -274,8 +276,27 @@ struct VaultsTab: View {
                             .disabled(picked.isEmpty || working)
                         Button("Trash", role: .destructive) { act { await store.markMany(chosen, "trash") } }
                             .disabled(picked.isEmpty || working)
+                        Menu {
+                            Menu("Add a tag") {
+                                ForEach(Set(active.flatMap(\.tags)).sorted(), id: \.self) { tag in
+                                    Button { act { await store.tagMany(chosen, tag) } } label: { Label(tag, image: "tag") }
+                                }
+                                Button { newTag = ""; typingTag = true } label: { Label("New tag…", image: "plus") }
+                            }
+                            MoveMenu { to in act { await store.moveMany(chosen, to: to) } }
+                        } label: { Label("Tag or move", image: "more") }
+                            .disabled(picked.isEmpty || working)
                     }
                 }
+            }
+            .alert("New tag", isPresented: $typingTag) {
+                TextField("Tag", text: $newTag)
+                Button("Add") {
+                    let tag = newTag.trimmingCharacters(in: .whitespaces)
+                    let chosen = shown.filter { picked.contains($0.id) }
+                    if !tag.isEmpty { act { await store.tagMany(chosen, tag) } }
+                }
+                Button("Cancel", role: .cancel) {}
             }
             // Other vaults are read once a search starts, and again after a sync.
             .task(id: "\(query.isEmpty)-\(store.vaults.map { "\($0.id):\($0.items)" })-\(store.vaultId ?? "")") {
@@ -559,6 +580,23 @@ struct ItemRow: View {
     }
 }
 
+/// The other vaults to move items to, as a submenu.
+struct MoveMenu: View {
+    let onMove: (VaultSummary) -> Void
+    @EnvironmentObject private var store: VaultStore
+
+    var body: some View {
+        if !store.moveTargets.isEmpty {
+            Menu {
+                ForEach(store.moveTargets) { v in
+                    Button { onMove(v) } label: { Label(v.shared ? "\(v.name) · shared" : v.name, image: "vault") }
+                }
+            } label: { Label("Move to another vault", image: "vault") }
+                .disabled(store.offline)
+        }
+    }
+}
+
 /// An item's actions, in its touch-and-hold menu.
 struct ItemActions: View {
     let item: ItemSummary
@@ -590,6 +628,7 @@ struct ItemActions: View {
                 if let openLink {
                     Button(action: openLink) { Label("Share by link", image: "link") }.disabled(store.offline)
                 }
+                MoveMenu { to in Task { await store.moveMany([item], to: to) } }
                 Button { Task { await store.mark(item, item.archivedMs != nil ? "unarchive" : "archive") } } label: {
                     Label(item.archivedMs != nil ? "Take out of the archive" : "Archive", image: "archive")
                 }

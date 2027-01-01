@@ -6,6 +6,10 @@
     <!-- Scanning a one-time code's QR code, only when asked. The pictures
          stay on the phone and aren't kept. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Security keys held to the phone, for two-step login. -->
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Other apps can't draw over our screens, to trick a tap or a password. -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
@@ -125,6 +129,10 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:exported="false" />
+
+        <!-- The security key library's own screens, not used. -->
+        <activity android:name="com.yubico.yubikit.android.ui.OtpActivity" tools:node="remove" />
+        <activity android:name="com.yubico.yubikit.android.ui.YubiKeyPromptActivity" tools:node="remove" />
 
         <!-- Android's answers about installing an update. -->
         <receiver android:name=".update.InstallResult" android:exported="false" />

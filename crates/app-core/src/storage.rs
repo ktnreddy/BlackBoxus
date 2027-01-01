@@ -22,6 +22,12 @@ const OFFLINE_FILE: &str = "offline-unlock.json";
 const SETTINGS_FILE: &str = "settings.json";
 const DEVICE_FILE: &str = "device-id";
 const SIGN_INS_SEEN_FILE: &str = "sign-ins-seen";
+/// Which account's folder is in use; missing for the first account.
+const ACTIVE_FILE: &str = "active-account";
+/// Where the second and later accounts' folders are.
+const ACCOUNTS_DIR: &str = "accounts";
+/// Most accounts on one device.
+pub const MAX_ACCOUNTS: usize = 5;
 
 /// Preferences for this computer. Nothing secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +47,9 @@ pub struct Settings {
     /// Whether a site may add a passkey by itself to a login whose
     /// password was just filled ("passkey upgrades").
     pub passkey_upgrades: bool,
+    /// Whether a keyboard shortcut opens quick search from any app
+    /// (desktops).
+    pub quick_search: bool,
 }
 
 impl Settings {
@@ -70,6 +79,7 @@ impl Default for Settings {
             allow_screenshots: false,
             never_save: Vec::new(),
             passkey_upgrades: true,
+            quick_search: false,
         }
     }
 }
@@ -203,20 +213,174 @@ fn platform_store() -> Result<Store, AppError> {
 }
 
 /// Where the app keeps its files.
+///
+/// The first account's files are in the data folder itself, as they were
+/// when there could be only one. Each later account has a folder of its own
+/// with a random name, `accounts/<slot>`, holding the same files. One small
+/// file says which account is in use, so switching is a single write and
+/// the accounts' files never mix. Settings are for the device, so they
+/// stay in the data folder.
 #[derive(Debug, Clone)]
 pub struct Storage {
     dir: PathBuf,
+    /// The slot in use; empty for the data folder itself.
+    slot: std::sync::Arc<std::sync::RwLock<String>>,
+}
+
+fn valid_slot(slot: &str) -> bool {
+    slot.is_empty() || wire::unb64_array::<16>(slot).is_some()
+}
+
+fn read_account(dir: &Path) -> Result<Option<AccountRecord>, AppError> {
+    let text = match fs::read_to_string(dir.join(ACCOUNT_FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(AppError::Storage),
+    };
+    let record: AccountRecord = serde_json::from_str(&text).map_err(|_| AppError::Storage)?;
+    if record.format != FORMAT {
+        return Err(AppError::Storage);
+    }
+    Ok(Some(record))
+}
+
+fn remove_file(path: &Path) -> Result<(), AppError> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(AppError::Storage),
+        _ => Ok(()),
+    }
+}
+
+fn remove_dir(path: &Path) -> Result<(), AppError> {
+    match fs::remove_dir_all(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(AppError::Storage),
+        _ => Ok(()),
+    }
 }
 
 impl Storage {
     /// Storage in `dir`, which is created when first written.
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        let storage = Self {
+            dir,
+            slot: std::sync::Arc::default(),
+        };
+        let active = fs::read_to_string(storage.dir.join(ACTIVE_FILE)).unwrap_or_default();
+        let active = active.trim();
+        if valid_slot(active) && storage.slot_dir(active).join(ACCOUNT_FILE).exists() {
+            storage.set_slot(active);
+        } else if !storage.dir.join(ACCOUNT_FILE).exists()
+            && let Some((slot, _)) = storage.accounts().first()
+        {
+            storage.set_slot(slot);
+        }
+        storage
+    }
+
+    fn slot(&self) -> String {
+        self.slot
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_slot(&self, slot: &str) {
+        slot.clone_into(
+            &mut self
+                .slot
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+    }
+
+    fn slot_dir(&self, slot: &str) -> PathBuf {
+        if slot.is_empty() {
+            self.dir.clone()
+        } else {
+            self.dir.join(ACCOUNTS_DIR).join(slot)
+        }
+    }
+
+    /// The folder of the account in use.
+    fn account_dir(&self) -> PathBuf {
+        self.slot_dir(&self.slot())
+    }
+
+    /// Every account on this device with its slot, the first one first and
+    /// the others by email address. Folders without a readable account are
+    /// left out.
+    pub fn accounts(&self) -> Vec<(String, AccountRecord)> {
+        let mut others: Vec<(String, AccountRecord)> = fs::read_dir(self.dir.join(ACCOUNTS_DIR))
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|slot| !slot.is_empty() && valid_slot(slot))
+            .filter_map(|slot| {
+                let record = read_account(&self.slot_dir(&slot)).ok()??;
+                Some((slot, record))
+            })
+            .collect();
+        others.sort_by(|a, b| a.1.email.cmp(&b.1.email));
+        let first = read_account(&self.dir).ok().flatten();
+        first
+            .map(|r| (String::new(), r))
+            .into_iter()
+            .chain(others)
+            .collect()
+    }
+
+    /// Uses the account with this ID from now on, and after a restart.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NoAccount`] if it isn't on this device, or
+    /// [`AppError::Storage`].
+    pub fn switch_to(&self, account_id: &str) -> Result<AccountRecord, AppError> {
+        let (slot, record) = self
+            .accounts()
+            .into_iter()
+            .find(|(_, r)| r.account_id == account_id)
+            .ok_or(AppError::NoAccount)?;
+        write_atomically(&self.dir, ACTIVE_FILE, slot.as_bytes())?;
+        self.set_slot(&slot);
+        Ok(record)
+    }
+
+    /// Makes room for another account. The one in use stays the one opened
+    /// after a restart until the new one is saved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::TooManyAccounts`], or [`AppError::Internal`]
+    /// without randomness.
+    pub fn new_slot(&self) -> Result<(), AppError> {
+        if self.accounts().len() >= MAX_ACCOUNTS {
+            return Err(AppError::TooManyAccounts);
+        }
+        // What an account that was never finished left behind.
+        for entry in fs::read_dir(self.dir.join(ACCOUNTS_DIR))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if !entry.path().join(ACCOUNT_FILE).exists() {
+                remove_dir(&entry.path())?;
+            }
+        }
+        let slot = if self.dir.join(ACCOUNT_FILE).exists() {
+            let mut bytes = [0_u8; 16];
+            getrandom::fill(&mut bytes).map_err(|_| AppError::Internal)?;
+            wire::b64(&bytes)
+        } else {
+            String::new()
+        };
+        self.set_slot(&slot);
+        Ok(())
     }
 
     /// Where vault copies are kept.
     pub fn vault_dir(&self) -> PathBuf {
-        self.dir.join("vaults")
+        self.account_dir().join("vaults")
     }
 
     /// Reads the account record, if there is one.
@@ -226,34 +390,34 @@ impl Storage {
     /// Returns [`AppError::Storage`] if the file exists but cannot be read
     /// or is not a valid record.
     pub fn load_account(&self) -> Result<Option<AccountRecord>, AppError> {
-        let path = self.dir.join(ACCOUNT_FILE);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(AppError::Storage),
-        };
-        let record: AccountRecord = serde_json::from_str(&text).map_err(|_| AppError::Storage)?;
-        if record.format != FORMAT {
-            return Err(AppError::Storage);
-        }
-        Ok(Some(record))
+        read_account(&self.account_dir())
     }
 
     /// Saves the account record and its Secret Key.
     ///
     /// # Errors
     ///
-    /// Returns [`AppError::Storage`] if either cannot be written.
+    /// Returns [`AppError::Storage`] if either cannot be written, or
+    /// [`AppError::AccountHere`] if it is on this device already.
     pub fn save_account(
         &self,
         record: &AccountRecord,
         secret_key: &SecretKey,
     ) -> Result<(), AppError> {
+        let slot = self.slot();
+        if self
+            .accounts()
+            .iter()
+            .any(|(s, r)| *s != slot && r.account_id == record.account_id)
+        {
+            return Err(AppError::AccountHere);
+        }
         entry(record)?
             .set_password(&secret_key.to_display_string())
             .map_err(|_| AppError::Storage)?;
         let json = serde_json::to_vec_pretty(record).map_err(|_| AppError::Storage)?;
-        write_atomically(&self.dir, ACCOUNT_FILE, &json)
+        write_atomically(&self.account_dir(), ACCOUNT_FILE, &json)?;
+        write_atomically(&self.dir, ACTIVE_FILE, slot.as_bytes())
     }
 
     /// Saves what is needed to unlock without the server.
@@ -263,7 +427,7 @@ impl Storage {
     /// Returns [`AppError::Storage`] if it cannot be written.
     pub fn save_offline(&self, record: &client_core::login::OfflineRecord) -> Result<(), AppError> {
         let json = record.to_json().map_err(|_| AppError::Storage)?;
-        write_atomically(&self.dir, OFFLINE_FILE, json.as_bytes())
+        write_atomically(&self.account_dir(), OFFLINE_FILE, json.as_bytes())
     }
 
     /// Reads the record for unlocking without the server, if there is one.
@@ -272,7 +436,7 @@ impl Storage {
     ///
     /// Returns [`AppError::Storage`] if it exists but cannot be read.
     pub fn load_offline(&self) -> Result<Option<client_core::login::OfflineRecord>, AppError> {
-        match fs::read_to_string(self.dir.join(OFFLINE_FILE)) {
+        match fs::read_to_string(self.account_dir().join(OFFLINE_FILE)) {
             Ok(text) => client_core::login::OfflineRecord::from_json(&text)
                 .map(Some)
                 .map_err(|_| AppError::Storage),
@@ -299,8 +463,9 @@ impl Storage {
         write_atomically(&self.dir, SETTINGS_FILE, &json)
     }
 
-    /// This install's random ID, made the first time it's asked for. It
-    /// isn't secret: it only lets the server tell a device the account has
+    /// The account's random ID for this install, made the first time it's
+    /// asked for. Each account has its own, so the server can't tell that
+    /// two are on the same device. It isn't secret: it only lets the server tell a device the account has
     /// signed in from before from a new one, for the new sign-in notice.
     ///
     /// # Errors
@@ -308,7 +473,7 @@ impl Storage {
     /// Returns [`AppError::Storage`] if it can't be kept, or
     /// [`AppError::Internal`] without randomness.
     pub fn device_id(&self) -> Result<String, AppError> {
-        if let Ok(text) = fs::read_to_string(self.dir.join(DEVICE_FILE))
+        if let Ok(text) = fs::read_to_string(self.account_dir().join(DEVICE_FILE))
             && wire::unb64_array::<16>(text.trim()).is_some()
         {
             return Ok(text.trim().to_owned());
@@ -316,14 +481,13 @@ impl Storage {
         let mut bytes = [0_u8; 16];
         getrandom::fill(&mut bytes).map_err(|_| AppError::Internal)?;
         let id = wire::b64(&bytes);
-        fs::create_dir_all(&self.dir).map_err(|_| AppError::Storage)?;
-        write_atomically(&self.dir, DEVICE_FILE, id.as_bytes())?;
+        write_atomically(&self.account_dir(), DEVICE_FILE, id.as_bytes())?;
         Ok(id)
     }
 
     /// When the new sign-in notices were last looked at, in Unix ms.
     pub fn sign_ins_seen_ms(&self) -> u64 {
-        fs::read_to_string(self.dir.join(SIGN_INS_SEEN_FILE))
+        fs::read_to_string(self.account_dir().join(SIGN_INS_SEEN_FILE))
             .ok()
             .and_then(|t| t.trim().parse().ok())
             .unwrap_or(0)
@@ -335,7 +499,11 @@ impl Storage {
     ///
     /// Returns [`AppError::Storage`] if it can't be written.
     pub fn save_sign_ins_seen_ms(&self, ms: u64) -> Result<(), AppError> {
-        write_atomically(&self.dir, SIGN_INS_SEEN_FILE, ms.to_string().as_bytes())
+        write_atomically(
+            &self.account_dir(),
+            SIGN_INS_SEEN_FILE,
+            ms.to_string().as_bytes(),
+        )
     }
 
     /// Removes the account from this computer: its Secret Key, the account
@@ -350,18 +518,18 @@ impl Storage {
             Ok(()) | Err(keyring_core::Error::NoEntry) => {}
             Err(_) => return Err(AppError::Storage),
         }
-        for file in [ACCOUNT_FILE, OFFLINE_FILE] {
-            match fs::remove_file(self.dir.join(file)) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(AppError::Storage),
+        let slot = self.slot();
+        if slot.is_empty() {
+            for file in [ACCOUNT_FILE, OFFLINE_FILE] {
+                remove_file(&self.dir.join(file))?;
             }
+            remove_dir(&self.vault_dir())?;
+        } else {
+            // The account first, so a failure never leaves half of one.
+            remove_file(&self.account_dir().join(ACCOUNT_FILE))?;
+            remove_dir(&self.account_dir())?;
         }
-        match fs::remove_dir_all(self.vault_dir()) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(AppError::Storage),
-        }
+        Ok(())
     }
 
     /// Reads the account's Secret Key.
@@ -460,6 +628,73 @@ mod tests {
 
         assert_eq!(storage.load_account()?, Some(record.clone()));
         assert!(storage.secret_key(&record)? == key);
+        Ok(())
+    }
+
+    #[test]
+    fn accounts_are_kept_apart() -> Result<(), AppError> {
+        init_secret_store()?;
+        let dir = temp_dir("several");
+        let storage = Storage::new(dir.clone());
+        let add = |email: &str, id: u8| -> Result<AccountRecord, AppError> {
+            let identity = ClientIdentity::new(email)?;
+            let record = AccountRecord::new(&identity, &AccountId::from_bytes([id; 16]), "x");
+            storage.save_account(&record, &SecretKey::generate()?)?;
+            write_atomically(&storage.vault_dir(), "a.vault", email.as_bytes())?;
+            Ok(record)
+        };
+        let one = add("one@example.com", 21)?;
+        let device = storage.device_id()?;
+        storage.save_settings(&Settings {
+            auto_lock_minutes: 5,
+            ..Settings::default()
+        })?;
+
+        // Adding a second: until it's saved, a restart opens the first.
+        storage.new_slot()?;
+        assert_eq!(storage.load_account()?, None);
+        assert_eq!(Storage::new(dir.clone()).load_account()?, Some(one.clone()));
+        // Not the same account twice.
+        assert_eq!(
+            storage.save_account(&one, &SecretKey::generate()?),
+            Err(AppError::AccountHere)
+        );
+        let two = add("two@example.com", 22)?;
+        assert_ne!(storage.device_id()?, device);
+        assert_eq!(storage.settings().auto_lock_minutes, 5);
+        assert_eq!(Storage::new(dir.clone()).load_account()?, Some(two.clone()));
+        assert_eq!(storage.accounts().len(), 2);
+
+        storage.switch_to(&one.account_id)?;
+        assert_eq!(storage.load_account()?, Some(one.clone()));
+        assert_eq!(storage.device_id()?, device);
+        assert_eq!(
+            fs::read(storage.vault_dir().join("a.vault")).ok(),
+            Some(b"one@example.com".to_vec())
+        );
+        assert_eq!(storage.switch_to("elsewhere"), Err(AppError::NoAccount));
+
+        // Removing the first leaves the second alone, and opens it next.
+        storage.remove_account(&one)?;
+        let again = Storage::new(dir.clone());
+        assert_eq!(again.load_account()?, Some(two.clone()));
+        assert!(again.secret_key(&two).is_ok());
+        // A new one takes the first's place; a damaged pointer is ignored.
+        again.new_slot()?;
+        assert_eq!(again.vault_dir(), dir.join("vaults"));
+        write_atomically(&dir, ACTIVE_FILE, b"../../elsewhere")?;
+        assert_eq!(Storage::new(dir.clone()).load_account()?, Some(two.clone()));
+
+        let again = Storage::new(dir.clone());
+        again.remove_account(&two)?;
+        assert!(again.accounts().is_empty());
+        for id in 0..5 {
+            again.new_slot()?;
+            let identity = ClientIdentity::new(&format!("{id}@example.com"))?;
+            let record = AccountRecord::new(&identity, &AccountId::from_bytes([30 + id; 16]), "x");
+            again.save_account(&record, &SecretKey::generate()?)?;
+        }
+        assert_eq!(again.new_slot(), Err(AppError::TooManyAccounts));
         Ok(())
     }
 

@@ -249,6 +249,8 @@ fun SettingsTab(
     var local by remember { mutableStateOf(io.github.ktnreddy.blackboxus.core.Settings()) }
     LaunchedEffect(preview) { if (!preview) runCatching { Api.settings() }.onSuccess { local = it } }
     var signOutSheet by remember { mutableStateOf(false) }
+    var accountsSheet by remember { mutableStateOf(false) }
+    if (accountsSheet) AccountsSheet(status.accounts, { onChange(it, null) }) { accountsSheet = false }
     var busy by remember { mutableStateOf(false) }
     var recoveryOn by remember { mutableStateOf<Boolean?>(null) }
     var contactSet by remember { mutableStateOf<Boolean?>(null) }
@@ -404,6 +406,8 @@ fun SettingsTab(
                 }
                 Hair()
                 AreaRow(AppIcon.Phone, "Sign-in & devices", "Two-step login, devices, history") { area = Area.SignIn }
+                Hair()
+                AreaRow(AppIcon.Users, "Switch account", "Or add another", if (status.accounts.size > 1) "${status.accounts.size}" else null) { accountsSheet = true }
                 Hair()
                 AreaRow(AppIcon.Shield, "Account", "Email, password, Emergency Kit, recovery") { area = Area.Account }
                 Hair()

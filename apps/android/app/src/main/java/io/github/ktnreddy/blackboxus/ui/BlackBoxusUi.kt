@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -141,17 +142,25 @@ private fun Screens(events: kotlinx.coroutines.flow.Flow<io.github.ktnreddy.blac
                 onCreated = { created(it, "Step 3 of 4") },
                 onSignedIn = ::signedIn,
                 onRecovered = { created(it, null) },
+                accounts = s?.accounts.orEmpty(),
+                onBackToAccount = {
+                    lockNotice = ""
+                    status = it
+                },
             )
             Screen.Offer -> FingerprintOffer(offerInSignup, fingerprintChanged) { next ->
                 offerFingerprint = false
                 fingerprintChanged = false
                 if (next != null) status = next
             }
-            Screen.Unlock -> Box(Modifier.fillMaxSize()) {
+            // Built again for each account, so nothing typed for one, such as
+            // a password waiting for its code, is there for the next.
+            Screen.Unlock -> key(s?.account?.email) { Box(Modifier.fillMaxSize()) {
                 Unlock(
                     status = s!!,
                     notice = lockNotice,
                     onChange = { next ->
+                        if (next.account != s.account) fingerprintChanged = false
                         lockNotice = ""
                         status = next
                         if (!next.locked && fingerprintChanged) {
@@ -170,7 +179,7 @@ private fun Screens(events: kotlinx.coroutines.flow.Flow<io.github.ktnreddy.blac
                         created(it, null)
                     }
                 }
-            }
+            } }
             Screen.Main -> Main(
                 status = s!!,
                 onChange = { next, why ->

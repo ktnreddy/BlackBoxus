@@ -214,6 +214,9 @@ dependencies {
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
     implementation(libs.zxing.core)
+    // Security keys over NFC and USB, for two-step login. Any maker's.
+    implementation(libs.yubikit.android)
+    implementation(libs.yubikit.fido)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)

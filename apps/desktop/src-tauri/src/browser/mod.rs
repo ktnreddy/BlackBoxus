@@ -779,10 +779,10 @@ fn offer_save(
         return json!({ "error": "no_match" });
     };
     let username = username.trim();
-    let update = match crate::autofill::saved_login(state, username, password, &origin) {
-        Ok(crate::autofill::Saved::Same) => return json!({ "offer": null }),
-        Ok(crate::autofill::Saved::Nothing) => false,
-        Ok(crate::autofill::Saved::Different(_)) => true,
+    let update = match app_core::autofill::saved_login(state, username, password, &origin) {
+        Ok(app_core::autofill::Saved::Same) => return json!({ "offer": null }),
+        Ok(app_core::autofill::Saved::Nothing) => false,
+        Ok(app_core::autofill::Saved::Different(_)) => true,
         Err(AppError::Locked) => return json!({ "error": "locked" }),
         Err(_) => return json!({ "error": "failed" }),
     };
@@ -843,7 +843,7 @@ fn answer_offer(
     if !keep {
         return json!({ "discarded": true });
     }
-    crate::autofill::save(
+    app_core::autofill::save(
         state,
         &site_name(&offer.origin),
         &offer.username,
@@ -1140,7 +1140,7 @@ mod tests {
         };
         let stored = state.read_session(|s| s.vaults.item(&vault, &item))?;
         assert_eq!(
-            crate::autofill::first(&stored, FieldKind::Password),
+            app_core::autofill::first(&stored, FieldKind::Password),
             Some("second-pw")
         );
         assert_eq!(

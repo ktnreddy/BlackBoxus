@@ -17,6 +17,7 @@ pub mod log;
 pub mod login;
 pub mod prelogin;
 pub mod recovery;
+pub mod security_key;
 pub mod transparency;
 pub mod two_step;
 pub mod vaults;

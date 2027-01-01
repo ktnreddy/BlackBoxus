@@ -6,9 +6,9 @@ The desktop app lives in `apps/desktop`. It is built with
 else runs in Rust (`src-tauri/`) on top of `client-core`.
 
 Windows is the first platform. Linux packages (.deb and AppImage) are built
-too, and a Mac app (see [apple.md](apple.md)). The same app also builds for
-Android ([android.md](android.md)) and iPhone and iPad
-([apple.md](apple.md)).
+too, and a Mac app (see [apple.md](apple.md)). The phone
+apps are native ones of their own: [android.md](android.md) and
+[apple.md](apple.md).
 
 ## How it is split
 
@@ -418,7 +418,7 @@ Tests keep the Secret Key in memory only. On Linux, the app uses the
 desktop's Secret Service when there is one.
 
 On Linux, building also needs the WebKitGTK development libraries:
-`libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`.
+`libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libudev-dev`.
 
 ## Installer
 

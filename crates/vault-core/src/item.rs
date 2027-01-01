@@ -31,9 +31,9 @@ pub const MAX_ENVELOPE_LEN: usize = 32_922;
 
 const FORMAT_VERSION: u16 = 1;
 /// The newest content schema this version reads and writes (spec 6.3).
-/// Items that use only schema 1's field kinds are still written as
-/// schema 1, so older apps keep reading them.
-const SCHEMA_VERSION: u8 = 2;
+/// Items are written in the oldest schema that has all their field kinds,
+/// so older apps keep reading those that use nothing newer.
+const SCHEMA_VERSION: u8 = 3;
 const HEADER_LEN: usize = 42;
 const WRAPPED_KEY_LEN: usize = 72;
 const LABEL_ITEM_KEY: &[u8] = b"BlackBoxus v1 item-key";
@@ -189,6 +189,12 @@ pub enum FieldKind {
     PasskeyPrivateKey,
     /// A passkey's COSE algorithm, as decimal digits (`-7` or `-8`).
     PasskeyAlgorithm,
+
+    // Schema 3 (spec section 6.3).
+    /// What another field held before it was changed or removed. The label
+    /// is when, Unix milliseconds, a space, and the field's kind code; the
+    /// value is the field's own label, a line break, and what it held.
+    FieldHistory,
 }
 
 impl FieldKind {
@@ -220,12 +226,17 @@ impl FieldKind {
             Self::PasskeyUserDisplayName => 24,
             Self::PasskeyPrivateKey => 25,
             Self::PasskeyAlgorithm => 26,
+            Self::FieldHistory => 27,
         }
     }
 
     /// The first schema version with this kind.
     const fn schema(self) -> u8 {
-        if self.code() <= 12 { 1 } else { 2 }
+        match self.code() {
+            0..=12 => 1,
+            13..=26 => 2,
+            _ => 3,
+        }
     }
 
     const fn from_code(code: u8) -> Option<Self> {
@@ -256,6 +267,7 @@ impl FieldKind {
             24 => Some(Self::PasskeyUserDisplayName),
             25 => Some(Self::PasskeyPrivateKey),
             26 => Some(Self::PasskeyAlgorithm),
+            27 => Some(Self::FieldHistory),
             _ => None,
         }
     }
@@ -272,6 +284,7 @@ impl FieldKind {
                 | Self::CustomConcealed
                 | Self::PasswordHistory
                 | Self::PasskeyPrivateKey
+                | Self::FieldHistory
         )
     }
 }
@@ -465,6 +478,22 @@ pub fn is_date(text: &str) -> bool {
 /// Most old passwords kept per login.
 pub const MAX_PASSWORD_HISTORY: usize = 10;
 
+/// Most earlier values of other fields kept per item.
+pub const MAX_FIELD_HISTORY: usize = 30;
+
+/// Most bytes those earlier values may take together, so a history never
+/// crowds out the item itself.
+pub const MAX_FIELD_HISTORY_BYTES: usize = 8192;
+
+/// What a field of an item held before it was changed or removed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OldValue {
+    /// When it was replaced, Unix milliseconds.
+    pub at_ms: u64,
+    /// The field, as it was.
+    pub field: Field,
+}
+
 /// Longest tag, in bytes.
 pub const MAX_TAG_BYTES: usize = 64;
 
@@ -655,6 +684,170 @@ impl Item {
     /// Clears the password history.
     pub fn clear_password_history(&mut self) {
         self.remove_kind(FieldKind::PasswordHistory);
+    }
+
+    /// Records what this item's fields hold that `new` fields no longer
+    /// will, at `now_ms`. Call it on the item before the change. A value
+    /// that only moved or got another label isn't a change. The login's
+    /// password is left to [`Item::remember_password`] if `new` has one.
+    pub fn remember_fields(&mut self, new: &[Field], now_ms: u64) {
+        let has_password = new
+            .iter()
+            .any(|f| f.kind == FieldKind::Password && !f.value.is_empty());
+        let mut password_seen = false;
+        let mut old: Vec<Field> = Vec::new();
+        for f in &self.fields {
+            // Only what a person types: the app's own details aren't.
+            if f.kind.schema() != 1 || f.value.is_empty() {
+                continue;
+            }
+            if f.kind == FieldKind::Password && !password_seen {
+                password_seen = true;
+                if has_password {
+                    continue;
+                }
+            }
+            if new.iter().any(|n| n.kind == f.kind && n.value == f.value) {
+                continue;
+            }
+            let label = f.label.replace(['\n', '\r'], " ");
+            let value = Zeroizing::new(format!("{label}\n{}", f.value.as_str()));
+            old.push(Field {
+                kind: FieldKind::FieldHistory,
+                label: format!("{now_ms} {}", f.kind.code()),
+                value,
+            });
+        }
+        if old.is_empty() {
+            return;
+        }
+        self.fields.extend(old);
+        self.trim_field_history();
+    }
+
+    /// Keeps the newest [`MAX_FIELD_HISTORY`] earlier values, within
+    /// [`MAX_FIELD_HISTORY_BYTES`].
+    fn trim_field_history(&mut self) {
+        let mut all: Vec<Field> = Vec::new();
+        self.fields.retain(|f| {
+            let history = f.kind == FieldKind::FieldHistory;
+            if history {
+                all.push(f.clone());
+            }
+            !history
+        });
+        all.sort_by_key(|f| core::cmp::Reverse(old_value(f).map_or(0, |o| o.at_ms)));
+        let mut room = MAX_FIELD_HISTORY_BYTES;
+        let mut kept = 0_usize;
+        for f in all {
+            if kept < MAX_FIELD_HISTORY && f.value.len() <= room {
+                room = room.saturating_sub(f.value.len());
+                kept = kept.saturating_add(1);
+                self.fields.push(f);
+            }
+        }
+    }
+
+    /// Drops the oldest earlier values until the item is small enough to
+    /// save. They are never the reason it can't be.
+    pub fn fit_history(&mut self) {
+        let largest = PADDING_BUCKETS.last().copied().unwrap_or(0);
+        // One byte is always padding (spec section 6.4).
+        while !self.encode().is_ok_and(|c| c.len() < largest) {
+            let oldest = self
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.kind == FieldKind::FieldHistory)
+                .min_by_key(|(_, f)| old_value(f).map_or(0, |o| o.at_ms))
+                .map(|(i, _)| i);
+            let Some(i) = oldest else { return };
+            self.fields.remove(i);
+        }
+    }
+
+    /// Every earlier value kept, passwords included, newest first.
+    #[must_use]
+    pub fn history(&self) -> Vec<OldValue> {
+        let mut out: Vec<OldValue> = self.fields.iter().filter_map(old_value).collect();
+        out.sort_by_key(|o| core::cmp::Reverse(o.at_ms));
+        out
+    }
+
+    /// Puts the earlier value at `index` of [`Item::history`] back in its
+    /// field, at `now_ms`. What the field holds now joins the history, so
+    /// this can be undone the same way. Returns `false`, changing nothing,
+    /// if there is no such value.
+    pub fn restore_old(&mut self, index: usize, now_ms: u64) -> bool {
+        let Some(old) = self.history().into_iter().nth(index) else {
+            return false;
+        };
+        if let Some(i) = self
+            .fields
+            .iter()
+            .position(|f| old_value(f).as_ref() == Some(&old))
+        {
+            self.fields.remove(i);
+        }
+        let mut new: Vec<Field> = self
+            .fields
+            .iter()
+            .filter(|f| f.kind.schema() == 1)
+            .cloned()
+            .collect();
+        // The same field if it is still there, else one of its kind that
+        // the app shows alone (a login's username), else a field of its own.
+        let single = !matches!(
+            old.field.kind,
+            FieldKind::CustomText | FieldKind::CustomConcealed | FieldKind::Url
+        );
+        let place = new
+            .iter()
+            .position(|f| f.kind == old.field.kind && f.label == old.field.label)
+            .or_else(|| new.iter().position(|f| single && f.kind == old.field.kind));
+        match place.and_then(|i| new.get_mut(i)) {
+            Some(f) => f.value = old.field.value,
+            None => new.push(old.field),
+        }
+        if let Some(password) = new.iter().find(|f| f.kind == FieldKind::Password) {
+            self.remember_password(&password.value, now_ms);
+        }
+        self.remember_fields(&new, now_ms);
+        self.fields.retain(|f| f.kind.schema() != 1);
+        new.append(&mut self.fields);
+        self.fields = new;
+        self.fit_history();
+        true
+    }
+
+    /// Forgets every earlier value, passwords included.
+    pub fn clear_history(&mut self) {
+        self.remove_kind(FieldKind::PasswordHistory);
+        self.remove_kind(FieldKind::FieldHistory);
+    }
+}
+
+/// The earlier value a history field holds, if `f` is one and well formed.
+fn old_value(f: &Field) -> Option<OldValue> {
+    match f.kind {
+        FieldKind::PasswordHistory => Some(OldValue {
+            at_ms: f.label.parse().unwrap_or(0),
+            field: Field {
+                kind: FieldKind::Password,
+                label: String::new(),
+                value: f.value.clone(),
+            },
+        }),
+        FieldKind::FieldHistory => {
+            let (at, code) = f.label.split_once(' ')?;
+            let kind = FieldKind::from_code(code.parse().ok()?).filter(|k| k.schema() == 1)?;
+            let (label, value) = f.value.split_once('\n')?;
+            Some(OldValue {
+                at_ms: at.parse().ok()?,
+                field: Field::labelled(kind, label, value),
+            })
+        }
+        _ => None,
     }
 }
 
@@ -1024,6 +1217,118 @@ mod tests {
         assert!(item.set_expires(None));
         assert_eq!(item.expires(), None);
         assert_eq!(item.schema(), 1);
+    }
+
+    fn typed(values: &[(FieldKind, &str, &str)]) -> Vec<Field> {
+        values
+            .iter()
+            .map(|(k, l, v)| Field::labelled(*k, l, v))
+            .collect()
+    }
+
+    #[test]
+    fn field_history_records_what_changed_and_puts_it_back() {
+        let mut item = Item {
+            item_type: ItemType::Login,
+            created_ms: 1,
+            modified_ms: 1,
+            fields: Vec::new(),
+        };
+        item.fields = typed(&[
+            (FieldKind::Title, "", "Bank"),
+            (FieldKind::Username, "", "old@example.com"),
+            (FieldKind::Password, "", "first"),
+            (FieldKind::CustomText, "Branch", "Pune"),
+        ]);
+        assert_eq!(item.schema(), 1);
+        // The username changes, the custom field goes, and the title stays.
+        let new = typed(&[
+            (FieldKind::Title, "", "Bank"),
+            (FieldKind::Username, "", "new@example.com"),
+            (FieldKind::Password, "", "second"),
+        ]);
+        let mut before = item.clone();
+        before.remember_password("second", 5);
+        before.remember_fields(&new, 5);
+        before.fields.retain(|f| f.kind.schema() != 1);
+        item.fields = new;
+        item.fields.append(&mut before.fields);
+        assert_eq!(item.schema(), 3);
+        let kinds = |i: &Item| {
+            i.history()
+                .iter()
+                .map(|o| (o.field.kind, o.field.value.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let all = kinds(&item);
+        assert_eq!(all.len(), 3);
+        assert!(all.contains(&(FieldKind::Username, "old@example.com".into())));
+        assert!(all.contains(&(FieldKind::CustomText, "Pune".into())));
+        assert!(all.contains(&(FieldKind::Password, "first".into())));
+        assert_eq!(Item::decode(&item.encode().unwrap()).unwrap(), item);
+
+        let at = |i: &Item, kind| i.history().iter().position(|o| o.field.kind == kind);
+        let username = at(&item, FieldKind::Username).unwrap();
+        assert!(item.restore_old(username, 9));
+        assert_eq!(
+            item.first_value(FieldKind::Username),
+            Some("old@example.com")
+        );
+        // What it replaced can be put back in turn, and nothing is doubled.
+        assert_eq!(kinds(&item).len(), 3);
+        assert_eq!(item.history()[0].field.value.as_str(), "new@example.com");
+        let custom = at(&item, FieldKind::CustomText).unwrap();
+        assert!(item.restore_old(custom, 10));
+        let back = item
+            .fields
+            .iter()
+            .find(|f| f.kind == FieldKind::CustomText)
+            .unwrap();
+        assert_eq!(
+            (back.label.as_str(), back.value.as_str()),
+            ("Branch", "Pune")
+        );
+        let password = at(&item, FieldKind::Password).unwrap();
+        assert!(item.restore_old(password, 11));
+        assert_eq!(item.first_value(FieldKind::Password), Some("first"));
+        assert_eq!(item.password_history(), vec![(11, "second")]);
+        assert!(!item.restore_old(99, 12));
+        item.clear_history();
+        assert!(item.history().is_empty());
+        assert_eq!(item.schema(), 1);
+    }
+
+    #[test]
+    fn field_history_is_bounded_and_never_stops_a_save() {
+        let mut item = Item {
+            item_type: ItemType::Login,
+            created_ms: 1,
+            modified_ms: 1,
+            fields: Vec::new(),
+        };
+        for n in 0..50_u64 {
+            item.fields.retain(|f| f.kind != FieldKind::Notes);
+            item.fields
+                .push(Field::new(FieldKind::Notes, &format!("note {n}")));
+            item.remember_fields(&[], 100 + n);
+        }
+        assert_eq!(item.history().len(), MAX_FIELD_HISTORY);
+        assert_eq!(item.history()[0].at_ms, 149);
+        // Two of the largest values leave no room for the whole history.
+        let mut full = item.clone();
+        full.fields.push(Field::new(
+            FieldKind::CustomText,
+            &"x".repeat(MAX_VALUE_BYTES),
+        ));
+        full.fields
+            .push(Field::new(FieldKind::CustomText, &"y".repeat(15_900)));
+        full.fit_history();
+        assert!(full.encode().unwrap().len() < 32_768);
+        assert!(full.history().len() < MAX_FIELD_HISTORY);
+        // Damaged history fields are skipped, not fatal.
+        item.fields
+            .push(Field::new(FieldKind::FieldHistory, "junk"));
+        assert_eq!(item.history().len(), MAX_FIELD_HISTORY);
     }
 
     #[test]

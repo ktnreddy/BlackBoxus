@@ -1,30 +1,81 @@
 # Android app
 
-> From 1.0 the Android app is native (Kotlin and Jetpack Compose, in
-> `apps/android`); see [native-android.md](native-android.md). This page
-> describes the app up to 0.3, built from the desktop app, and the phone
-> behaviour both share.
+The Android app is native: Kotlin with Jetpack Compose, since 1.0 (up to
+0.3 it was the desktop app built for phones). The desktop app is built
+with Tauri. Both run the same Rust code
+for everything that touches keys, vaults or the server, so encryption and
+sync are written, tested and reviewed once.
 
-Up to 0.3, the Android app was the desktop app built for phones. Tauri 2 compiles the
-same Rust code (`apps/desktop/src-tauri`) into a library that Android loads,
-and shows the same Svelte screens in Android's WebView. Everything that
-touches keys stays in Rust, exactly as on the desktop, so the two apps
-cannot drift apart in how they encrypt or check the server.
+## Layers
 
-It needs Android 9 or later and runs on 64-bit ARM phones, which is nearly
-every phone sold since 2017.
+| Layer | Where | What |
+| --- | --- | --- |
+| Shared core | `crates/app-core` | Account, vaults, items, sync, sharing, import and export, health, the generator. No Tauri, no UI. Talks to the platform through small traits (below). |
+| Desktop | `apps/desktop/src-tauri` | Tauri commands that call the core, the browser extension bridge, Windows Hello, the system clipboard. |
+| Android bridge | `apps/android/bridge` | A Rust library loaded by the app. One JNI entry, `invoke(command, json) -> json`, runs a core operation; events (sync hints, import progress) come back through a callback. |
+| Android app | `apps/android/app` | Compose screens, the autofill service, the fingerprint prompt, the clipboard, the file picker and the QR scanner. |
+
+The core reaches the platform through traits, implemented in Rust on the
+desktop and in Kotlin (called back through JNI) on Android:
+
+- `Events`: tells the screens that something changed (sync, import
+  progress, the vaults locking).
+- `HelloKeys` (already there): the key behind the fingerprint or Windows
+  Hello.
+- `SecretClipboard`: copies a secret and clears it again.
+
+## Keeping everyone's data
+
+The native app installs over today's app and opens its data as it is:
+
+- Same package name (`io.github.ktnreddy.blackboxus`) and signing key.
+- Same data folder: Tauri keeps files in the app's data directory
+  (`Context.getDataDir()`), and the native app uses that directory too.
+- Same Secret Key store: the core keeps using `android-native-keyring-store`,
+  which wraps each entry with a Keystore key, so existing entries open.
+- Fingerprint unlock: today's secret is wrapped by the Tauri biometric
+  plugin's Keystore key (AES-GCM, user authentication required). The
+  native app opens it with the same key alias and cipher, so fingerprint
+  unlock keeps working. If that ever fails, the app asks for the master
+  password once and sets fingerprint unlock up again.
+
+## Design
+
+Today's phone design, page by page: the orange-on-black colours, the same
+pages and words. What changes is how it feels: Android's own transitions,
+predictive back gesture, system bottom sheets and dialogs, the system
+fingerprint prompt, haptics, and edge-to-edge layout.
+
+## Building and testing
+
+```sh
+cd apps/android
+./gradlew :app:testDebugUnitTest      # the bridge end to end, and the screens
+./gradlew :app:assembleRelease        # needs keystore.properties to be signed
+```
+
+`ScreensTest` renders every main screen to `app/build/screens` with
+Robolectric, so the design can be checked without a phone. The Rust
+bridge is built by Gradle for arm64, 32-bit ARM and x86_64.
+
+Files (attachments, imports, exports) never pass through Kotlin: the app
+opens them with Android's file picker and hands the open file descriptor
+to Rust (`detachFd()`), which reads or writes it directly. While a picker
+or the camera permission prompt is open the app tells the core, so
+leaving for it doesn't lock.
+
+The QR scanner uses CameraX for the camera and ZXing to read the code, on
+the phone, with no Google Play services.
 
 ## What is different on a phone
 
 | | Desktop | Android |
 | --- | --- | --- |
-| Layout | Vault list, items and the open item side by side | One pane at a time, with the vault menu in a drawer; the back gesture steps back |
 | Secret Key storage | Windows Credential Manager or the Secret Service | Encrypted with a key held in the Android Keystore (in the phone's secure hardware where it has one), stored in the app's private preferences |
 | Clipboard | Kept out of clipboard history and cloud sync | Marked sensitive, so Android shows dots instead of the text in its clipboard preview |
 | Screenshots | Allowed | Blocked: the app sets `FLAG_SECURE`, which also hides it in the recent-apps view and from screen recording and casting |
 | Backups | Not applicable | Turned off: Android's cloud backup and device-to-device transfer skip the app entirely. The vault copies on the phone are sealed with keys that never leave it, so a restored copy would be useless anyway; vaults come back from the server when you sign in |
-| Emergency Kit | Print it or save it as a PDF | Write it down: phones can't print from the app, and screenshots are blocked |
-| Import | Choose a CSV file; the app can delete it afterwards | Choose a file through Android's file picker; the app can only read it, so it reminds you to delete it in your Files app |
+| Emergency Kit | Print it or save it as a PDF | Write it down: screenshots are blocked |
 | Unlocking without the master password | Windows Hello | Fingerprint, with a Keystore key that only works after a strong biometric check. Adding a fingerprint in the phone's settings invalidates the key, so fingerprint unlock turns off until you turn it on again |
 | Filling logins | The browser extension | Android's autofill service, in browsers and other apps (below) |
 | One-time code setup | Paste the setup key | Paste it, or scan the site's QR code with the camera |
@@ -35,111 +86,122 @@ screen. If BlackBoxus is in the background when the 30 seconds are up, it
 clears the clipboard without checking whether you copied something else
 since, because leaving a password there is worse than losing a later copy.
 
-## The project
+## Autofill
 
-| Path | What it is |
-| --- | --- |
-| `apps/desktop/src-tauri/gen/android` | The Android Studio project. Made once by `tauri android init`, then kept in the repository with these changes: |
-| `app/src/main/AndroidManifest.xml` | The internet permission (the QR scanner adds the camera); backups off; the autofill service and its picker |
-| `app/src/main/res/xml/data_extraction_rules.xml` | Excludes everything from cloud backup and device transfer |
-| `app/src/main/java/.../MainActivity.kt` | Sets `FLAG_SECURE` |
-| `app/src/main/java/.../Autofill*.kt`, `BlackBoxusAutofillService.kt` | Autofill in other apps (below) |
-| `app/src/main/res/mipmap-*` | The launcher icons, made from `docs/brand` |
-| `app/build.gradle.kts` | Android 9 minimum; signs release builds when `keystore.properties` exists |
+The fill sheet (`AutofillPickerActivity`) runs in the app's own process,
+so when the vaults are locked it unlocks them in place, with the
+fingerprint (asked for once by itself) or the master password, then fills
+and closes: the person never leaves the page they were signing in to.
+Only when no one is signed in yet does it send them to the app, and bring
+them back once they have (`BackAfterUnlock`). After a fill from a locked
+start, the app's away rules apply again, as when leaving the app itself.
 
-## Autofill in other apps
+Beyond logins:
 
-Choose BlackBoxus in **Settings › Autofill** in the app (it opens the
-phone's setting). Then tapping a username or password field shows **Fill
-with BlackBoxus**. In Chrome, also turn on **Settings › Autofill services
-› Autofill using another service**.
+- **Cards and addresses.** Payment and delivery forms get "Fill a card"
+  or "Fill an address", which lists the saved ones (a card shows only its
+  last four digits) and fills each part into its field, drop-down lists
+  included (expiry month and year, country). Fields are recognised by
+  Android's autofill hints, the page's `autocomplete` attributes, then
+  their names (`AutofillFields.kt`, `Options.kt`). Addresses are saved as
+  named fields ("City", "Postal code"…), which the Rust side reads.
+- **Look-alike sites.** A page with no logins whose address looks like a
+  site that has some (a misspelling, swapped look-alike letters, the name
+  used as a subdomain) gets a warning in the fill sheet instead of an
+  empty list.
+- **One-time codes.** After filling a login that has one, its current
+  code is copied, ready for the next page, and cleared from the
+  clipboard like anything else copied.
+- **Apps and their websites.** An app's sign-in screen lists first the
+  logins of websites it's proven to belong to: the app names its sites in
+  its manifest (`asset_statements`), and the Rust side fetches each site's
+  `/.well-known/assetlinks.json` to check it names the app back, signed
+  with the same key (`AppLinks.kt`, `asset_links.rs`). A login saved from
+  such an app gets that site's address, so it's offered there too. To see
+  other apps' manifests on Android 11+, the app asks to see apps with a
+  launcher icon (`<queries>`); it only ever looks at the app being filled.
+- **Logins saved in apps.** A login saved from an app's sign-in screen
+  is kept under the app too, as the address
+  `androidapp://<package>?cert=<signing key SHA-256>`. Next time that app
+  asks, its logins are offered straight in the dropdown, as a website's
+  are in a browser, and listed first in the picker. The signing key has
+  to match, so another app given the same package name (once the real one
+  is uninstalled) gets nothing; an address typed without `cert` matches
+  the package alone. The item page shows it as an "App" row that opens
+  the app.
+- **Browsers.** A page's domain is trusted only from known browsers
+  (`AutofillFields.BROWSERS`). Most, Chrome among them, report the domain
+  but not the scheme: a page that says it's `http` gets no login saved for
+  `https`, and one that doesn't say is taken as `https`.
+- **Two-screen sign-ins.** A username typed on its own screen is kept
+  until the password screen (`SaveInfo.FLAG_DELAY_SAVE`), so the save
+  offered there includes it, and the login with that username is listed
+  first there (`SplitSignIn`).
 
-- The offer itself holds nothing from the vaults. Choosing it opens a
-  picker (`AutofillPickerActivity`), and only the login picked there goes
-  back to Android.
-- The Kotlin code holds no vault data either. It asks the Rust side
-  through a small Tauri plugin (`AutofillPlugin`, `src/autofill.rs`):
-  Rust waits for the next question, answers it and waits again. So the app
-  must be running and unlocked; otherwise the picker offers to open it.
-- In a browser on the list in `AutofillFields.kt`, only logins for the
-  page's site are listed, with the browser extension's matching rules
-  (same registrable domain; a login saved for `https` is never offered to
-  an `http` page). Rust checks the match again before handing over the
-  password.
-- Any app can claim a web domain for its fields, so web domains from other
-  apps are ignored. There, nothing is matched automatically: the picker
-  names the app and you search for the login yourself.
-- On Android 11 and later, keyboards that support it (Gboard, Samsung
-  Keyboard) show the offer in their suggestion strip instead of a dropdown
-  (`androidx.autofill`'s inline suggestion template).
-- **Saving.** When a form with a password field is sent, Android asks
-  "Save to BlackBoxus?". Choosing Save keeps what was typed in memory only
-  (`PendingSave`, for five minutes) and opens `AutofillSaveActivity`,
-  which asks the person to confirm the name. Rust then updates the login
-  for the same site (or, in apps, the same title) and username, or makes a
-  new one in the first vault the account owns. If BlackBoxus is locked,
-  the person unlocks it and comes back, and the save goes through then.
-- Settings › Autofill shows what happened the last time Android asked
-  (which app, and whether the offer was shown), and whether Chrome is set
-  to use another autofill service, read from Chrome's documented content
-  provider. Only the package name, time and outcome are kept.
+## Passkeys
 
-The Rust side switches by platform: `browser_mobile.rs` stands in for the
-browser bridge, `clipboard_mobile.rs` for the clipboard, and `storage.rs`
-picks the Android Keystore store. The window learns it is on a phone from
-`mobile` in the app status.
+On Android 14 and later, BlackBoxus is a Credential Manager provider
+(`passkeys/`): it makes, keeps and uses passkeys for websites and apps,
+and offers passwords through the same sheet. Settings › Autofill & passkeys says
+whether it's turned on and opens Android's setting. The keys are made and
+used in the Rust side (`passkey.rs`), and a passkey is kept on the login
+for that site, so it syncs and is shared with the vault like the rest. A
+browser's page is trusted only from browsers on Google's list
+(`res/raw/privileged_browsers.json`); an app only for sites that name it
+in their `assetlinks.json`. Using a passkey asks for the fingerprint or
+screen lock first. See `docs/design/passkeys.md`.
 
-## Getting the app without building it
+## Adding a device and new sign-ins
 
-Every push that changes the app runs the **Desktop** workflow on GitHub,
-whose **Android app** job builds an APK. Open the run under **Actions**,
-download `blackboxus-android-apk`, unzip it, copy the `.apk` to your phone
-and open it there. Android asks you to allow installing apps from that
-source the first time.
+A new phone can sign in without typing the Secret Key: Sign in › "Use a
+signed-in device" shows a QR code, and on a signed-in phone Settings ›
+Sign-in & devices › Add a device scans it and asks before sending the email and Secret Key,
+encrypted so only that code can open them (spec section 10.3). The new
+phone then asks for the master password, which is never sent.
 
-Without a signing key set up (below), each run signs its APK with a new,
-throwaway key. Android refuses to install an APK over one signed with a
-different key, so uninstall the old app first. That also deletes the
-phone's copy of your vaults and Secret Key, and you'll need your Emergency
-Kit to sign in again.
+Each install keeps a random device ID, sent when signing in. When the
+account signs in on a device it hadn't used before, its other devices
+show "New sign-in" at the top, with "That was me" and "Sign it out".
 
-## Building it yourself
+## Shortcuts on the app's icon
 
-You need, once:
+Pressing and holding the icon offers New password (the generator) and
+Search (the vault list, ready to type). They wait until the vaults are
+unlocked (`ui/QuickActions.kt`, `res/xml/shortcuts.xml`).
 
-1. Android Studio, which installs the Android SDK.
-2. In Android Studio's SDK Manager, under **SDK Tools**: the **NDK (Side
-   by side)** and **Android SDK Command-line Tools**.
-3. Java 17 or later (Android Studio's own works).
-4. The Rust targets: `rustup target add aarch64-linux-android x86_64-linux-android`.
-5. Environment variables pointing at the SDK and NDK. On Windows:
+## Update over the Tauri app: checking on a real phone
 
-   ```powershell
-   [Environment]::SetEnvironmentVariable("ANDROID_HOME", "$env:LocalAppData\Android\Sdk", "User")
-   [Environment]::SetEnvironmentVariable("NDK_HOME", "$env:LocalAppData\Android\Sdk\ndk\<version>", "User")
-   [Environment]::SetEnvironmentVariable("JAVA_HOME", "C:\Program Files\Android\Android Studio\jbr", "User")
-   ```
+Before 1.0 is released, on a phone with the current Tauri release
+installed, signed in, with fingerprint unlock on, a few items (one with an
+attachment and a one-time code) and an item changed offline but not yet
+synced:
 
-   On Linux or macOS, `export` the same three in your shell profile.
+1. Build the native APK with the release key (the Android job of the
+   Desktop workflow, or `assembleRelease` with `keystore.properties`).
+2. Install it over the old app: `adb install -r BlackBoxus.apk`, or open
+   the APK on the phone. Android must say "update", not "install"; if it
+   refuses, the signing key differs: stop.
+3. Open it. It should show the unlock screen with the account's email,
+   not the welcome screen.
+4. Unlock with the fingerprint. If it asks for the master password
+   instead, note it (the fingerprint key didn't carry over), unlock with
+   the password and turn fingerprint unlock on again in Settings.
+5. Check the vaults and items are there, the offline change syncs, the
+   attachment opens and the one-time code matches another device.
+6. Settings › Autofill & passkeys: choose BlackBoxus again if Android asks, then fill
+   a login in Chrome and in an app, and save a new one.
+7. Lock, leave the app for longer than "Lock after", come back: it must be
+   locked.
 
-Then, from `apps/desktop`:
+## Order of work
 
-```sh
-npm ci
-npx tauri android dev            # runs on a connected phone or a running emulator
-npx tauri android build --apk --target aarch64
-```
-
-`android dev` opens the app with live reload of the screens. On a real
-phone, connected by USB with developer options and USB debugging on, Tauri
-points it at this computer's address; the phone and computer must be on the
-same network. Debug builds of the Rust code are slow at stretching the
-master password, so unlocking takes several seconds there; release builds
-take about a second.
-
-`android build` puts the APK under
-`src-tauri/gen/android/app/build/outputs/apk/`. Add `--aab` instead of
-`--apk` for the bundle Google Play wants.
+1. Move the app logic from the desktop app into `crates/app-core`; the
+   desktop app keeps working, with every test passing. Done.
+2. The Android bridge library, tested from the JVM. Done.
+3. Compose screens: sign-in and unlock first, then vaults and items,
+   then settings, sharing, import and export, autofill. Done.
+4. Check that an update over today's app keeps the account, vaults and
+   fingerprint unlock, on a real phone, before release (above).
 
 ## Signing
 
@@ -154,7 +216,7 @@ keytool -genkeypair -keystore blackboxus-upload.jks -storetype PKCS12 -alias upl
 
 Keep `blackboxus-upload.jks` outside the repository (`.gitignore` refuses
 `*.jks` and `keystore.properties` anyway). To sign local builds, create
-`apps/desktop/src-tauri/gen/android/keystore.properties`:
+`apps/android/keystore.properties`:
 
 ```properties
 storeFile=/full/path/to/blackboxus-upload.jks
@@ -183,12 +245,4 @@ encrypted.
 
 Without Play, the APK from GitHub can be shared directly, or listed in
 F-Droid, which builds from source and needs the app to be free software
-with no proprietary dependencies. The QR scanner uses Google's ML Kit
-(through Play services), which F-Droid does not accept, so an F-Droid
-build would need the scanner left out or replaced first. Without Play
-services the scanner doesn't work; pasting the setup key still does.
-
-## Still to do
-
-- **Passkeys**, through Android's Credential Manager (see
-  `docs/design/passkeys.md`).
+with no proprietary dependencies.

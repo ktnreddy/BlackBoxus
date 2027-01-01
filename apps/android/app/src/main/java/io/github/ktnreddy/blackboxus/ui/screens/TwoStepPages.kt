@@ -1,5 +1,6 @@
 package io.github.ktnreddy.blackboxus.ui.screens
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,29 +30,35 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.ktnreddy.blackboxus.core.Api
+import io.github.ktnreddy.blackboxus.core.SecurityKey
+import io.github.ktnreddy.blackboxus.core.SecurityKeys
 import io.github.ktnreddy.blackboxus.core.SignInEntry
 import io.github.ktnreddy.blackboxus.core.TwoStepSetup
 import io.github.ktnreddy.blackboxus.core.TwoStepStatus
 import io.github.ktnreddy.blackboxus.core.errorMessage
+import io.github.ktnreddy.blackboxus.ui.AppIcon
 import io.github.ktnreddy.blackboxus.ui.BigButton
 import io.github.ktnreddy.blackboxus.ui.ButtonKind
 import io.github.ktnreddy.blackboxus.ui.ErrorText
 import io.github.ktnreddy.blackboxus.ui.Field
+import io.github.ktnreddy.blackboxus.ui.LinkButton
 import io.github.ktnreddy.blackboxus.ui.Note
 import io.github.ktnreddy.blackboxus.ui.Palette
 import io.github.ktnreddy.blackboxus.ui.Type
-import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * Settings › Two-step login: an authenticator app's code after the master
  * password and Secret Key, on a device that hasn't passed it for 30 days.
  */
 @Composable
-internal fun TwoStepPage(onBack: () -> Unit, onNotice: (String) -> Unit) {
+internal fun TwoStepPage(onBack: () -> Unit, onNotice: (String) -> Unit, start: TwoStepStatus? = null) {
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf<TwoStepStatus?>(null) }
+    var status by remember { mutableStateOf(start) }
     var setup by remember { mutableStateOf<TwoStepSetup?>(null) }
     var codes by remember { mutableStateOf<List<String>?>(null) }
     /** Turning off, or new backup codes: the master password is asked first. */
@@ -60,7 +67,11 @@ internal fun TwoStepPage(onBack: () -> Unit, onNotice: (String) -> Unit) {
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    /** Adding a security key, or the one being removed. */
+    var adding by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<SecurityKey?>(null) }
     LaunchedEffect(Unit) {
+        if (start != null) return@LaunchedEffect
         runCatching { Api.twoStepStatus() }.onSuccess { status = it }.onFailure { error = errorMessage(it) }
     }
 
@@ -147,11 +158,22 @@ internal fun TwoStepPage(onBack: () -> Unit, onNotice: (String) -> Unit) {
 
     val action = confirming
     if (action != null) {
+        val danger = action != "codes"
         PageScreen(
-            if (action == "off") "Turn off two-step login" else "New backup codes", { confirming = null; password = "" }, backLabel = "Back", form = true,
+            when (action) {
+                "off" -> "Turn off two-step login"
+                "key" -> "Remove security key"
+                else -> "New backup codes"
+            },
+            { confirming = null; password = "" }, backLabel = "Back", form = true,
             footer = {
                 BigButton(
-                    if (busy) "Working…" else if (action == "off") "Turn off" else "Make new codes",
+                    when {
+                        busy -> "Working…"
+                        action == "off" -> "Turn off"
+                        action == "key" -> "Remove"
+                        else -> "Make new codes"
+                    },
                     {
                         val p = password
                         run {
@@ -159,6 +181,10 @@ internal fun TwoStepPage(onBack: () -> Unit, onNotice: (String) -> Unit) {
                                 Api.twoStepTurnOff(p)
                                 status = TwoStepStatus(false, 0)
                                 onNotice("Two-step login is off.")
+                            } else if (action == "key") {
+                                removing?.let { Api.securityKeyRemove(p, it.id) }
+                                status = Api.twoStepStatus()
+                                onNotice("Security key removed.")
                             } else {
                                 codes = Api.twoStepNewCodes(p)
                             }
@@ -167,17 +193,29 @@ internal fun TwoStepPage(onBack: () -> Unit, onNotice: (String) -> Unit) {
                         }
                     },
                     enabled = !busy && password.isNotEmpty(), flow = true,
-                    kind = if (action == "off") ButtonKind.Danger else ButtonKind.Primary,
+                    kind = if (danger) ButtonKind.Danger else ButtonKind.Primary,
                 )
             },
         ) {
             PageLede(
-                if (action == "off") "New devices will need only your master password and Secret Key again."
-                else "Your old backup codes stop working.",
+                when (action) {
+                    "off" -> "New devices will need only your master password and Secret Key again."
+                    "key" -> "It no longer signs you in. Your authenticator app and backup codes still do."
+                    else -> "Your old backup codes stop working."
+                },
                 form = true,
             )
             Field(password, { password = it }, label = "Master password", password = true, enabled = !busy, imeAction = ImeAction.Done)
             ErrorText(error)
+        }
+        return
+    }
+
+    if (adding) {
+        AddKeyPage({ adding = false }) {
+            adding = false
+            onNotice("Security key added. Keep your backup codes too, in case you lose it.")
+            run { status = Api.twoStepStatus() }
         }
         return
     }
@@ -192,6 +230,25 @@ internal fun TwoStepPage(onBack: () -> Unit, onNotice: (String) -> Unit) {
             null -> Text(if (error.isEmpty()) "Checking…" else "", style = Type.small)
             else -> if (st.enabled) {
                 Note("On. ${st.backup_codes_left} backup code${if (st.backup_codes_left == 1) "" else "s"} left.")
+                if (st.keys.isNotEmpty()) {
+                    val format = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+                    BoxCard {
+                        st.keys.forEachIndexed { i, k ->
+                            if (i > 0) Hair()
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Security key ${i + 1}", style = Type.body)
+                                    Text("Added ${format.format(Date(k.added_ms))}", style = Type.small)
+                                }
+                                LinkButton("Remove", { removing = k; confirming = "key" })
+                            }
+                        }
+                    }
+                }
+                if (st.keys.size < 5) BigButton("Add a security key", { adding = true }, kind = ButtonKind.Ghost, enabled = !busy, icon = AppIcon.Key)
                 BigButton("New backup codes", { confirming = "codes" }, kind = ButtonKind.Ghost, enabled = !busy)
                 BigButton("Turn off", { confirming = "off" }, kind = ButtonKind.Danger, enabled = !busy)
             } else {
@@ -199,6 +256,63 @@ internal fun TwoStepPage(onBack: () -> Unit, onNotice: (String) -> Unit) {
                 Note("If you lose your authenticator and your backup codes, your recovery key still gets you in, and turns two-step login off.")
             }
         }
+        ErrorText(error)
+    }
+}
+
+/** Adds a security key: the master password, then the key itself. */
+@Composable
+internal fun AddKeyPage(onBack: () -> Unit, onAdded: () -> Unit) {
+    val activity = LocalActivity.current
+    val scope = rememberCoroutineScope()
+    var password by remember { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
+    var asksPin by remember { mutableStateOf(false) }
+    var waiting by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var error by remember { mutableStateOf("") }
+
+    fun add() {
+        val on = activity ?: return
+        if (job != null || password.isEmpty() || (asksPin && pin.isEmpty())) return
+        error = ""
+        val typed = pin.ifEmpty { null }
+        pin = ""
+        job = scope.launch {
+            try {
+                val ask = Api.securityKeyStart()
+                waiting = true
+                val made = SecurityKeys.add(on, ask, typed)
+                waiting = false
+                Api.securityKeyAdd(password, ask.client_data, made)
+                password = ""
+                onAdded()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if ((e as? io.github.ktnreddy.blackboxus.core.CoreException)?.code == "key_pin_needed") asksPin = true
+                else error = errorMessage(e)
+            } finally {
+                waiting = false
+                job = null
+            }
+        }
+    }
+    PageScreen(
+        "Add a security key", { job?.cancel(); onBack() }, backLabel = "Back", form = true,
+        footer = {
+            if (waiting) BigButton("Stop", { job?.cancel() }, kind = ButtonKind.Ghost, flow = true)
+            else BigButton(
+                if (job != null) "Adding…" else "Add this key", ::add,
+                enabled = job == null && password.isNotEmpty() && (!asksPin || pin.isNotEmpty()), flow = true,
+            )
+        },
+    ) {
+        PageLede("Any FIDO2 key works, such as a YubiKey. It signs you in on a new device in place of the code.", form = true)
+        Field(password, { password = it }, label = "Master password", password = true, enabled = job == null, imeAction = if (asksPin) ImeAction.Next else ImeAction.Done)
+        if (asksPin) Field(pin, { pin = it }, label = "Your security key's PIN", password = true, enabled = job == null, imeAction = ImeAction.Done)
+        if (waiting) Note(KEY_HINT)
+        else Note("iPhones can't use security keys with BlackBoxus. There, sign in with the code from your authenticator app or a backup code.")
         ErrorText(error)
     }
 }

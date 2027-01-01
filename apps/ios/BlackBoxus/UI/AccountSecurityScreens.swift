@@ -114,8 +114,10 @@ struct TwoStepScreen: View {
     @State private var status: TwoStepStatus?
     @State private var setup: TwoStepSetup?
     @State private var codes: [String]?
-    /// "off" or "codes": the master password is asked first.
+    /// "off", "codes" or "key": the master password is asked first.
     @State private var confirming: String?
+    /// The security key being removed.
+    @State private var removing: SecurityKey?
     @State private var code = ""
     @State private var password = ""
     @State private var busy = false
@@ -176,16 +178,20 @@ struct TwoStepScreen: View {
                     ErrorText(text: error).listRowBackground(Color.clear)
                 }
             } else if let action = confirming {
-                FormPage(title: action == "off" ? "Turn off two-step login" : "New backup codes",
-                         lede: action == "off" ? "New devices will need only your master password and Secret Key again." : "Your old backup codes stop working.",
-                         button: busy ? "Working…" : action == "off" ? "Turn off" : "Make new codes",
-                         busy: busy, enabled: !password.isEmpty, destructive: action == "off") {
+                let words = Self.words(action)
+                FormPage(title: words.title, lede: words.lede,
+                         button: busy ? "Working…" : words.button,
+                         busy: busy, enabled: !password.isEmpty, destructive: action != "codes") {
                     let p = password
                     run {
                         if action == "off" {
                             try await Api.twoStepTurnOff(p)
                             status = TwoStepStatus(enabled: false, backupCodesLeft: 0)
                             store.notify("Two-step login is off.")
+                        } else if action == "key", let key = removing {
+                            try await Api.securityKeyRemove(password: p, id: key.id)
+                            status = try await Api.twoStepStatus()
+                            store.notify("Security key removed.")
                         } else {
                             codes = try await Api.twoStepNewCodes(p)
                         }
@@ -209,6 +215,23 @@ struct TwoStepScreen: View {
                                 Label("On. \(status.backupCodesLeft) backup code\(status.backupCodesLeft == 1 ? "" : "s") left.", image: "circle-check")
                                 Button("New backup codes") { confirming = "codes" }.disabled(busy)
                                 Button("Turn off", role: .destructive) { confirming = "off" }.disabled(busy)
+                            }
+                            .listRowBackground(Color.bbPanel)
+                            Section {
+                                ForEach(Array(status.keys.enumerated()), id: \.element.id) { i, key in
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("Security key \(i + 1)")
+                                            Text("Added \(Dates.dayTime(key.addedMs))").font(.footnote).foregroundStyle(Color.bbMuted)
+                                        }
+                                        Spacer()
+                                        Button("Remove") { removing = key; confirming = "key" }
+                                            .buttonStyle(.borderless).disabled(busy)
+                                            .accessibilityLabel("Remove security key \(i + 1)")
+                                    }
+                                }
+                            } footer: {
+                                Text("Security keys are added in BlackBoxus on Android or a computer, and sign you in there. On this \(Device.name), use the code from your authenticator app or a backup code.")
                             }
                             .listRowBackground(Color.bbPanel)
                         } else {
@@ -241,6 +264,14 @@ struct TwoStepScreen: View {
         .task {
             if Preview.isOn { status = TwoStepStatus(enabled: false); return }
             do { status = try await Api.twoStepStatus() } catch { self.error = errorMessage(error) }
+        }
+    }
+
+    private static func words(_ action: String) -> (title: String, lede: String, button: String) {
+        switch action {
+        case "off": ("Turn off two-step login", "New devices will need only your master password and Secret Key again.", "Turn off")
+        case "key": ("Remove security key", "It no longer signs you in. Your authenticator app and backup codes still do.", "Remove")
+        default: ("New backup codes", "Your old backup codes stop working.", "Make new codes")
         }
     }
 

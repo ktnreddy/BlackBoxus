@@ -38,7 +38,7 @@ object Colors {
     /** Strength meter. */
     val fair = Color(0xFFFBBF24)
     val strong = Color(0xFF86EFAC)
-    /** Letter badge tints (apps/desktop/src/mobile/tint.ts). */
+    /** Letter badge tints. */
     val tints = listOf(
         Color(0xFFFFB27F), Color(0xFF93C5FD), Color(0xFFD4D4D8), Color(0xFFF4F4F5),
         Color(0xFFFCD34D), Color(0xFF86EFAC), Color(0xFFFCA5A5),

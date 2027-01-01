@@ -8,6 +8,7 @@
   "permissions": [
     "nativeMessaging",
     "activeTab",
+    "contextMenus",
     "scripting",
     "storage"
   ],

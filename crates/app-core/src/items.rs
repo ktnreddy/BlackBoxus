@@ -113,6 +113,16 @@ pub struct FieldView {
     pub concealed: bool,
 }
 
+/// What a field held before it was changed or removed, as shown.
+#[derive(Debug, Clone, Serialize)]
+pub struct OldValueView {
+    /// When it was replaced, Unix milliseconds.
+    pub at_ms: u64,
+    /// The field, as it was.
+    #[serde(flatten)]
+    pub field: FieldView,
+}
+
 /// An item, as shown.
 #[derive(Debug, Clone, Serialize)]
 pub struct ItemView {
@@ -141,9 +151,9 @@ pub struct ItemView {
     pub trashed_ms: Option<u64>,
     /// When it was archived, if it is.
     pub archived_ms: Option<u64>,
-    /// When old passwords were replaced, newest first. The passwords
-    /// themselves are revealed one at a time.
-    pub password_history: Vec<u64>,
+    /// What its fields held before, newest first. Concealed ones are
+    /// revealed one at a time.
+    pub history: Vec<OldValueView>,
     /// Attached files: their names and sizes, never their keys.
     pub attachments: Vec<AttachmentView>,
     /// The login's passkey, if it has one: its site and account, never its
@@ -319,6 +329,17 @@ pub fn website(item: &Item) -> Option<String> {
     }
 }
 
+/// A field as shown, its value left out if concealed.
+fn field_view(f: &Field) -> FieldView {
+    let (kind, concealed) = kind_info(f.kind);
+    FieldView {
+        kind,
+        label: f.label.clone(),
+        value: (!concealed).then(|| f.value.to_string()),
+        concealed,
+    }
+}
+
 /// The detail view of an item, concealed values left out.
 pub fn view(id: &ItemId, item: &Item) -> ItemView {
     let mut title_seen = false;
@@ -331,15 +352,7 @@ pub fn view(id: &ItemId, item: &Item) -> ItemView {
             title_seen |= f.kind == FieldKind::Title;
             !heading && in_form(f.kind)
         })
-        .map(|f| {
-            let (kind, concealed) = kind_info(f.kind);
-            FieldView {
-                kind,
-                label: f.label.clone(),
-                value: (!concealed).then(|| f.value.to_string()),
-                concealed,
-            }
-        })
+        .map(field_view)
         .collect();
     ItemView {
         id: wire::b64(id.as_bytes()),
@@ -360,7 +373,14 @@ pub fn view(id: &ItemId, item: &Item) -> ItemView {
         expires: item.expires().map(str::to_owned),
         trashed_ms: item.trashed_ms(),
         archived_ms: item.archived_ms(),
-        password_history: item.password_history().iter().map(|(at, _)| *at).collect(),
+        history: item
+            .history()
+            .iter()
+            .map(|old| OldValueView {
+                at_ms: old.at_ms,
+                field: field_view(&old.field),
+            })
+            .collect(),
         attachments: attachments(item)
             .into_iter()
             .map(|a| AttachmentView {
@@ -551,7 +571,7 @@ pub fn field_at(item: &Item, index: usize) -> Result<&Field, AppError> {
 /// Builds an item from the edit form. Empty fields are dropped. When it
 /// replaces `existing`, the details the form doesn't edit (favourite,
 /// trash, archive, attachments, passkeys) are kept, tags are kept unless
-/// the form gives new ones, and a changed password goes into the history.
+/// the form gives new ones, and what changed goes into the history.
 ///
 /// # Errors
 ///
@@ -598,6 +618,7 @@ pub fn build(
         if let Some(new) = first(&item, FieldKind::Password) {
             kept.remember_password(new, now_ms);
         }
+        kept.remember_fields(&item.fields, now_ms);
         item.fields.extend(
             kept.fields
                 .into_iter()
@@ -613,6 +634,7 @@ pub fn build(
             return Err(AppError::InvalidItem);
         }
     }
+    item.fit_history();
     Ok(item)
 }
 
@@ -794,7 +816,8 @@ mod tests {
         // The view and its field numbers leave the kept details out.
         let shown = view(&ItemId::from_bytes([1; 16]), &item);
         assert!(shown.fields.iter().all(|f| f.kind == "password"));
-        assert_eq!(shown.password_history, vec![50]);
+        let earlier = shown.history.iter().find(|o| o.field.kind == "password");
+        assert!(earlier.is_some_and(|o| o.at_ms == 50 && o.field.value.is_none()));
         assert_eq!(field_at(&item, 0)?.value.as_str(), "a-new-password");
         assert_eq!(field_at(&item, 1), Err(AppError::NotFound));
 

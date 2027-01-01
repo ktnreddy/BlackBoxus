@@ -1,4 +1,4 @@
-//! The Android app's way into the shared Rust code (docs/native-android.md).
+//! The Android app's way into the shared Rust code (docs/android.md).
 //!
 //! The app loads this library and talks to it through two calls on its
 //! `Core` object:

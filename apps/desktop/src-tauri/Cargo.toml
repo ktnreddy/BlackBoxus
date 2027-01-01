@@ -1,6 +1,6 @@
 [package]
 name = "blackboxus-desktop"
-description = "The BlackBoxus app for Windows, Linux and Android"
+description = "The BlackBoxus app for Windows, macOS and Linux"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,8 +10,6 @@ publish.workspace = true
 
 [lib]
 name = "blackboxus_desktop"
-# The static and dynamic libraries are what the Android app loads.
-crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
 name = "blackboxus"
@@ -38,10 +36,6 @@ url = "2.5.8"
 vault-core = { version = "1.0.0", path = "../../../crates/vault-core" }
 wire = { version = "1.0.0", path = "../../../crates/wire" }
 zeroize = { version = "1.9", features = ["serde"] }
-
-# The browser extension, the system clipboard and single-instance launches
-# exist only on desktops.
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Encrypts messages to the browser extension (spec section 14).
 aes-gcm = "0.11.1"
 # Copies secrets with Windows told to keep them out of clipboard history
@@ -51,24 +45,22 @@ arboard = { version = "3.6", default-features = false }
 interprocess = "2.4.8"
 # The pairing key exchange with the browser extension.
 p256 = { version = "0.14.0", features = ["ecdh"] }
+# The shortcut that opens quick search from any app, if turned on.
+tauri-plugin-global-shortcut = "2.3.0"
 tauri-plugin-single-instance = "2.5.5"
 
-[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
-# The phone's clipboard, with copies marked sensitive so Android hides them
-# from the clipboard preview.
-tauri-plugin-clipboard-manager = "2.5.0"
-# Reads files picked through the phone's document picker.
-tauri-plugin-fs = "2.7.1"
-# Scanning QR codes for one-time codes (ML Kit on Android, Apple's own
-# camera code on iOS).
-tauri-plugin-barcode-scanner = "2.5.3"
-
-[target.'cfg(any(target_os = "android", target_os = "macos", target_os = "ios"))'.dependencies]
-# Fingerprint, Touch ID and Face ID: whether they are set up, and on
-# Android the Keystore key that works only after a strong biometric check.
+[target.'cfg(target_os = "macos")'.dependencies]
+# Touch ID: whether it is set up.
 tauri-plugin-biometric = "2.5.0"
 
+# Security keys over USB, as in Firefox. Windows does that part itself.
+[target.'cfg(not(windows))'.dependencies]
+authenticator = { version = "0.5.0", default-features = false, features = ["crypto_rust"] }
+
 [target.'cfg(windows)'.dependencies]
+# Windows' own security key window.
+webauthn-authenticator-rs = { version = "0.6.3", default-features = false, features = ["win10"] }
+webauthn-rs-proto = "0.6.3"
 # Where each browser finds the native messaging host.
 windows-registry = "0.100.0"
 # The access list of the named pipe to the native messaging host.

@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 // Icons from Lucide (https://lucide.dev), ISC licence.
 // Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT).
 // All other copyright (c) for Lucide are held by Lucide Contributors 2022.
-// The same icons as the earlier phone app (apps/desktop/src/mobile/icons.ts):
+// The same icons as the earlier phone app:
 // each is one path on a 24x24 grid, drawn with a round stroke.
 
 /** The app's icons. */

@@ -83,12 +83,18 @@ The key set is wrapped with `wrapping_key` using method 2 and uploaded, so the p
 
 Passkey unlock decrypts the key set. Logging in to the server still uses OPAQUE (Section 4) or an existing session; a server-side passkey login can be added in a later version.
 
-## 10.6 Security considerations
+## 10.6 Several accounts on one device
+
+A device MAY hold up to 5 accounts, of which one is in use. Each has its own folder for its account record, offline unlock record, vault copies and device ID (Section 10.3), and its own Secret Key and unlock key in the device's credential store. The accounts have different device IDs, so the server can't tell from them that two share a device.
+
+Switching, or starting to add another account, MUST first lock the one in use, which erases its keys, and MUST drop everything held for it: a sign-in waiting for its code, a two-step secret being set up, a code shown for adding a device, and any secret on the clipboard. Autofill and the browser extension get only the logins of the account in use. An account being added is recorded as the one in use only once it is saved, so closing the app midway returns to the earlier one.
+
+## 10.7 Security considerations
 
 - **Stolen unlocked device.** No unlock method protects data on a device that is already unlocked and under an attacker's control; this is outside the threat model in `docs/architecture.md`. Auto-lock limits the window.
 - **Stolen locked device.** The device key never leaves the secure element, and the master-password path still requires the master password.
 - **Lost passkey.** Removing a passkey means deleting its wrapped copy on the server. Because the key set itself is unchanged, a thief who already copied that wrapped copy and holds the passkey could still use it; after a suspected compromise the user SHOULD replace the key set (Section 5.6).
 
-## 10.7 Test vectors
+## 10.8 Test vectors
 
 [`vectors/10-devices.json`](vectors/10-devices.json) contains a QR code, an encrypted enrolment transfer and a passkey wrapping key made from fixed inputs. They are checked independently with libsodium by [`tools/vectors/verify_devices.py`](../../tools/vectors/verify_devices.py).

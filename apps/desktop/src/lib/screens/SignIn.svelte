@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "../components/Icon.svelte";
+  import KeyStep from "../components/KeyStep.svelte";
   import PasswordField from "../components/PasswordField.svelte";
   import PhoneSignIn from "./PhoneSignIn.svelte";
   import TopNav from "../components/TopNav.svelte";
@@ -33,13 +34,18 @@
         : email.includes("@") && secretKey.trim().length > 0 && password.length > 0),
   );
 
-  async function submit(event: SubmitEvent) {
+  function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!ready) return;
+    if (ready) go();
+  }
+
+  /** `answer`: a security key's, in place of the code. */
+  async function go(answer?: string) {
+    if (busy) return;
     busy = true;
     error = "";
     const [key, pw] = [secretKey, held ?? password];
-    const typedCode = held !== null ? cleanCode(code) : undefined;
+    const typedCode = answer ?? (held !== null ? cleanCode(code) : undefined);
     password = "";
     try {
       onsignedin(await signIn(email.trim(), key, pw, typedCode));
@@ -142,6 +148,7 @@
             Start again
           </button>
         </p>
+        <KeyStep disabled={busy} onanswer={go} onerror={(t) => (error = t)} />
       </div>
     {/if}
 

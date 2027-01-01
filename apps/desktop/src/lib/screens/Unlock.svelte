@@ -1,5 +1,7 @@
 <script lang="ts">
   import Icon from "../components/Icon.svelte";
+  import AccountSelect from "../components/AccountSelect.svelte";
+  import KeyStep from "../components/KeyStep.svelte";
   import PasswordField from "../components/PasswordField.svelte";
   import TopNav from "../components/TopNav.svelte";
   import { cleanCode, errorMessage, needsCode, unlock, unlockWithHello, type AppStatus } from "../api";
@@ -45,13 +47,18 @@
     !busy && (held !== null ? cleanCode(code).length >= 6 : password.length > 0),
   );
 
-  async function submit(event: SubmitEvent) {
+  function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!ready) return;
+    if (ready) go();
+  }
+
+  /** `answer`: a security key's, in place of the code. */
+  async function go(answer?: string) {
+    if (busy) return;
     busy = true;
     error = "";
     const typed = held ?? password;
-    const typedCode = held !== null ? cleanCode(code) : undefined;
+    const typedCode = answer ?? (held !== null ? cleanCode(code) : undefined);
     // Clear the field straight away so the password does not linger in
     // the page; the Rust side wipes its copy after use.
     password = "";
@@ -81,6 +88,12 @@
     <h1 class="display">Welcome back.<br />Your vaults are <span class="hi">sealed.</span></h1>
     <p class="lede">Enter your master password to open them on this device.</p>
     <form class="form" onsubmit={submit}>
+      {#if status.accounts.length > 1}
+        <div>
+          <label class="label" for="account">Account</label>
+          <AccountSelect id="account" {status} {onchange} onerror={(t) => (error = t)} />
+        </div>
+      {/if}
       {#if held === null}
         <PasswordField
           id="master-password"
@@ -106,6 +119,7 @@
             />
           </div>
           <p class="small hint">From your authenticator app, or one of your backup codes.</p>
+          <KeyStep disabled={busy} onanswer={go} onerror={(t) => (error = t)} />
         </div>
       {/if}
       {#if error || notice}

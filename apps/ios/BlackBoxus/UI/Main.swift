@@ -103,13 +103,43 @@ final class VaultStore: ObservableObject {
     /// The same action on several items, then one note.
     func markMany(_ picked: [ItemSummary], _ action: String) async {
         guard let id = vault?.id, !picked.isEmpty else { return }
-        var done = 0
-        for item in picked {
-            do { try await Api.markItem(id, item.id, action); done += 1 } catch { notify(errorMessage(error)); break }
+        do {
+            try await Api.markItems(id, picked.map(\.id), action)
+            await changed()
+            notify(Self.markedMany(action, picked.count))
+        } catch {
+            await changed()
+            notify(errorMessage(error))
         }
-        await changed()
-        if done > 0 { notify(Self.markedMany(action, done)) }
     }
+
+    func tagMany(_ picked: [ItemSummary], _ tag: String) async {
+        guard let id = vault?.id, !picked.isEmpty else { return }
+        do {
+            try await Api.tagItems(id, picked.map(\.id), tag)
+            await changed()
+            notify(picked.count == 1 ? "\(picked[0].title) tagged \(tag)" : "\(picked.count) items tagged \(tag)")
+        } catch {
+            await changed()
+            notify(errorMessage(error))
+        }
+    }
+
+    /// Moves items to another vault, and says how it went.
+    func moveMany(_ picked: [ItemSummary], to: VaultSummary) async {
+        guard let id = vault?.id, !picked.isEmpty else { return }
+        do {
+            let done = try await Api.moveItems(id, picked.map(\.id), to: to.id)
+            let moved = done.moved == 1 ? "1 item moved to \(to.name)" : "\(done.moved) items moved to \(to.name)"
+            let stayed = done.withFiles == 1 ? "1 item with files stayed: files can't be moved yet" : "\(done.withFiles) items with files stayed: files can't be moved yet"
+            notify(done.withFiles == 0 ? moved : done.moved == 0 ? stayed : "\(moved). \(stayed)", seconds: 5)
+        } catch { notify(errorMessage(error)) }
+        await changed()
+        if let fresh = try? await Api.localVaults() { vaults = fresh.vaults }
+    }
+
+    /// The other vaults items can be moved to.
+    var moveTargets: [VaultSummary] { vaults.filter { $0.id != vaultId && $0.writable } }
 
     /// Deletes several items from the trash for good.
     func deleteMany(_ picked: [ItemSummary]) async {

@@ -139,7 +139,7 @@ pub struct Https {
     /// Cleared once the server has said it doesn't serve batches.
     batches: AtomicBool,
     /// This install's device ID ([`Transport::device`]), once known.
-    device: std::sync::OnceLock<String>,
+    device: std::sync::RwLock<Option<String>>,
 }
 
 impl Https {
@@ -173,7 +173,7 @@ impl Https {
             agent,
             base,
             batches: AtomicBool::new(true),
-            device: std::sync::OnceLock::new(),
+            device: std::sync::RwLock::new(None),
         }
     }
 }
@@ -251,7 +251,10 @@ impl Https {
 impl Https {
     /// Names this install with `id` when signing in; set once.
     pub fn set_device(&self, id: String) {
-        let _ = self.device.set(id);
+        *self
+            .device
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id);
     }
 }
 
@@ -267,7 +270,10 @@ impl Transport for Https {
     }
 
     fn device(&self) -> Option<String> {
-        self.device.get().cloned()
+        self.device
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn send_many(&self, requests: &[Request]) -> Result<Vec<Response>, AppError> {

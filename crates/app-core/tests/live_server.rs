@@ -1790,6 +1790,249 @@ fn the_email_and_secret_key_can_be_changed() -> Result<(), AppError> {
 
 #[test]
 #[ignore = "needs a running server"]
+fn two_accounts_share_a_device_and_stay_apart() -> Result<(), AppError> {
+    use app_core::api;
+    use app_core::device_unlock::DeviceUnlock;
+    use app_core::hello::Unavailable;
+    use app_core::state::AppState;
+    use app_core::storage::Storage;
+
+    if keyring_core::get_default_store().is_none() {
+        keyring_core::set_default_store(
+            keyring_core::mock::Store::new().map_err(|_| AppError::Storage)?,
+        );
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("blackboxus-several-{nonce}"));
+    std::fs::create_dir_all(&dir).map_err(|_| AppError::Storage)?;
+    let state = AppState::new(
+        Storage::new(dir.clone()),
+        Https::new(),
+        DeviceUnlock::new(dir, Box::new(Unavailable)),
+    );
+    let pw = || PASSWORD.to_owned().into();
+    let vaults = || -> Result<Vec<String>, AppError> {
+        state.with_session(|s| {
+            s.vaults.sync(&state.transport, &s.unlocked)?;
+            Ok(s.vaults
+                .summaries(&s.unlocked)
+                .into_iter()
+                .map(|v| v.name)
+                .collect())
+        })
+    };
+    let create = |name: &str| {
+        state.with_session(|s| {
+            s.vaults
+                .create(&state.transport, &s.unlocked, name)
+                .map(|_| ())
+        })
+    };
+    let home = format!("home-{nonce}@example.com");
+    let work = format!("work-{nonce}@example.com");
+
+    api::create_account(&state, home.clone(), pw(), pw())?;
+    create("Only at home")?;
+    let status = api::add_account(&state)?;
+    assert!(status.account.is_none() && status.locked);
+    assert_eq!(status.accounts.len(), 1);
+    // The same address again is refused before the server is asked.
+    assert_eq!(
+        api::create_account(&state, home.clone(), pw(), pw()).err(),
+        Some(AppError::AccountHere)
+    );
+    api::create_account(&state, work.clone(), pw(), pw())?;
+    create("Only at work")?;
+    let names = vaults()?;
+    assert!(names.contains(&"Only at work".into()) && !names.contains(&"Only at home".into()));
+
+    let id = |email: &str| {
+        let accounts = state.status().accounts;
+        accounts
+            .into_iter()
+            .find(|a| a.email == email)
+            .map(|a| a.id)
+            .ok_or(AppError::NoAccount)
+    };
+    let status = api::switch_account(&state, id(&home)?)?;
+    assert!(status.locked);
+    assert_eq!(status.account.map(|a| a.email), Some(home.clone()));
+    api::unlock(&state, pw())?;
+    let names = vaults()?;
+    assert!(names.contains(&"Only at home".into()) && !names.contains(&"Only at work".into()));
+
+    // Signing out of one opens the other's lock screen.
+    let status = api::sign_out(&state)?;
+    assert_eq!(status.account.map(|a| a.email), Some(work));
+    assert_eq!(status.accounts.len(), 1);
+    api::unlock(&state, pw())?;
+    assert!(vaults()?.contains(&"Only at work".into()));
+    Ok(())
+}
+
+/// A security key in software: touches itself, and counts its uses.
+struct SoftKey {
+    key: p256::ecdsa::SigningKey,
+    uses: u32,
+}
+
+impl SoftKey {
+    fn header(&mut self, rp_id: &str, flags: u8) -> Vec<u8> {
+        use sha2::Digest as _;
+        self.uses = self.uses.saturating_add(1);
+        let mut data = sha2::Sha256::digest(rp_id.as_bytes()).to_vec();
+        data.push(flags);
+        data.extend(self.uses.to_be_bytes());
+        data
+    }
+
+    fn create(&mut self, ask: &app_core::api::KeyAsk) -> String {
+        let mut data = self.header(&ask.rp_id, 0x41);
+        data.extend([0; 16]);
+        data.extend([0, 5]);
+        data.extend(b"soft1");
+        let point = self.key.verifying_key().to_sec1_point(false);
+        let point = point.as_bytes();
+        data.extend([0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 0x20]);
+        data.extend(point.get(1..33).unwrap_or_default());
+        data.extend([0x22, 0x58, 0x20]);
+        data.extend(point.get(33..).unwrap_or_default());
+        wire::b64(&data)
+    }
+
+    fn answer(&mut self, ask: &app_core::api::KeyAsk) -> zeroize::Zeroizing<String> {
+        use p256::ecdsa::signature::Signer as _;
+        let mut signed = self.header(&ask.rp_id, 0x01);
+        let auth_data = wire::b64(&signed);
+        signed.extend(wire::unb64(&ask.client_data_hash, 32).unwrap_or_default());
+        let signature: p256::ecdsa::Signature = self.key.sign(&signed);
+        serde_json::json!({
+            "id": wire::b64(b"soft1"),
+            "client_data": ask.client_data,
+            "auth_data": auth_data,
+            "signature": wire::b64(signature.to_der().as_bytes()),
+        })
+        .to_string()
+        .into()
+    }
+}
+
+#[test]
+#[ignore = "needs a running server"]
+fn a_security_key_signs_in_in_place_of_a_code() -> Result<(), AppError> {
+    use app_core::api;
+    use app_core::device_unlock::DeviceUnlock;
+    use app_core::hello::Unavailable;
+    use app_core::state::AppState;
+    use app_core::storage::Storage;
+    use app_core::totp::Totp;
+
+    if keyring_core::get_default_store().is_none() {
+        keyring_core::set_default_store(
+            keyring_core::mock::Store::new().map_err(|_| AppError::Storage)?,
+        );
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let device = |name: &str| {
+        let dir = std::env::temp_dir().join(format!("blackboxus-key-{name}-{nonce}"));
+        std::fs::create_dir_all(&dir).map_err(|_| AppError::Storage)?;
+        Ok::<_, AppError>(AppState::new(
+            Storage::new(dir.clone()),
+            Https::new(),
+            DeviceUnlock::new(dir.join("unlock"), Box::new(Unavailable)),
+        ))
+    };
+    let pw = || PASSWORD.to_owned().into();
+    let value = |v: Result<serde_json::Value, serde_json::Error>| v.map_err(|_| AppError::Internal);
+
+    let phone = device("phone")?;
+    let email = format!("key-{nonce}@example.com");
+    api::create_account(&phone, email.clone(), pw(), pw())?;
+    let kit = value(serde_json::to_value(api::show_emergency_kit(&phone, pw())?))?;
+    let secret_key = kit["secret_key"].as_str().unwrap_or_default().to_owned();
+
+    // Only on top of an authenticator app.
+    assert!(api::security_key_start(&phone).is_err());
+    let setup = value(serde_json::to_value(api::two_step_setup(&phone)?))?;
+    let totp = Totp::parse(setup["link"].as_str().unwrap_or_default())?;
+    let now = u64::try_from(nonce / 1_000_000_000).unwrap_or_default();
+    let code = totp.code_at(now)?.code.to_string();
+    api::two_step_turn_on(&phone, pw(), code)?;
+
+    let mut key = SoftKey {
+        key: p256::ecdsa::SigningKey::from_slice(&[9; 32]).map_err(|_| AppError::Internal)?,
+        uses: 0,
+    };
+    let ask = api::security_key_start(&phone)?;
+    assert!(ask.keys.is_empty());
+    let made = key.create(&ask);
+    // A wrong password adds nothing, and the same answer can be sent again.
+    assert_eq!(
+        api::security_key_add(
+            &phone,
+            "not the password".to_owned().into(),
+            ask.client_data.clone(),
+            made.clone()
+        )
+        .err(),
+        Some(AppError::WrongPassword)
+    );
+    api::security_key_add(&phone, pw(), ask.client_data.clone(), made.clone())?;
+    // Its challenge is used up.
+    assert!(api::security_key_add(&phone, pw(), ask.client_data, made).is_err());
+    let status = value(serde_json::to_value(api::two_step_status(&phone)?))?;
+    assert_eq!(status["keys"].as_array().map(Vec::len), Some(1));
+
+    // A new device signs in with the key.
+    let sign_in = |on: &AppState, step: Option<zeroize::Zeroizing<String>>| {
+        api::sign_in_with_code(on, email.clone(), secret_key.clone().into(), pw(), step)
+    };
+    let laptop = device("laptop")?;
+    assert!(api::sign_in_key_ask(&laptop)?.is_none());
+    assert_eq!(sign_in(&laptop, None).err(), Some(AppError::TwoStepNeeded));
+    let ask = api::sign_in_key_ask(&laptop)?.ok_or(AppError::Internal)?;
+    assert_eq!(ask.keys, [wire::b64(b"soft1")]);
+    // Another key's signature is a wrong code; then the right key.
+    let mut thief = SoftKey {
+        key: p256::ecdsa::SigningKey::from_slice(&[8; 32]).map_err(|_| AppError::Internal)?,
+        uses: 50,
+    };
+    assert_eq!(
+        sign_in(&laptop, Some(thief.answer(&ask))).err(),
+        Some(AppError::WrongCode)
+    );
+    // That used the challenge up, so even the right key needs a new one.
+    assert_eq!(
+        sign_in(&laptop, Some(key.answer(&ask))).err(),
+        Some(AppError::WrongCode)
+    );
+    let ask = api::sign_in_key_ask(&laptop)?.ok_or(AppError::Internal)?;
+    let answer = key.answer(&ask);
+    sign_in(&laptop, Some(answer.clone()))?;
+
+    // An answer can't be replayed on another device's sign-in.
+    let other = device("other")?;
+    assert_eq!(sign_in(&other, None).err(), Some(AppError::TwoStepNeeded));
+    assert_eq!(
+        sign_in(&other, Some(answer)).err(),
+        Some(AppError::WrongCode)
+    );
+    // Removed, the key is no longer offered; a code still works.
+    api::security_key_remove(&phone, pw(), wire::b64(b"soft1"))?;
+    assert!(api::sign_in_key_ask(&other)?.is_none());
+    let next = totp.code_at(now + 30)?.code.to_string();
+    sign_in(&other, Some(next.into()))?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a running server"]
 fn two_step_login_asks_new_devices_for_a_code() -> Result<(), AppError> {
     use app_core::device_unlock::DeviceUnlock;
     use app_core::hello::Unavailable;
@@ -2087,6 +2330,122 @@ fn used_up_sign_ins_do_not_keep_the_owner_out() -> Result<(), AppError> {
     let synced = app_core::api::sync_vaults(&host)?;
     assert!(synced.offline);
     assert_eq!(synced.vaults.len(), vaults);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a running server and BLACKBOXUS_LOG_KEY"]
+fn many_items_are_tagged_moved_and_keep_their_history() -> Result<(), AppError> {
+    use std::sync::Arc;
+
+    use app_core::Host;
+    use app_core::api;
+    use app_core::device_unlock::DeviceUnlock;
+    use app_core::hello::Unavailable;
+    use app_core::state::AppState;
+    use app_core::storage::Storage;
+
+    #[derive(Clone)]
+    struct TestHost(Arc<AppState>);
+    impl Host for TestHost {
+        fn state(&self) -> &AppState {
+            &self.0
+        }
+        fn emit(&self, _: &str, _: serde_json::Value) {}
+    }
+
+    if keyring_core::get_default_store().is_none() {
+        keyring_core::set_default_store(
+            keyring_core::mock::Store::new().map_err(|_| AppError::Storage)?,
+        );
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("blackboxus-many-{nonce}"));
+    std::fs::create_dir_all(&dir).map_err(|_| AppError::Storage)?;
+    let host = TestHost(Arc::new(AppState::new(
+        Storage::new(dir.clone()),
+        Https::new(),
+        DeviceUnlock::new(dir.join("unlock"), Box::new(Unavailable)),
+    )));
+    let state: &AppState = &host.0;
+    api::create_account(
+        state,
+        format!("many-{nonce}@example.com"),
+        PASSWORD.to_owned().into(),
+        PASSWORD.to_owned().into(),
+    )?;
+    let home = api::sync_vaults(&host)?.vaults[0].id.clone();
+    api::create_vault(state, "Work".to_owned())?;
+    let vaults = api::sync_vaults(&host)?.vaults;
+    let work = vaults
+        .iter()
+        .find(|v| v.name == "Work")
+        .ok_or(AppError::NotFound)?
+        .id
+        .clone();
+    let input = |title: &str, username: &str| {
+        serde_json::from_value::<app_core::items::ItemInput>(serde_json::json!({
+            "type": "login", "title": title,
+            "fields": [{ "kind": "username", "label": "", "value": username }],
+        }))
+        .map_err(|_| AppError::Internal)
+    };
+    let mut ids = Vec::new();
+    for title in ["One", "Two", "Three"] {
+        ids.push(api::save_item(
+            state,
+            home.clone(),
+            None,
+            input(title, "old@example.com")?,
+        )?);
+    }
+    // An edit is remembered, and can be put back.
+    api::save_item(
+        state,
+        home.clone(),
+        Some(ids[0].clone()),
+        input("One", "new@example.com")?,
+    )?;
+    let one = api::get_item(state, home.clone(), ids[0].clone(), None)?;
+    assert_eq!(one.history.len(), 1);
+    api::restore_old_value(state, home.clone(), ids[0].clone(), 0)?;
+    let one = api::get_item(state, home.clone(), ids[0].clone(), None)?;
+    assert_eq!(one.fields[0].value.as_deref(), Some("old@example.com"));
+
+    api::tag_items(state, home.clone(), ids.clone(), " Job ".to_owned(), false)?;
+    api::tag_items(
+        state,
+        home.clone(),
+        ids[..1].to_vec(),
+        "job".to_owned(),
+        true,
+    )?;
+    api::mark_items(state, home.clone(), ids.clone(), "favorite".to_owned())?;
+    let listed = api::list_items(state, home.clone(), None)?;
+    assert!(listed.iter().all(|i| i.favorite));
+    assert_eq!(listed.iter().filter(|i| i.tags == ["Job"]).count(), 2);
+
+    // One with a file stays; the others go, history and all.
+    api::add_attachment(state, home.clone(), ids[2].clone(), "id.txt", &b"scan"[..])?;
+    let moved = api::move_items(state, home.clone(), ids.clone(), work.clone())?;
+    assert_eq!((moved.moved, moved.with_files), (2, 1));
+    assert_eq!(api::list_items(state, home.clone(), None)?.len(), 1);
+    let there = api::list_items(state, work.clone(), None)?;
+    assert_eq!(there.len(), 2);
+    let one = there
+        .iter()
+        .find(|i| i.title == "One")
+        .ok_or(AppError::NotFound)?;
+    let one = api::get_item(state, work.clone(), one.id.clone(), None)?;
+    assert_eq!(one.history.len(), 1);
+    assert_eq!(
+        api::move_items(state, home.clone(), ids, home).err(),
+        Some(AppError::InvalidSetting)
+    );
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
