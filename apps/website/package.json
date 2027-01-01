@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "@fontsource/dm-mono": "5.3.1",
-    "@fontsource/dm-sans": "5.3.1",
+    "@fontsource/dm-sans": "6.0.1",
     "wrangler": "4.177.0"
   },
   "overrides": {
