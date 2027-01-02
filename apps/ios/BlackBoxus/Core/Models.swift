@@ -385,9 +385,25 @@ struct AutofillIdentities: Codable { var identities: [AutofillIdentity]?; var er
 struct AutofillFill: Codable { var username: String?; var password: String?; var error: String? }
 struct AutofillCode: Codable { var code: String?; var remaining: Int?; var error: String? }
 struct PasskeyList: Codable { var rpId: String?; var passkeys: [PasskeyChoice]?; var error: String? }
+/// A vault something new can be saved in.
+struct SaveTarget: Codable, Hashable, Identifiable { var id = ""; var name = ""; var shared = false }
+
+/// Where something new can go, and the vault to start with
+/// (crates/app-core/src/save_to.rs). With `update`, that vault has the
+/// login already, and it gets the new password there.
+struct SaveTo: Codable, Hashable {
+    var vaults: [SaveTarget]?
+    var chosen: String?
+    var update: String?
+    var error: String?
+
+    var all: [SaveTarget] { vaults ?? [] }
+    func target(_ id: String?) -> SaveTarget? { all.first { $0.id == id } }
+}
+
 /// A passkey made or used: `response` is the site's answer, as JSON.
 struct PasskeyAnswer: Codable { var response: String?; var vaultName: String?; var error: String? }
-struct SavedLogin: Codable { var saved: Bool?; var updated: Bool?; var vaultName: String?; var error: String? }
+struct SavedLogin: Codable { var saved: Bool?; var updated: Bool?; var vaultName: String?; var error: String?; var message: String? }
 struct CardList: Codable { var cards: [CardChoice]?; var error: String? }
 struct AddressList: Codable { var addresses: [AddressChoice]?; var error: String? }
 

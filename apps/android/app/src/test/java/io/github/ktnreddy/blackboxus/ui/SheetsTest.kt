@@ -7,11 +7,14 @@ import androidx.compose.ui.test.performScrollTo
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import io.github.ktnreddy.blackboxus.core.AccountChoice
+import io.github.ktnreddy.blackboxus.core.SaveTarget
+import io.github.ktnreddy.blackboxus.core.SaveTo
 import io.github.ktnreddy.blackboxus.core.VaultOffer
 import io.github.ktnreddy.blackboxus.core.VaultSummary
 import io.github.ktnreddy.blackboxus.ui.screens.AccountsSheet
 import io.github.ktnreddy.blackboxus.ui.screens.OfferSheet
 import io.github.ktnreddy.blackboxus.ui.screens.OrganizeSheet
+import io.github.ktnreddy.blackboxus.ui.screens.SaveToSettingRow
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,6 +75,22 @@ class SheetsTest {
         captureScreenRoboImage("build/screens/13-offer-checked.png")
         compose.onNodeWithText("Tap again to decline").performClick()
         org.junit.Assert.assertTrue(declined)
+    }
+
+    /** Settings › Autofill & passkeys: nothing to set with one vault. */
+    @Test
+    fun whereNewItemsGo() {
+        var picked = ""
+        val both = SaveTo(listOf(SaveTarget("f", "Family", shared = true), SaveTarget("p", "Personal")), "p")
+        val to = androidx.compose.runtime.mutableStateOf(both.copy(vaults = both.vaults.takeLast(1)))
+        compose.setContent { BlackBoxusTheme { SaveToSettingRow(to.value) { picked = it } } }
+        compose.onNodeWithText("New items go to").assertDoesNotExist()
+        to.value = both
+        compose.waitForIdle()
+        captureScreenRoboImage("build/screens/17g-save-to.png")
+        compose.onNodeWithText("Personal").performClick()
+        compose.onNodeWithText("Family").performClick()
+        org.junit.Assert.assertEquals("f", picked)
     }
 
     @Test

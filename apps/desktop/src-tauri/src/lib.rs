@@ -203,6 +203,8 @@ pub fn run() -> Result<(), StartError> {
             commands::close_emergency,
             commands::password_health,
             commands::open_website,
+            commands::save_to,
+            commands::set_save_to,
             commands::create_vault,
             commands::rename_vault,
             commands::browser_status,

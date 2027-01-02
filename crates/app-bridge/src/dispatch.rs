@@ -485,11 +485,12 @@ pub(crate) fn dispatch<H: app_core::Host>(
             let _busy = state.begin()?;
             out(api::lock_other_devices(state)?)
         }
-        // Drop in: these three work while locked.
+        // Drop in: the first three work while locked.
         "drop_in" => {
             let kind: String = arg(a, "kind")?;
             let text: Zeroizing<String> = arg(a, "text")?;
-            out(app_core::drops::add_text(state, &kind, text)?)
+            let name: String = arg(a, "name")?;
+            out(app_core::drops::add_text(state, &kind, text, &name)?)
         }
         "drop_in_file" => {
             let file = crate::take_file(arg(a, "fd")?)?;
@@ -497,6 +498,17 @@ pub(crate) fn dispatch<H: app_core::Host>(
             out(app_core::drops::add_file(state, &name, file)?)
         }
         "drops_waiting" => out(app_core::drops::Waiting::of(state)),
+        "put_drop_away" => {
+            let id: String = arg(a, "id")?;
+            let vault: String = arg(a, "vault")?;
+            let _busy = state.begin()?;
+            out(app_core::drops::put_one_away(state, &id, &vault)?)
+        }
+        "save_to" => out(app_core::save_to::targets(state, "", "", None, None)?),
+        "set_save_to" => {
+            let vault: String = arg(a, "vault")?;
+            out(app_core::save_to::set_usual(state, &vault)?)
+        }
         "put_drops_away" => {
             let _busy = state.begin()?;
             out(app_core::drops::put_away(state)?)
@@ -778,7 +790,10 @@ const COMMANDS: &[&str] = &[
     "drop_in",
     "drop_in_file",
     "drops_waiting",
+    "put_drop_away",
     "put_drops_away",
+    "save_to",
+    "set_save_to",
     "deny_emergency",
     "request_emergency",
     "open_emergency",

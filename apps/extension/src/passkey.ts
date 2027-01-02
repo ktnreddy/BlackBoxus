@@ -5,6 +5,7 @@
 // computer's own passkeys, a phone, a security key).
 
 import type { LoginChoice, PasskeyChoice, PasskeyView } from "./background.js";
+import { saveTo, unpicked } from "./save-to.js";
 
 const id = location.hash.slice(1);
 const main = document.getElementById("main") as HTMLElement;
@@ -69,7 +70,10 @@ function locked(view: PasskeyView) {
 
 function create(view: PasskeyView) {
   const save = el("button", "Save passkey", "primary");
-  save.addEventListener("click", () => void step({ cmd: "passkey_use" }, save));
+  const vault = saveTo(view.vaults, view.chosen);
+  save.addEventListener("click", () => {
+    if (!unpicked(vault)) void step({ cmd: "passkey_use", vault: vault?.value }, save);
+  });
   const account = el("div", undefined, "account");
   account.append(el("span", view.user || "No account name given", "name"), el("span", view.site, "small"));
   main.replaceChildren(
@@ -79,6 +83,7 @@ function create(view: PasskeyView) {
       "You'll sign in with it instead of a password. BlackBoxus keeps it in your vault, with the site's login if you have one, so it works on your other devices too.",
     ),
     account,
+    ...(vault ? [vault] : []),
     save,
     hint,
   );

@@ -627,6 +627,21 @@ export function recoverAccount(
   return invoke<Created>("recover_account", { email, recoveryKey, password, confirm });
 }
 
+/** Where new things can go (crates/app-core/src/save_to.rs). */
+export interface SaveTo {
+  vaults: { id: string; name: string; shared: boolean }[];
+  chosen: string | null;
+}
+
+/** The vaults new things can go to, and the usual one. */
+export function saveTo(): Promise<SaveTo> {
+  return invoke<SaveTo>("save_to");
+}
+
+export function setSaveTo(vault: string): Promise<SaveTo> {
+  return invoke<SaveTo>("set_save_to", { vault });
+}
+
 export function createVault(name: string): Promise<{ id: string; vaults: VaultSummary[] }> {
   return invoke<{ id: string; vaults: VaultSummary[] }>("create_vault", { name });
 }

@@ -23,6 +23,8 @@ import io.github.ktnreddy.blackboxus.core.FieldView
 import io.github.ktnreddy.blackboxus.core.Generated
 import io.github.ktnreddy.blackboxus.core.ItemSummary
 import io.github.ktnreddy.blackboxus.core.ItemView
+import io.github.ktnreddy.blackboxus.core.SaveTarget
+import io.github.ktnreddy.blackboxus.core.SaveTo
 import io.github.ktnreddy.blackboxus.core.TotpCode
 import io.github.ktnreddy.blackboxus.ui.BlackBoxusTheme
 import io.github.ktnreddy.blackboxus.ui.OverSheet
@@ -230,24 +232,50 @@ class WidgetTest {
 
     @Test
     fun droppingSomethingIn() {
-        var put = "" to ""
+        var put = Triple("", "", "")
         var asked = ""
+        var added = ""
+        var later = 0
+        val private = SaveTarget("p", "Personal")
+        val family = SaveTarget("f", "Family", shared = true)
         val at = androidx.compose.runtime.mutableStateOf(DropInActivity.At.Choose)
-        sheet("90-drop-choose") { DropPart(at.value, false, null, { asked = it }, { k, t -> put = k to t }, {}, {}) }
+        sheet("90-drop-choose") {
+            DropPart(
+                at.value, false, null, SaveTo(listOf(family, private), "p"), "Personal",
+                { asked = it }, { k, t, n -> put = Triple(k, t, n) }, {}, { added = it.name }, {}, { later++ },
+            )
+        }
         compose.onNodeWithText("QR code").performClick()
         assertEquals(DropInActivity.CODE, asked)
+        fun to(next: DropInActivity.At, name: String) {
+            at.value = next
+            compose.waitForIdle()
+            captureScreenRoboImage("build/screens/$name.png")
+        }
         at.value = DropInActivity.At.Note
         compose.waitForIdle()
-        compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("Gate code is with the guard")
+        compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performTextInput("Gate code is with the guard")
+        compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[1].performTextInput("Gate")
         captureScreenRoboImage("build/screens/90-drop-note.png")
         compose.onNodeWithText("Drop it in").performClick()
-        assertEquals("note" to "Gate code is with the guard", put)
-        at.value = DropInActivity.At.Done
-        compose.waitForIdle()
-        captureScreenRoboImage("build/screens/90-drop-done.png")
+        assertEquals(Triple("note", "Gate code is with the guard", "Gate"), put)
+        // Sealed already: now or later.
+        to(DropInActivity.At.Sealed, "90-drop-sealed")
+        compose.onNodeWithText("Unlock and add it now").assertExists()
+        compose.onNodeWithText("Later").performClick()
+        assertEquals(1, later)
+        // The private vault first, and another by choice, which says who sees it.
+        to(DropInActivity.At.Where, "90-drop-where")
+        compose.onNodeWithText("Family is shared", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Personal").performClick()
+        compose.onNodeWithText("Family").performClick()
+        compose.onNodeWithText("Family is shared", substring = true).assertExists()
+        captureScreenRoboImage("build/screens/90-drop-shared.png")
+        compose.onNodeWithText("Add to vault").performClick()
+        assertEquals("Family", added)
+        to(DropInActivity.At.Added, "90-drop-added")
         // What was typed doesn't come back for the next one.
-        at.value = DropInActivity.At.Password
-        compose.waitForIdle()
+        to(DropInActivity.At.Password, "90-drop-password")
         compose.onNodeWithText("Gate code is with the guard").assertDoesNotExist()
     }
 

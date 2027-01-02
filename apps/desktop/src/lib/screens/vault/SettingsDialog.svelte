@@ -30,8 +30,11 @@
     showEmergencyKit,
     addAccount,
     signOut,
+    saveTo,
+    setSaveTo,
     type AppStatus,
     type EmergencyKit,
+    type SaveTo,
   } from "../../api";
   import { unlockWords } from "../../unlockWords";
 
@@ -69,6 +72,22 @@
     },
     () => {},
   );
+
+  /** Where new logins and passkeys from the browser go, unless another
+   *  vault is chosen. Nothing to set with a single vault of one's own. */
+  let newTo = $state<SaveTo>({ vaults: [], chosen: null });
+  saveTo().then(
+    (to) => (newTo = to),
+    () => {},
+  );
+  async function chooseNewTo(vault: string) {
+    error = "";
+    try {
+      newTo = await setSaveTo(vault);
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
 
   /** Whether the quick search shortcut works from any app. */
   let quickSearch = $state(false);
@@ -379,6 +398,24 @@
         <Select id="clipboard-after" label="Clear copied passwords after" value={clipboardSeconds} options={CLIPBOARD} onchange={chooseClipboard} />
       </div>
     </div>
+
+    {#if newTo.vaults.length > 1 || (newTo.vaults.length === 1 && !newTo.chosen)}
+      <div class="setting">
+        <div class="text">
+          <span class="name"><Icon name="plus" size={18} />New items go to</span>
+          <span class="small">Logins and passkeys saved from your browser. You can choose another vault each time.</span>
+        </div>
+        <div class="pick">
+          <Select
+            id="new-items-to"
+            label="New items go to"
+            value={newTo.chosen ?? ""}
+            options={[...(newTo.chosen ? [] : [["", "Choose a vault"] as const]), ...newTo.vaults.map((v) => [v.id, v.name] as const)]}
+            onchange={chooseNewTo}
+          />
+        </div>
+      </div>
+    {/if}
 
     <div class="setting">
       <div class="text">

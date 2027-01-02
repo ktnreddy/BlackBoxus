@@ -740,7 +740,7 @@ fn make(
                 Target::Chosen(vault) => {
                     let chosen = match vault {
                         Some(v) => summaries.iter().find(|s| s.id == v && s.writable),
-                        None => summaries.iter().find(|s| s.owner && s.writable),
+                        None => crate::save_to::usual(state, &summaries),
                     }
                     .ok_or(AppError::ReadOnly)?;
                     let vid = vault_id(&chosen.id).ok_or(AppError::NotFound)?;

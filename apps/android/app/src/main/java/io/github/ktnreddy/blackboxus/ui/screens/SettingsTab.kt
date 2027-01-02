@@ -50,6 +50,7 @@ import io.github.ktnreddy.blackboxus.core.Api
 import io.github.ktnreddy.blackboxus.core.AppStatus
 import io.github.ktnreddy.blackboxus.core.CoreException
 import io.github.ktnreddy.blackboxus.core.KitView
+import io.github.ktnreddy.blackboxus.core.SaveTo
 import io.github.ktnreddy.blackboxus.core.VaultSummary
 import io.github.ktnreddy.blackboxus.core.errorMessage
 import io.github.ktnreddy.blackboxus.ui.AppIcon
@@ -517,6 +518,7 @@ fun SettingsTab(
             )
         }
         Area.Autofill -> PageScreen("Autofill & passkeys", { area = null }, backLabel = "Settings") {
+            SaveToSetting(onNotice)
             autofill?.let { on ->
                 Group {
                     SetRow(
@@ -830,7 +832,7 @@ private fun WidgetGroups(onNotice: (String) -> Unit) {
         }
     }
     Group {
-        widget("Drop in", "Add a note, password, QR code or file without unlocking", DropWidget::class.java)
+        widget("Drop in", "Take in a note, password, QR code or file, even while locked", DropWidget::class.java)
         Hair()
         widget("New password", "Make and copy a strong password", NewPasswordWidget::class.java)
         Hair()
@@ -839,6 +841,42 @@ private fun WidgetGroups(onNotice: (String) -> Unit) {
         SetRow("Lock tile", "Lock from any app, or unlock, in Quick Settings", value = "Add") {
             val asked = LockTile.offer(context) { added -> if (added) onNotice("The tile is in Quick Settings.") }
             if (!asked) onNotice("Swipe down twice, tap the pencil, then drag the BlackBoxus tile up.")
+        }
+    }
+}
+
+/** The vault new things go to unless another is chosen. Nothing to set with one vault. */
+@Composable
+private fun SaveToSetting(onNotice: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var to by remember { mutableStateOf(SaveTo()) }
+    LaunchedEffect(Unit) { runCatching { Api.saveTo() }.onSuccess { to = it } }
+    SaveToSettingRow(to) { id ->
+        scope.launch { runCatching { Api.setSaveTo(id) }.onSuccess { to = it }.onFailure { onNotice(errorMessage(it)) } }
+    }
+}
+
+@Composable
+internal fun SaveToSettingRow(to: SaveTo, onPick: (String) -> Unit) {
+    // With one vault there's a choice only if it isn't used by itself: it's someone else's.
+    if (to.vaults.size < 2 && (to.vaults.isEmpty() || to.chosen != null)) return
+    Group {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("New items go to", style = Type.body)
+                Text("What you save from other apps, and what you drop in and leave for later. You can choose another each time.", style = Type.small)
+            }
+            Dropdown(
+                label = "New items go to",
+                shown = to.vaults.firstOrNull { it.id == to.chosen }?.name ?: "Choose",
+                options = to.vaults.map { it.id to it.name },
+                on = false,
+                onPick = onPick,
+            )
         }
     }
 }

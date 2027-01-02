@@ -52,8 +52,10 @@ import io.github.ktnreddy.blackboxus.R
 import io.github.ktnreddy.blackboxus.core.Api
 import io.github.ktnreddy.blackboxus.core.AppStatus
 import io.github.ktnreddy.blackboxus.core.CoreException
-import io.github.ktnreddy.blackboxus.core.VaultSummary
+import io.github.ktnreddy.blackboxus.core.SaveTarget
+import io.github.ktnreddy.blackboxus.core.SaveTo
 import io.github.ktnreddy.blackboxus.core.errorMessage
+import io.github.ktnreddy.blackboxus.core.json
 import io.github.ktnreddy.blackboxus.hideOverlays
 import io.github.ktnreddy.blackboxus.ui.BigButton
 import io.github.ktnreddy.blackboxus.ui.BlackBoxusTheme
@@ -61,9 +63,9 @@ import io.github.ktnreddy.blackboxus.ui.ButtonKind
 import io.github.ktnreddy.blackboxus.ui.ErrorText
 import io.github.ktnreddy.blackboxus.ui.Gap
 import io.github.ktnreddy.blackboxus.ui.OverSheet
+import io.github.ktnreddy.blackboxus.ui.SaveToRow
 import io.github.ktnreddy.blackboxus.ui.Type
 import io.github.ktnreddy.blackboxus.ui.UnlockPart
-import io.github.ktnreddy.blackboxus.ui.screens.Dropdown
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -92,7 +94,7 @@ open class CredentialActivity : FragmentActivity() {
             val passkey: Boolean,
             val site: String,
             val account: String,
-            val vaults: List<VaultSummary>,
+            val to: SaveTo,
             val error: String? = null,
         ) : Step
         data class Failed(val message: String) : Step
@@ -204,20 +206,25 @@ open class CredentialActivity : FragmentActivity() {
     private suspend fun confirmCreate() {
         val request = createRequest() ?: return fail(getString(R.string.passkeys_failed))
         val caller = Credentials.caller(this, request.callingAppInfo) ?: return fail(getString(R.string.passkeys_unknown_caller))
-        val vaults = withContext(Dispatchers.IO) { runCatching { Api.localVaults().vaults }.getOrDefault(emptyList()) }
-            .filter { it.writable }
-        if (vaults.isEmpty()) return fail(getString(R.string.passkeys_no_vault))
+        /** The vaults to choose from, starting where there's a login for it. */
+        suspend fun saveTo(site: String, username: String, page: String?): SaveTo = withContext(Dispatchers.IO) {
+            val answer = Credentials.ask(
+                JSONObject().put("kind", "save_to").put("title", site).put("username", username).put("page", page ?: JSONObject.NULL),
+            )
+            runCatching { json.decodeFromString<SaveTo>(answer.toString()) }.getOrDefault(SaveTo())
+        }
         step = when (val r = request.callingRequest) {
             is CreatePublicKeyCredentialRequest -> {
                 val options = runCatching { JSONObject(r.requestJson) }.getOrNull() ?: return fail(getString(R.string.passkeys_failed))
                 val rp = options.optJSONObject("rp")
                 val user = options.optJSONObject("user")
                 val site = rp?.optString("id")?.ifEmpty { null } ?: Credentials.page(caller)?.removePrefix("https://") ?: ""
-                Step.Confirm(true, site, user?.optString("name").orEmpty(), vaults)
+                Step.Confirm(true, site, user?.optString("name").orEmpty(), saveTo(site, user?.optString("name").orEmpty(), "https://$site"))
             }
-            is CreatePasswordRequest -> Step.Confirm(false, siteOrApp(caller), r.id, vaults)
+            is CreatePasswordRequest -> Step.Confirm(false, siteOrApp(caller), r.id, saveTo(siteOrApp(caller), r.id, Credentials.page(caller)))
             else -> return fail(getString(R.string.passkeys_failed))
         }
+        if ((step as? Step.Confirm)?.to?.vaults?.isEmpty() == true) fail(getString(R.string.passkeys_no_vault))
     }
 
     /** A web page's site, or the app's name. */
@@ -228,7 +235,7 @@ open class CredentialActivity : FragmentActivity() {
                 pm.getApplicationLabel(pm.getApplicationInfo(caller.getString("package"), 0)).toString()
             }.getOrDefault(caller.optString("package"))
 
-    private fun save(vault: VaultSummary) {
+    private fun save(vault: SaveTarget) {
         val request = createRequest() ?: return
         val caller = Credentials.caller(this, request.callingAppInfo) ?: return
         val confirm = step as? Step.Confirm ?: return
@@ -542,7 +549,7 @@ open class CredentialActivity : FragmentActivity() {
 
     @Composable
     private fun ConfirmPart(s: Step.Confirm) {
-        var chosen by remember { mutableStateOf(s.vaults.firstOrNull { it.owner } ?: s.vaults.first()) }
+        var chosen by remember { mutableStateOf(s.to.vaults.firstOrNull { it.id == s.to.chosen }) }
         Text(
             getString(if (s.passkey) R.string.passkeys_save_passkey else R.string.passkeys_save_password),
             style = Type.rowMain,
@@ -551,21 +558,10 @@ open class CredentialActivity : FragmentActivity() {
             if (s.account.isEmpty()) getString(R.string.passkeys_for, s.site) else getString(R.string.passkeys_for_as, s.site, s.account),
             style = Type.note,
         )
-        if (s.vaults.size > 1) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(getString(R.string.passkeys_in_vault), style = Type.label)
-                Dropdown(
-                    label = getString(R.string.passkeys_in_vault),
-                    shown = chosen.name,
-                    options = s.vaults.map { it.id to it.name },
-                    on = false,
-                    onPick = { id -> s.vaults.firstOrNull { it.id == id }?.let { chosen = it } },
-                )
-            }
-        }
+        SaveToRow(s.to, chosen) { chosen = it }
         ErrorText(s.error)
         Gap(6.dp)
-        BigButton(getString(R.string.passkeys_save), { save(chosen) }, Modifier.fillMaxWidth(), enabled = !busy)
+        BigButton(getString(R.string.passkeys_save), { chosen?.let(::save) }, Modifier.fillMaxWidth(), enabled = !busy && chosen != null)
         BigButton(getString(R.string.passkeys_not_now), ::cancel, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost, enabled = !busy)
     }
 }

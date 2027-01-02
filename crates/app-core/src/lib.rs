@@ -38,6 +38,7 @@ pub mod outbox;
 pub mod passkey;
 pub mod password_rules;
 pub mod pending;
+pub mod save_to;
 pub mod sharing_id;
 pub mod state;
 pub mod storage;

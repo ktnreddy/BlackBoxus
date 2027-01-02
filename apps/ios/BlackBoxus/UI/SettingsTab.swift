@@ -44,6 +44,8 @@ struct SettingsTab: View {
     @AppStorage(CredentialIdentities.settingKey) private var suggestions = true
     /// Whether BlackBoxus is turned on for AutoFill in iOS's Settings.
     @State private var autofillOn: Bool?
+    /// The vault new things go to unless another is chosen.
+    @State private var newTo = SaveTo()
     @AppStorage("updates.checkedAt") private var checkedAt = 0.0
     @AppStorage("updates.version") private var keptVersion = ""
 
@@ -136,7 +138,12 @@ struct SettingsTab: View {
             .listStyle(.insetGrouped)
             .bbScreen()
             .navigationTitle("Settings")
-            .task { autofillOn = Preview.isOn ? true : await CredentialIdentities.turnedOn() }
+            .task {
+                autofillOn = Preview.isOn ? true : await CredentialIdentities.turnedOn()
+                newTo = Preview.isOn
+                    ? SaveTo(vaults: [SaveTarget(id: "1", name: "Personal"), SaveTarget(id: "2", name: "Family", shared: true)], chosen: "1")
+                    : (try? await Api.saveTo()) ?? SaveTo()
+            }
             .confirmationDialog("Sign out of this \(Device.name)?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) {
                     Task { do { model.changed(try await Api.signOut()) } catch { store.notify(errorMessage(error)) } }
@@ -258,6 +265,15 @@ struct SettingsTab: View {
                         "iOS shows a login's site and username there. Its password stays in BlackBoxus until you choose it.")
                 }
                 .onChange(of: suggestions) { Task { await CredentialIdentities.refresh() } }
+                if newTo.all.count > 1 || (newTo.chosen == nil && !newTo.all.isEmpty) {
+                    Dropdown(name: "New items go to",
+                             selection: Binding(get: { newTo.chosen }, set: { setNewTo($0) }),
+                             options: newTo.all.map { Optional($0.id) },
+                             text: { id in newTo.target(id)?.name ?? "Choose a vault" },
+                             stacked: true) {
+                        row("New items go to", "Logins and passkeys you save from Safari and apps. You can choose another vault each time.")
+                    }
+                }
             } footer: {
                 Text(autofillOn == true
                      ? "BlackBoxus fills passwords and one-time codes in Safari and apps, after \(faceName) or your master password."
@@ -398,6 +414,14 @@ struct SettingsTab: View {
                 if e.code != "hello_cancelled" { store.notify(e.message) }
             } catch { store.notify(errorMessage(error)) }
             busy = false
+        }
+    }
+
+    private func setNewTo(_ vault: String?) {
+        guard let vault else { return }
+        if Preview.isOn { newTo.chosen = vault; return }
+        Task {
+            do { newTo = try await Api.setSaveTo(vault) } catch { store.notify(errorMessage(error)) }
         }
     }
 

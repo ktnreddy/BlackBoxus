@@ -197,6 +197,11 @@ pub enum AppError {
     /// Nothing can be dropped in before the first unlock.
     #[error("Unlock BlackBoxus once first. After that you can drop things in while it's locked.")]
     DropInNotReady,
+    /// Nowhere of one's own to save something, and no vault was chosen.
+    #[error(
+        "You have no vault of your own for this. Choose one in Settings, under \"New items go to\"."
+    )]
+    NoSaveVault,
     /// Too much waits to be put away.
     #[error("50 things are waiting already. Unlock BlackBoxus to put them away first.")]
     DropInFull,
@@ -420,6 +425,7 @@ impl AppError {
             Self::AttachmentsFull => "attachments_full",
             Self::DropInNotReady => "drop_in_not_ready",
             Self::DropInFull => "drop_in_full",
+            Self::NoSaveVault => "no_save_vault",
             Self::ImportRunning => "import_running",
             Self::NothingNew => "nothing_new",
             Self::CameraDenied => "camera_denied",

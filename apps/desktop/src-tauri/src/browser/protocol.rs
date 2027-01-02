@@ -177,6 +177,16 @@ pub enum Request {
         origin: String,
         /// The page's request (`PublicKeyCredentialCreationOptionsJSON`).
         request: String,
+        /// The vault chosen for it, or the usual one.
+        #[serde(default)]
+        vault: Option<String>,
+    },
+    /// The vaults a new passkey could be saved in.
+    PasskeyVaults {
+        /// The page's origin.
+        origin: String,
+        /// The account the passkey is for.
+        username: String,
     },
     /// Adds a passkey to the login just filled, which the page asked for
     /// without interrupting (a passkey upgrade).
@@ -213,6 +223,9 @@ pub enum Request {
     Save {
         /// The offer's ID, as [`Request::OfferSave`] answered.
         offer: String,
+        /// The vault chosen for a new login, or the usual one.
+        #[serde(default)]
+        vault: Option<String>,
     },
     /// Forgets an offer the user declined.
     Discard {

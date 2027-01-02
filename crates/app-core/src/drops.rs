@@ -28,6 +28,9 @@ pub(crate) const DIR: &str = "drop-in";
 /// Most that can wait, so nobody can fill the phone from the home screen.
 const MOST: usize = 50;
 
+/// Most characters of a name.
+const MAX_NAME: usize = 200;
+
 /// Most bytes of a note or password.
 const MAX_TEXT: usize = 20_000;
 
@@ -42,6 +45,9 @@ struct Drop {
     at_ms: u64,
     /// The text, or a file's name.
     text: Zeroizing<String>,
+    /// What to call it, if a name was given.
+    #[serde(default)]
+    name: String,
     /// A file's contents, base64url.
     #[serde(default)]
     file: Option<Zeroizing<String>>,
@@ -121,7 +127,8 @@ fn keep_key(state: &AppState) -> Result<(), AppError> {
     write_atomically(&folder, KEY_FILE, key.as_bytes())
 }
 
-fn put(state: &AppState, drop: &Drop) -> Result<(), AppError> {
+/// Seals it, and returns the name it waits under.
+fn put(state: &AppState, drop: &Drop) -> Result<String, AppError> {
     if waiting(state) >= MOST {
         return Err(AppError::DropInFull);
     }
@@ -135,18 +142,26 @@ fn put(state: &AppState, drop: &Drop) -> Result<(), AppError> {
     let mut salt = [0_u8; 8];
     getrandom::fill(&mut salt).map_err(|_| AppError::Internal)?;
     // The time first, to sort by; `at_ms` inside is the one that counts.
-    let name = format!("{:015}-{}.sealed", drop.at_ms, wire::b64(&salt));
-    write_atomically(&dir(state), &name, &sealed)
+    let id = format!("{:015}-{}", drop.at_ms, wire::b64(&salt));
+    write_atomically(&dir(state), &format!("{id}.sealed"), &sealed)?;
+    Ok(id)
 }
 
-/// Drops in a note, a password or what a QR code said. Works while locked.
+/// Drops in a note, a password or what a QR code said, called `name` unless
+/// that is empty. Works while locked. Returns what [`put_one_away`] knows it
+/// by.
 ///
 /// # Errors
 ///
 /// Returns [`AppError::InvalidItem`] for an unknown kind, or nothing or too
 /// much in it, [`AppError::DropInFull`], [`AppError::DropInNotReady`] or
 /// [`AppError::Storage`].
-pub fn add_text(state: &AppState, kind: &str, text: Zeroizing<String>) -> Result<usize, AppError> {
+pub fn add_text(
+    state: &AppState,
+    kind: &str,
+    text: Zeroizing<String>,
+    name: &str,
+) -> Result<String, AppError> {
     if !["note", "password", "code"].contains(&kind)
         || text.trim().is_empty()
         || text.len() > MAX_TEXT
@@ -159,10 +174,10 @@ pub fn add_text(state: &AppState, kind: &str, text: Zeroizing<String>) -> Result
             kind: kind.to_owned(),
             at_ms: now_ms(),
             text,
+            name: name.trim().chars().take(MAX_NAME).collect(),
             file: None,
         },
-    )?;
-    Ok(waiting(state))
+    )
 }
 
 /// Drops in a file, at most as large as an attached one.
@@ -170,7 +185,11 @@ pub fn add_text(state: &AppState, kind: &str, text: Zeroizing<String>) -> Result
 /// # Errors
 ///
 /// As [`add_text`], and [`AppError::AttachmentTooLarge`].
-pub fn add_file(state: &AppState, name: &str, file: impl std::io::Read) -> Result<usize, AppError> {
+pub fn add_file(
+    state: &AppState,
+    name: &str,
+    file: impl std::io::Read,
+) -> Result<String, AppError> {
     let bytes = api::read_attachment(file)?;
     put(
         state,
@@ -178,19 +197,61 @@ pub fn add_file(state: &AppState, name: &str, file: impl std::io::Read) -> Resul
             kind: "file".into(),
             at_ms: now_ms(),
             text: Zeroizing::new(api::clean_file_name(name)),
+            name: String::new(),
             file: Some(Zeroizing::new(wire::b64(&bytes))),
         },
-    )?;
-    Ok(waiting(state))
+    )
 }
 
-/// Turns what was dropped in into items, in the first vault of one's own,
-/// and keeps the public key for next time. For after each unlock.
+/// What waits at `path`; `None` if it can't be opened by anyone: damaged,
+/// or not made by this app.
+fn open(state: &AppState, path: &std::path::Path) -> Result<Option<Drop>, AppError> {
+    let sealed = fs::read(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => AppError::NotFound,
+        _ => AppError::Storage,
+    })?;
+    let opened = state.read_session(|s| {
+        Ok(vault_core::dropbox::open(
+            s.unlocked.session.account_id(),
+            &s.unlocked.key_set,
+            &sealed,
+        ))
+    })?;
+    Ok(opened
+        .ok()
+        .and_then(|json| serde_json::from_slice(&json).ok()))
+}
+
+/// Puts one thing away now, in the vault chosen for it: for adding it
+/// straight after dropping it in. If that fails it stays waiting.
 ///
 /// # Errors
 ///
-/// Returns [`AppError::Locked`], or the error from saving. What wasn't
-/// saved stays waiting.
+/// Returns [`AppError::Locked`], [`AppError::NotFound`] if it was already
+/// put away, [`AppError::Offline`] for a file without a connection, or the
+/// error from saving.
+pub fn put_one_away(state: &AppState, id: &str, vault: &str) -> Result<(), AppError> {
+    // The name of one of the waiting files, never a path.
+    let path = files(state)
+        .into_iter()
+        .find(|p| p.file_stem().is_some_and(|s| s == id))
+        .ok_or(AppError::NotFound)?;
+    let drop = open(state, &path)?.ok_or(AppError::NotFound)?;
+    if drop.file.is_some() && state.is_offline() {
+        return Err(AppError::Offline);
+    }
+    save(state, vault, &drop)?;
+    fs::remove_file(&path).map_err(|_| AppError::Storage)
+}
+
+/// Turns what was dropped in into items, in the usual vault
+/// ([`crate::save_to`]), and keeps the public key for next time. For after
+/// each unlock.
+///
+/// # Errors
+///
+/// Returns [`AppError::Locked`], [`AppError::NoSaveVault`], or the error
+/// from saving. What wasn't saved stays waiting.
 pub fn put_away(state: &AppState) -> Result<Filed, AppError> {
     keep_key(state)?;
     let waiting_files = files(state);
@@ -199,29 +260,13 @@ pub fn put_away(state: &AppState) -> Result<Filed, AppError> {
     }
     let (vault, vault_name) = state.read_session(|s| {
         let all = s.vaults.summaries(&s.unlocked);
-        let into = all
-            .iter()
-            .find(|v| v.owner && v.writable)
-            .or_else(|| all.iter().find(|v| v.writable))
-            .ok_or(AppError::NotFound)?;
+        let into = crate::save_to::usual(state, &all).ok_or(AppError::NoSaveVault)?;
         Ok((into.id.clone(), into.name.clone()))
     })?;
     let mut count: usize = 0;
     let mut failed = None;
     for path in waiting_files {
-        let sealed = fs::read(&path).map_err(|_| AppError::Storage)?;
-        let opened = state.read_session(|s| {
-            Ok(vault_core::dropbox::open(
-                s.unlocked.session.account_id(),
-                &s.unlocked.key_set,
-                &sealed,
-            ))
-        })?;
-        let drop: Option<Drop> = opened
-            .ok()
-            .and_then(|json| serde_json::from_slice(&json).ok());
-        let Some(drop) = drop else {
-            // Damaged, or not made by this app: no one can open it.
+        let Some(drop) = open(state, &path)? else {
             fs::remove_file(&path).map_err(|_| AppError::Storage)?;
             continue;
         };
@@ -302,7 +347,11 @@ fn item(drop: &Drop) -> ItemInput {
     };
     ItemInput {
         item_type: item_type.to_owned(),
-        title,
+        title: if drop.name.is_empty() {
+            title
+        } else {
+            drop.name.clone()
+        },
         fields,
         tags: Some(vec![TAG.to_owned()]),
         expires: None,
@@ -327,6 +376,7 @@ mod tests {
             kind: kind.into(),
             at_ms: 1_798_070_400_000,
             text: Zeroizing::new(text.into()),
+            name: String::new(),
             file: None,
         }
     }
@@ -352,5 +402,17 @@ mod tests {
         // Any other QR code is a note.
         assert_eq!(item(&drop("code", "https://example.com")).item_type, "note");
         assert_eq!(note.tags, Some(vec!["Dropped in".to_owned()]));
+
+        let named = Drop {
+            name: "Wi-Fi at the office".into(),
+            ..drop("password", "x")
+        };
+        assert_eq!(item(&named).title, "Wi-Fi at the office");
+    }
+
+    #[test]
+    fn what_an_earlier_version_sealed_still_opens() {
+        let old = r#"{"kind":"note","at_ms":1798070400000,"text":"x"}"#;
+        assert!(serde_json::from_str::<Drop>(old).is_ok_and(|d| d.name.is_empty()));
     }
 }

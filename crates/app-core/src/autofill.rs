@@ -200,7 +200,7 @@ pub enum Ask {
     /// after they chose "Save" in Android's prompt and confirmed it here.
     /// A login for the same site (or with the same title, in apps) and the
     /// same username gets the new password; otherwise a new login is made
-    /// in the first vault this account owns.
+    /// in the vault chosen, or the usual one ([`crate::save_to`]).
     Save {
         /// The site or app, as the new login's title.
         title: String,
@@ -215,9 +215,22 @@ pub enum Ask {
         #[serde(default)]
         app: Option<AppId>,
         /// The vault chosen for it; otherwise wherever the login is
-        /// already saved, or the first vault of one's own.
+        /// already saved, or the usual one.
         #[serde(default)]
         vault: Option<String>,
+    },
+    /// Where such a login, or a new passkey, could be saved, and which
+    /// vault to start with ([`crate::save_to::targets`]).
+    SaveTo {
+        /// The site or app, as the new login's title.
+        title: String,
+        /// What was typed as the username.
+        username: String,
+        /// The web page, or `None` in an app.
+        page: Option<String>,
+        /// In an app, which one.
+        #[serde(default)]
+        app: Option<AppId>,
     },
 }
 
@@ -266,7 +279,7 @@ fn offered(item: &Item, page: Option<&str>) -> bool {
 
 /// Whether `item` is the saved login for what is being saved: the same
 /// site (or, in apps, the same app or title) and the same username.
-fn same_login(
+pub(crate) fn same_login(
     item: &Item,
     title: &str,
     username: &str,
@@ -402,7 +415,7 @@ pub fn saved_login(
 /// (the browser extension's save offers): a login for the same site (or,
 /// in apps, the same title) and username gets the new password, with the
 /// old one kept in its history; otherwise a new login is made in the
-/// first vault this account owns.
+/// `chosen` vault, or the usual one ([`crate::save_to`]).
 pub fn save(
     state: &AppState,
     title: &str,
@@ -441,10 +454,11 @@ pub fn save(
         let (vault_name, id, item_id, existing) = match target {
             Some(found) => found,
             None => {
-                let vault = summaries
-                    .iter()
-                    .find(|v| allowed(v) && (v.owner || chosen.is_some()))
-                    .ok_or(AppError::ReadOnly)?;
+                let vault = match chosen {
+                    Some(_) => summaries.iter().find(|v| allowed(v)),
+                    None => crate::save_to::usual(state, &summaries),
+                }
+                .ok_or(AppError::NoSaveVault)?;
                 let id = wire::unb64_array(&vault.id)
                     .map(vault_core::VaultId::from_bytes)
                     .ok_or(AppError::NotFound)?;
@@ -726,6 +740,23 @@ pub fn answer(state: &AppState, ask: &Ask) -> Value {
         return json!({ "unlocked": true });
     }
     match ask {
+        Ask::SaveTo {
+            title,
+            username,
+            page,
+            app,
+        } => {
+            return match crate::save_to::targets(
+                state,
+                title,
+                username,
+                page.as_deref(),
+                app.as_ref(),
+            ) {
+                Ok(to) => json!(to),
+                Err(_) => json!({ "error": "locked" }),
+            };
+        }
         Ask::CopyCode { vault, item, page } => {
             return copy_code(state, vault, item, page.as_deref());
         }
@@ -963,7 +994,8 @@ pub fn answer(state: &AppState, ask: &Ask) -> Value {
             | Ask::PasskeyList { .. }
             | Ask::PasskeyCreate { .. }
             | Ask::PasskeyUpgrade { .. }
-            | Ask::PasskeyGet { .. } => json!({ "error": "invalid" }),
+            | Ask::PasskeyGet { .. }
+            | Ask::SaveTo { .. } => json!({ "error": "invalid" }),
         })
     });
     answered.unwrap_or_else(|_| json!({ "error": "locked" }))

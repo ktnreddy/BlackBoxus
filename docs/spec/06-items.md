@@ -285,14 +285,33 @@ sealed  = header || enc (1120) || nonce (24) || XChaCha20-Poly1305(key, nonce, p
 - `pk` is the X-Wing key of the account's key set. The app writes it beside
   the account at every unlock, from the key set itself, never from the
   server.
-- `contents` is JSON: `{"kind", "at_ms", "text", "file"?}`, with `kind` one
-  of `note`, `password`, `code` and `file`.
+- `contents` is JSON: `{"kind", "at_ms", "text", "name"?, "file"?}`, with
+  `kind` one of `note`, `password`, `code` and `file`, and `name` what the
+  person called it, if anything.
 - Sealed things stay on the device, at most 50 of them, and are never
-  uploaded as they are. At the next unlock the app opens each, saves it as an
-  ordinary item (6.3) tagged "Dropped in" in the first vault of one's own,
-  and deletes the sealed one. A file waits until there is a connection. One
-  that doesn't open is deleted.
+  uploaded as they are. Once sealed, the app asks whether to unlock and add
+  it to a vault now, which the person chooses, or to leave it. What is left
+  the app opens at the next unlock: it saves each as an ordinary item (6.3)
+  tagged "Dropped in" in the usual vault (6.13), and deletes the sealed one.
+  A file waits until there is a connection. One that doesn't open is deleted.
 - Signing out deletes them and the key.
 
 While locked, an app shows only how many wait. Whoever holds the unlocked
 phone can add something, but can't read it back, nor anything else.
+
+## 6.13 The usual vault
+
+Something saved from outside a vault (a login typed into an app or a web
+page, a passkey, what was dropped in) needs one. Apps MUST show which vault
+it goes to where there is more than one, let another be chosen, and say so
+when that vault is shared. They start with the first of these that the
+account can change:
+
+1. for a login or a passkey, the vault that has a login for that site and
+   username; a login there gets the new password instead;
+2. the vault set in Settings, kept on the device for that account;
+3. the first vault the account created that nobody else is in;
+4. the first vault the account created.
+
+Another person's vault is never used unless it was chosen or set, even by an
+account made an owner of it: whatever is saved there, others can read.

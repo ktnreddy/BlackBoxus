@@ -463,12 +463,29 @@ interface Opened {
   at: number;
 }
 
+/** A vault something new can be saved in. */
+export interface SaveTarget {
+  id: string;
+  name: string;
+  /** Others are in it too. */
+  shared: boolean;
+}
+
+/** The vaults in an app's answer; none from an app that doesn't say. */
+function targets(answer: Record<string, unknown> | null): { vaults: SaveTarget[]; chosen: string } {
+  const vaults = Array.isArray(answer?.vaults) ? (answer.vaults as SaveTarget[]) : [];
+  return { vaults, chosen: typeof answer?.chosen === "string" ? answer.chosen : "" };
+}
+
 /** A save offer the app holds for a tab. No password: only the app has it. */
 export interface Offer {
   offer: string;
   site: string;
   username: string;
   update: boolean;
+  /** Where a new login can go, and the one to start with. */
+  vaults: SaveTarget[];
+  chosen: string;
   at: number;
 }
 
@@ -593,6 +610,7 @@ async function offerSave(tabId: number, url: string, username: unknown, password
     site: String(answer.site ?? page.hostname),
     username: String(answer.username ?? ""),
     update: answer.update === true,
+    ...targets(answer),
     at: Date.now(),
   };
   // Only the newest offer per tab; the app forgets the one it replaces.
@@ -617,10 +635,13 @@ async function saveOpen(tabId: number, url: string): Promise<{ token: string } |
 }
 
 /** Saves or declines a tab's offer, from the page or the popup. */
-async function answerOffer(tabId: number, keep: boolean): Promise<Record<string, unknown>> {
+async function answerOffer(tabId: number, keep: boolean, vault?: string): Promise<Record<string, unknown>> {
   const offer = await offerFor(tabId);
   if (!offer) return { error: "expired" };
-  const answer = await quietly({ op: keep ? "save" : "discard", offer: offer.offer });
+  // Only a vault the app listed for it. An older app lists none, and
+  // doesn't know the field.
+  const into = offer.vaults.some((v) => v.id === vault) ? { vault } : {};
+  const answer = await quietly(keep ? { op: "save", offer: offer.offer, ...into } : { op: "discard", offer: offer.offer });
   if (!answer) return { error: "app_closed" };
   if (answer.error === "locked") return answer;
   // Saved, declined or expired in the app: either way it's done.
@@ -681,7 +702,7 @@ function fromPopup(message: Message): Promise<unknown> | null {
     case "pending_save":
       return activeTab().then((t) => (t?.id ? offerFor(t.id) : null));
     case "save_answer":
-      return activeTab().then((t) => (t?.id ? answerOffer(t.id, message.keep === true) : { error: "expired" }));
+      return activeTab().then((t) => (t?.id ? answerOffer(t.id, message.keep === true, message.vault) : { error: "expired" }));
     default:
       return null;
   }
@@ -767,10 +788,10 @@ async function fromMenu(message: Message, tabId: number): Promise<unknown> {
     case "save_view": {
       const offer = await offerFor(tabId);
       if (opened.kind !== "save" || !offer) return { none: true };
-      return { site: offer.site, username: offer.username, update: offer.update };
+      return { site: offer.site, username: offer.username, update: offer.update, vaults: offer.vaults, chosen: offer.chosen };
     }
     case "save_answer":
-      return opened.kind === "save" ? answerOffer(tabId, message.keep === true) : { error: "expired" };
+      return opened.kind === "save" ? answerOffer(tabId, message.keep === true, message.vault) : { error: "expired" };
     case "menu_close":
       await closeFrame(tabId);
       return null;
@@ -882,6 +903,9 @@ interface PasskeyAsk {
    *  not in a window. */
   conditional: boolean;
   passkeys: PasskeyChoice[];
+  /** Where a new passkey can go, and the vault to start with. */
+  vaults: SaveTarget[];
+  chosen: string;
   locked: boolean;
   windowId: number | null;
   done: boolean;
@@ -935,6 +959,9 @@ async function refreshPasskeys(a: PasskeyAsk): Promise<boolean> {
     const list = await quietly({ op: "passkey_list", origin: a.origin, request: a.request });
     a.passkeys = Array.isArray(list?.passkeys) ? (list.passkeys as PasskeyChoice[]) : [];
   }
+  if (a.kind === "create" && !a.locked) {
+    Object.assign(a, targets(await quietly({ op: "passkey_vaults", origin: a.origin, username: a.user })));
+  }
   return true;
 }
 
@@ -987,6 +1014,8 @@ async function beginPasskey(port: chrome.runtime.Port, message: unknown): Promis
     user,
     conditional,
     passkeys: [],
+    vaults: [],
+    chosen: "",
     locked: false,
     windowId: null,
     done: false,
@@ -1069,7 +1098,8 @@ async function usePasskey(a: PasskeyAsk, vault?: string, item?: string): Promise
     finishPasskey(a, { outcome: "ok", credential: signed.response });
     return { done: true };
   }
-  const made = await quietly({ op: "passkey_create", origin: a.origin, request: a.request });
+  const into = a.vaults.some((v) => v.id === vault) ? { vault } : {};
+  const made = await quietly({ op: "passkey_create", origin: a.origin, request: a.request, ...into });
   if (!made) return { error: "Couldn't reach the BlackBoxus app. Make sure it's open, then try again." };
   if (made.error === "locked") return { locked: true };
   if (typeof made.response === "string") {
@@ -1231,11 +1261,14 @@ export interface PasskeyView {
   site: string;
   user: string;
   passkeys: PasskeyChoice[];
+  /** Where a new passkey can go, and the vault to start with. */
+  vaults?: SaveTarget[];
+  chosen?: string;
   locked: boolean;
 }
 
 function viewOf(a: PasskeyAsk): PasskeyView {
-  return { kind: a.kind, site: a.site, user: a.user, passkeys: a.passkeys, locked: a.locked };
+  return { kind: a.kind, site: a.site, user: a.user, passkeys: a.passkeys, vaults: a.vaults, chosen: a.chosen, locked: a.locked };
 }
 
 /** Requests from the passkey window (passkey.html), by the request's

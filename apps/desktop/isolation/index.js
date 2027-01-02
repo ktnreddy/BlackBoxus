@@ -114,6 +114,8 @@ const COMMANDS = new Set([
   "close_emergency",
   "password_health",
   "open_website",
+  "save_to",
+  "set_save_to",
   "create_vault",
   "rename_vault",
   "browser_status",

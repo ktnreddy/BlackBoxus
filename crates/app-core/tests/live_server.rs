@@ -2679,7 +2679,7 @@ fn one_device_locks_the_others() -> Result<(), AppError> {
 #[test]
 #[ignore = "needs a running server"]
 fn what_is_dropped_in_while_locked_is_put_away() -> Result<(), AppError> {
-    use app_core::{api, drops};
+    use app_core::{api, drops, save_to};
 
     if keyring_core::get_default_store().is_none() {
         keyring_core::set_default_store(
@@ -2705,17 +2705,19 @@ fn what_is_dropped_in_while_locked_is_put_away() -> Result<(), AppError> {
 
     // Never unlocked with this: nothing to seal to yet.
     assert_eq!(
-        drops::add_text(state, "note", secret("x")).err(),
+        drops::add_text(state, "note", secret("x"), "").err(),
         Some(AppError::DropInNotReady)
     );
     assert_eq!(drops::put_away(state)?.count, 0);
     api::lock(state);
 
-    assert_eq!(drops::add_text(state, "note", secret("Gate code 4711"))?, 1);
-    assert_eq!(drops::add_text(state, "password", secret("Zk4!pq9#"))?, 2);
+    drops::add_text(state, "note", secret("Gate code 4711"), "")?;
+    drops::add_text(state, "password", secret("Zk4!pq9#"), " Wi-Fi ")?;
+    assert_eq!(drops::waiting(state), 2);
     let code = "otpauth://totp/Mail:alex?secret=JBSWY3DPEHPK3PXP&issuer=Mail";
-    drops::add_text(state, "code", secret(code))?;
-    assert_eq!(drops::add_file(state, "scan.txt", &b"a scan"[..])?, 4);
+    drops::add_text(state, "code", secret(code), "")?;
+    drops::add_file(state, "scan.txt", &b"a scan"[..])?;
+    assert_eq!(drops::waiting(state), 4);
     assert_eq!(
         drops::put_away(state).err(),
         Some(AppError::Locked),
@@ -2737,6 +2739,7 @@ fn what_is_dropped_in_while_locked_is_put_away() -> Result<(), AppError> {
     assert_eq!(items.len(), 4);
     assert!(items.iter().all(|i| i.tags == ["Dropped in"]));
     assert!(items.iter().any(|i| i.title == "Mail" && i.has_code));
+    assert!(items.iter().any(|i| i.title == "Wi-Fi"));
     assert!(
         items
             .iter()
@@ -2744,6 +2747,52 @@ fn what_is_dropped_in_while_locked_is_put_away() -> Result<(), AppError> {
     );
     // Once is enough.
     assert_eq!(drops::put_away(state)?.count, 0);
+
+    // Added straight away, into the vault chosen, and only that one.
+    api::create_vault(state, "Holidays".into())?;
+    let holidays = api::sync_vaults(&app)?
+        .vaults
+        .iter()
+        .find(|v| v.name == "Holidays")
+        .ok_or(AppError::NotFound)?
+        .id
+        .clone();
+    api::lock(state);
+    let now = drops::add_text(state, "note", secret("Bring the keys"), "Cabin")?;
+    drops::add_text(state, "note", secret("for later"), "Later")?;
+    assert_eq!(
+        drops::put_one_away(state, &now, &holidays).err(),
+        Some(AppError::Locked)
+    );
+    api::unlock(state, password())?;
+    for wrong in ["", "nothing", "../drop-in", "../drop-in.key"] {
+        assert_eq!(
+            drops::put_one_away(state, wrong, &holidays).err(),
+            Some(AppError::NotFound)
+        );
+    }
+    // Unlocked without the app's screens, which sync: the vaults are there.
+    assert_eq!(save_to::targets(state, "", "", None, None)?.vaults.len(), 2);
+    drops::put_one_away(state, &now, &holidays)?;
+    assert_eq!(
+        drops::put_one_away(state, &now, &holidays).err(),
+        Some(AppError::NotFound),
+        "not twice"
+    );
+    let there = api::list_items(state, holidays.clone(), None)?;
+    assert_eq!(there.len(), 1);
+    assert_eq!(there[0].title, "Cabin");
+    assert_eq!(drops::waiting(state), 1);
+    // The rest goes where Settings says.
+    assert_eq!(
+        save_to::set_usual(state, "nothing").err(),
+        Some(AppError::NotFound)
+    );
+    let to = save_to::set_usual(state, &holidays)?;
+    assert_eq!(to.chosen.as_deref(), Some(holidays.as_str()));
+    assert_eq!((to.vaults.len(), to.update), (2, None));
+    assert_eq!(drops::put_away(state)?.vault, "Holidays");
+    assert_eq!(api::list_items(state, holidays, None)?.len(), 2);
 
     // A file that isn't a picture isn't shown as one; a picture is, whole.
     let text = items.iter().find(|i| i.title == "scan.txt");
@@ -2758,10 +2807,11 @@ fn what_is_dropped_in_while_locked_is_put_away() -> Result<(), AppError> {
 
     // Nothing stays after signing out.
     api::lock(state);
-    drops::add_text(state, "note", secret("later"))?;
+    drops::add_text(state, "note", secret("later"), "")?;
     api::unlock(state, password())?;
     api::sign_out(state)?;
     assert!(!dir.join("drop-in").exists() && !dir.join("drop-in.key").exists());
+    assert!(!dir.join("save-to").exists());
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

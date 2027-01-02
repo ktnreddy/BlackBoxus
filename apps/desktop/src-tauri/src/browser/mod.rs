@@ -660,14 +660,22 @@ fn answer(
             ),
             None => json!({ "error": "insecure" }),
         },
-        Request::PasskeyCreate { origin, request } => match caller(origin) {
+        Request::PasskeyVaults { origin, username } => match caller(origin) {
+            Some(_) => vaults_for(state, origin, username),
+            None => json!({ "error": "insecure" }),
+        },
+        Request::PasskeyCreate {
+            origin,
+            request,
+            vault,
+        } => match caller(origin) {
             Some(caller) => app_core::autofill::answer(
                 state,
                 &Ask::PasskeyCreate {
                     request: request.clone(),
                     caller,
                     client_data_hash: None,
-                    vault: None,
+                    vault: vault.clone(),
                 },
             ),
             None => json!({ "error": "insecure" }),
@@ -709,8 +717,10 @@ fn answer(
             username,
             password,
         } => offer_save(state, bridge, pairing, url, username, &password.0),
-        Request::Save { offer } => answer_offer(state, bridge, pairing, offer, true),
-        Request::Discard { offer } => answer_offer(state, bridge, pairing, offer, false),
+        Request::Save { offer, vault } => {
+            answer_offer(state, bridge, pairing, offer, Some(vault.as_deref()))
+        }
+        Request::Discard { offer } => answer_offer(state, bridge, pairing, offer, None),
     }
 }
 
@@ -845,11 +855,19 @@ fn offer_save(
         password: Zeroizing::new(password.to_owned()),
         made: Instant::now(),
     });
+    // An update goes where the login is; for a new one, where it could go.
+    let to = if update {
+        json!({})
+    } else {
+        vaults_for(state, &origin, username)
+    };
     json!({
         "offer": id,
         "update": update,
         "site": site_name(&origin),
         "username": username,
+        "vaults": to.get("vaults"),
+        "chosen": to.get("chosen"),
     })
 }
 
@@ -862,13 +880,27 @@ fn site_name(origin: &str) -> String {
     host.strip_prefix("www.").unwrap_or(&host).to_owned()
 }
 
-/// Saves or forgets an offer the same browser made.
+/// The vaults to choose from for something new on `origin`.
+fn vaults_for(state: &AppState, origin: &str, username: &str) -> serde_json::Value {
+    app_core::autofill::answer(
+        state,
+        &Ask::SaveTo {
+            title: String::new(),
+            username: username.to_owned(),
+            page: Some(origin.to_owned()),
+            app: None,
+        },
+    )
+}
+
+/// Saves an offer the same browser made, in the vault chosen if there is
+/// one, or forgets it if `keep` is `None`.
 fn answer_offer(
     state: &AppState,
     bridge: &Bridge,
     pairing: &str,
     offer: &str,
-    keep: bool,
+    keep: Option<Option<&str>>,
 ) -> serde_json::Value {
     let taken = {
         let mut offers = bridge.offers();
@@ -880,9 +912,9 @@ fn answer_offer(
     let Some(offer) = taken else {
         return json!({ "error": "expired" });
     };
-    if !keep {
+    let Some(vault) = keep else {
         return json!({ "discarded": true });
-    }
+    };
     app_core::autofill::save(
         state,
         &site_name(&offer.origin),
@@ -890,7 +922,7 @@ fn answer_offer(
         &offer.password,
         Some(&offer.origin),
         None,
-        None,
+        vault,
     )
 }
 
@@ -1219,6 +1251,43 @@ mod tests {
                 .map(Vec::len),
             Some(0)
         );
+
+        // With another vault: both are listed, and it's saved where it was
+        // asked to be. One that isn't theirs is refused.
+        let work = app_core::api::create_vault(&state, "Work".into())?;
+        let work = json!(work)["id"].as_str().unwrap_or_default().to_owned();
+        state.with_session(|s| s.vaults.sync(&state.transport, &s.unlocked))?;
+        let offered = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"offer_save","url":"https://jira.example.org/","username":"sam","password":"pw5"}"#,
+        );
+        assert_eq!(offered["vaults"].as_array().map(Vec::len), Some(2));
+        assert_eq!(offered["chosen"], login["vault"], "{offered}");
+        let id = offered["offer"].as_str().unwrap_or_default().to_owned();
+        let saved = ask(
+            &state,
+            &bridge,
+            "p1",
+            &format!(r#"{{"op":"save","offer":"{id}","vault":"{work}"}}"#),
+        );
+        assert_eq!(saved["vault_name"], "Work", "{saved}");
+        // A passkey for that account starts where its login is.
+        let to = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"passkey_vaults","origin":"https://jira.example.org","username":"sam"}"#,
+        );
+        assert_eq!(to["chosen"], work.as_str(), "{to}");
+        let insecure = ask(
+            &state,
+            &bridge,
+            "p1",
+            r#"{"op":"passkey_vaults","origin":"http://jira.example.org","username":"sam"}"#,
+        );
+        assert_eq!(insecure["error"], "insecure");
 
         // Pages that aren't web pages, and empty passwords, are refused.
         let refused = ask(

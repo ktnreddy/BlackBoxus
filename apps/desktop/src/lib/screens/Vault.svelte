@@ -468,8 +468,14 @@
     refreshItems();
   }
 
-  async function saved(id: string) {
+  async function saved(id: string, into: string) {
     editing = null;
+    // A new item can go to another vault: show it there.
+    if (into !== vaultId) {
+      chose();
+      vaultId = into;
+      sharing = false;
+    }
     await refreshItems();
     vaults = vaults.map((v) => (v.id === vaultId ? { ...v, items: items.length } : v));
     selected = id;
@@ -1205,6 +1211,7 @@
     {#if vault && editing !== null}
       <ItemEditor
         vault={vault.id}
+        {vaults}
         existing={editing === "new" ? null : editing}
         onsaved={saved}
         oncancel={() => (editing = null)}

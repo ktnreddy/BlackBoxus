@@ -11,7 +11,8 @@
 // and layers that let clicks through) makes it false. The page script
 // doesn't show this frame in browsers without it.
 
-import type { LoginChoice, PasskeyChoice } from "./background.js";
+import type { LoginChoice, Offer, PasskeyChoice } from "./background.js";
+import { saveTo, unpicked } from "./save-to.js";
 
 /** How long the menu must have been fully visible before a click counts. */
 const SETTLE_MS = 500;
@@ -154,7 +155,7 @@ async function fillMenu() {
 }
 
 async function saveOffer() {
-  const answer = await send<{ site: string; username: string; update: boolean } | { none: true }>({
+  const answer = await send<Pick<Offer, "site" | "username" | "update" | "vaults" | "chosen"> | { none: true }>({
     cmd: "save_view",
   });
   if (!answer || "none" in answer) return void send({ cmd: "menu_close" });
@@ -162,11 +163,14 @@ async function saveOffer() {
   const save = el("button", answer.update ? "Update" : "Save", "primary");
   const later = el("button", "Not now");
   save.type = later.type = "button";
+  const vault = saveTo(answer.vaults, answer.chosen);
   const finish = async (keep: boolean) => {
+    if (keep && unpicked(vault)) return;
     save.disabled = later.disabled = true;
     const result = await send<{ saved?: boolean; vault_name?: string; error?: string }>({
       cmd: "save_answer",
       keep,
+      vault: vault?.value,
     });
     if (keep && result?.saved) {
       main.replaceChildren(header(answer.site), el("p", `Saved in ${result.vault_name ?? "BlackBoxus"}.`, "note"));
@@ -183,6 +187,7 @@ async function saveOffer() {
   // Declining can't do harm, so it needs no confirmation.
   later.addEventListener("click", () => void finish(false));
   const row = el("div", undefined, "row");
+  if (vault) row.append(vault);
   row.append(later, save);
   main.replaceChildren(
     header(""),

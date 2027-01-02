@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import Icon from "../../components/Icon.svelte";
+  import Select from "../../components/Select.svelte";
   import GeneratorDialog from "./GeneratorDialog.svelte";
   import {
     errorMessage,
@@ -8,22 +9,30 @@
     saveItem,
     type ItemType,
     type ItemView,
+    type VaultSummary,
   } from "../../api";
 
   let {
     vault,
+    vaults,
     existing,
     onsaved,
     oncancel,
     onnotice,
   }: {
     vault: string;
+    /** Every vault, for choosing where a new item goes. */
+    vaults: VaultSummary[];
     /** The item being edited, or null for a new one. */
     existing: ItemView | null;
-    onsaved: (id: string) => void;
+    onsaved: (id: string, vault: string) => void;
     oncancel: () => void;
     onnotice: (text: string) => void;
   } = $props();
+
+  const writable = $derived(vaults.filter((v) => v.writable).map((v) => [v.id, v.name] as const));
+  /** Where a new item goes: the vault being looked at, unless changed. */
+  let target = $state((() => vault)());
 
   /** The field the generator fills, while it is open. */
   let generating = $state<string | null>(null);
@@ -160,7 +169,8 @@
           .filter((f) => !custom(f) || f.label.trim() || f.value)
           .map((f) => ({ kind: f.kind, label: f.label, value: f.value })),
       ];
-      const id = await saveItem(vault, existing?.id ?? null, {
+      const into = existing ? vault : target;
+      const id = await saveItem(into, existing?.id ?? null, {
         type: existing && !(existing.type in FORMS) ? existing.type : (type as ItemType),
         title,
         fields,
@@ -171,7 +181,7 @@
         expires: type === "card" ? undefined : expires,
       });
       values = {};
-      onsaved(id);
+      onsaved(id, into);
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -197,6 +207,12 @@
   </header>
 
   <div class="card body">
+    {#if !existing && writable.length > 1}
+      <div>
+        <label class="label" for="item-vault">Save to</label>
+        <Select id="item-vault" bind:value={target} options={writable} disabled={busy} />
+      </div>
+    {/if}
     <div>
       <label class="label" for="item-title">Title</label>
       <div class="field">

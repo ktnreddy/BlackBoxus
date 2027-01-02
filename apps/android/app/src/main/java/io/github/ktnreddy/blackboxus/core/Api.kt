@@ -238,6 +238,17 @@ data class CardDue(
     val expired: Boolean = false,
 )
 
+/** A vault something new can be saved in. */
+@Serializable
+data class SaveTarget(val id: String, val name: String, val shared: Boolean = false)
+
+/**
+ * Where something new can go, and the vault to start with. With [update],
+ * that vault has the login already, and it gets the new password there.
+ */
+@Serializable
+data class SaveTo(val vaults: List<SaveTarget> = emptyList(), val chosen: String? = null, val update: String? = null)
+
 /** What was dropped in and still waits, and whether more can be. */
 @Serializable
 data class DropsWaiting(val count: Int = 0, val ready: Boolean = false)
@@ -603,13 +614,20 @@ object Api {
     suspend fun lockOtherDevices() = perform("lock_other_devices")
     suspend fun signOutOtherDevices(): Long = request("sign_out_other_devices")
 
-    // Drop in (spec 6.12): these work while locked.
-    suspend fun dropIn(kind: String, text: String): Int = request("drop_in", args("kind" to kind, "text" to text))
+    // Drop in (spec 6.12): these work while locked. Each answers with what
+    // [putDropAway] knows it by.
+    suspend fun dropIn(kind: String, text: String, name: String): String =
+        request("drop_in", args("kind" to kind, "text" to text, "name" to name))
     /** Drops in the file open on [fd], handed over with `detachFd()`. */
-    suspend fun dropInFile(name: String, fd: Int): Int = request("drop_in_file", args("name" to name, "fd" to fd))
+    suspend fun dropInFile(name: String, fd: Int): String = request("drop_in_file", args("name" to name, "fd" to fd))
     suspend fun dropsWaiting(): DropsWaiting = request("drops_waiting")
     /** Turns them into items; after unlocking. */
     suspend fun putDropsAway(): DropsFiled = request("put_drops_away")
+    /** Turns one into an item now, in [vault]. */
+    suspend fun putDropAway(id: String, vault: String) = perform("put_drop_away", args("id" to id, "vault" to vault))
+    /** The vaults new things can go to, and the usual one. */
+    suspend fun saveTo(): SaveTo = request("save_to")
+    suspend fun setSaveTo(vault: String): SaveTo = request("set_save_to", args("vault" to vault))
 
     suspend fun signInNotices(): List<SignInNotice> = request("sign_in_notices")
     suspend fun signInNoticesSeen(untilMs: Long) = perform("sign_in_notices_seen", args("until_ms" to untilMs))

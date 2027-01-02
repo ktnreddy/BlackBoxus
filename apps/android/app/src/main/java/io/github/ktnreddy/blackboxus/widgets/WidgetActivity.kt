@@ -98,6 +98,14 @@ abstract class UnlockingSheet : FragmentActivity() {
         step = Step.Open
     }
 
+    /** Asks to unlock, then goes on to [opened]. */
+    protected fun askUnlock(now: AppStatus) {
+        step = Step.Unlock(now.account?.email.orEmpty(), fingerprintOn(now))
+    }
+
+    /** Under the unlock question, a way out that says what happens instead. */
+    protected open val insteadOfUnlocking: Int? = null
+
     protected fun fail(message: String) {
         step = Step.Failed(message)
     }
@@ -106,7 +114,7 @@ abstract class UnlockingSheet : FragmentActivity() {
         val now = if (app.started) runCatching { Api.status() }.getOrNull() else null
         when {
             now?.account == null -> fail(getString(R.string.widget_signed_out))
-            now.locked -> step = Step.Unlock(now.account.email, fingerprintOn(now))
+            now.locked -> askUnlock(now)
             else -> opened(now)
         }
     }
@@ -145,11 +153,16 @@ abstract class UnlockingSheet : FragmentActivity() {
                     Text(getString(R.string.passkeys_working), style = Type.note)
                     Gap(12.dp)
                 }
-                is Step.Unlock -> UnlockPart(
-                    s.email, s.fingerprint, s.error, busy,
-                    onFingerprint = { unlock { Api.unlockWithFingerprint() } },
-                    onPassword = { password -> if (password.isNotEmpty()) unlock { Api.unlock(password) } },
-                )
+                is Step.Unlock -> {
+                    UnlockPart(
+                        s.email, s.fingerprint, s.error, busy,
+                        onFingerprint = { unlock { Api.unlockWithFingerprint() } },
+                        onPassword = { password -> if (password.isNotEmpty()) unlock { Api.unlock(password) } },
+                    )
+                    insteadOfUnlocking?.let {
+                        BigButton(getString(it), ::finish, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost, enabled = !busy)
+                    }
+                }
                 is Step.Failed -> {
                     Text(getString(R.string.app_name), style = Type.rowMain)
                     Text(s.message, style = Type.note)

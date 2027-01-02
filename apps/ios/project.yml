@@ -58,6 +58,7 @@ targets:
       - path: BlackBoxus/Core
       - path: BlackBoxus/UI/Theme.swift
       - path: BlackBoxus/UI/Layouts.swift
+      - path: BlackBoxus/UI/Dropdown.swift
       - path: BlackBoxus/UI/SiteLogos.swift
       - path: BlackBoxus/Assets.xcassets
     info:

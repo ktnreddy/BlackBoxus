@@ -279,6 +279,15 @@ impl AppState {
         })
     }
 
+    /// The same with this device's copies of the vaults, so whatever
+    /// unlocked can use them at once: a widget, autofill and a passkey sheet
+    /// unlock without the app's own screens, which would sync first.
+    fn session_with_vaults(&self, unlocked: Unlocked) -> Result<Session, AppError> {
+        let mut session = self.session_for(unlocked)?;
+        session.vaults.load_local(&session.unlocked);
+        Ok(session)
+    }
+
     /// Records a newly set-up account and unlocks it.
     ///
     /// # Errors
@@ -320,7 +329,7 @@ impl AppState {
     ///
     /// Returns [`AppError::NotConfigured`] if this build has no log key.
     pub fn set_unlocked(&self, unlocked: Unlocked) -> Result<(), AppError> {
-        let session = self.session_for(unlocked)?;
+        let session = self.session_with_vaults(unlocked)?;
         let mut inner = self.inner();
         inner.session = Some(session);
         inner.offline = false;
@@ -336,7 +345,7 @@ impl AppState {
     ///
     /// Returns [`AppError::NotConfigured`] if this build has no log key.
     pub fn set_unlocked_offline(&self, unlocked: Unlocked, limited: bool) -> Result<(), AppError> {
-        let session = self.session_for(unlocked)?;
+        let session = self.session_with_vaults(unlocked)?;
         let mut inner = self.inner();
         inner.session = Some(session);
         inner.offline = true;

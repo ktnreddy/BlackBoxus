@@ -530,6 +530,7 @@ impl Storage {
                 DEVICE_FILE,
                 SIGN_INS_SEEN_FILE,
                 crate::drops::KEY_FILE,
+                crate::save_to::FILE,
             ] {
                 remove_file(&self.dir.join(file))?;
             }

@@ -226,9 +226,11 @@ All are in `widgets/`, and offered in Settings › Widgets.
   A tap opens the item in the app, after unlocking; the intent carries only
   the entry's random key.
 - **Drop in** (`DropInActivity.kt`) takes a note, a password, a QR code or a
-  file without unlocking and shows how many wait. The Rust side seals each
-  at once to the account's own public key (`docs/spec/06-items.md`, 6.12),
-  and `Main` has them put away after the first sync of the next unlock.
+  file, even while locked, and shows how many wait. The Rust side seals each
+  at once to the account's own public key (`docs/spec/06-items.md`, 6.12).
+  Then the sheet offers to unlock and add it to a vault now, or to leave it
+  for later. `Main` puts away what was left after the first sync of the next
+  unlock, in the vault set under Autofill & passkeys, **New items go to**.
 - **Lock everywhere** (`LockAllActivity.kt`) tells the account's other
   devices to lock, then locks this one. Telling them takes the account's
   session, so a locked phone asks for the fingerprint first. It never shows
@@ -259,8 +261,10 @@ To check on a real phone, because no test here can:
    out from its own card, and back in when closed.
 5. Add the new password widget. While locked, make one, save it as a
    login, unlock: the form must open with the password in it.
-6. Add Drop in. While locked, put in one of each kind, unlock: all four
-   must be in the vault, tagged "Dropped in", and the count gone.
+6. Add Drop in. While locked, put in one of each kind and choose Later,
+   then unlock the app: all four must be in the vault, tagged "Dropped in",
+   and the count gone. Put in another and choose to add it now: after the
+   fingerprint it must ask which vault, and be there when the app opens.
 7. Add Lock everywhere, with BlackBoxus open on a computer: the computer
    must lock within a few seconds, and the phone too.
 8. Add Coming up with a card on it. The next day it must say one day less.

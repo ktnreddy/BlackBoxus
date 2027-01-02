@@ -249,6 +249,8 @@ fun Main(
 
     /** What was dropped in from the home screen becomes items. */
     suspend fun putDropsAway() {
+        // One is being given a vault on the Drop in sheet right now.
+        if (io.github.ktnreddy.blackboxus.widgets.DropInActivity.choosing) return
         val filed = runCatching { Api.putDropsAway() }.getOrElse {
             if ((it as? CoreException)?.code != "locked") notify(errorMessage(it))
             return

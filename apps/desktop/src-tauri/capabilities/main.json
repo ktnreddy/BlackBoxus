@@ -114,6 +114,8 @@
     "allow-close-emergency",
     "allow-password-health",
     "allow-open-website",
+    "allow-save-to",
+    "allow-set-save-to",
     "allow-create-vault",
     "allow-rename-vault",
     "allow-browser-status",

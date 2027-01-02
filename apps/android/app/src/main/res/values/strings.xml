@@ -62,6 +62,12 @@
     <string name="save_updated">Password updated in %1$s.</string>
     <string name="save_locked">BlackBoxus is locked. Unlock it and you\'ll come straight back here, and it saves by itself.</string>
     <string name="save_failed">Couldn\'t save: %1$s</string>
+    <string name="save_vault">Vault</string>
+    <string name="save_to_label">Save in %1$s. Choose another vault</string>
+    <string name="save_to_choose">Choose a vault</string>
+    <string name="save_to_shared">%1$s is shared: everyone in it will see this.</string>
+    <string name="save_to_update">You have this login already. Its password is updated in %1$s.</string>
+    <string name="save_to_ask">Choose the vault, then save.</string>
     <string name="save_expired">This sign-in is too old to save now. Sign in again to be asked again.</string>
 
     <!-- Passkeys and passwords in Android's sign-in sheet -->
@@ -172,7 +178,7 @@
     <!-- The Drop in widget -->
     <string name="widget_drop">Drop in</string>
     <string name="widget_drop_tap">Tap to add something</string>
-    <string name="widget_drop_about">Put a note, password, QR code or file in without unlocking. It\'s put away at your next unlock.</string>
+    <string name="widget_drop_about">Put a note, password, QR code or file in even while locked. Add it to a vault now or later.</string>
     <plurals name="widget_drop_waiting">
         <item quantity="one">%1$d waiting to be filed</item>
         <item quantity="other">%1$d waiting to be filed</item>
@@ -181,9 +187,15 @@
     <string name="drop_password">Password</string>
     <string name="drop_code">QR code</string>
     <string name="drop_file">File</string>
-    <string name="drop_locked">Your vault stays locked. What you add is sealed at once, and put in your vault the next time you unlock.</string>
+    <string name="drop_locked">It\'s sealed at once. Then add it to a vault, or leave it for later.</string>
+    <string name="drop_name">Name (optional)</string>
     <string name="drop_button">Drop it in</string>
-    <string name="drop_done">It\'s in. Unlock BlackBoxus when you like, and it\'s put in your vault.</string>
+    <string name="drop_sealed">It\'s sealed on this phone. Add it to a vault now, or leave it: it goes to your usual vault the next time you open BlackBoxus.</string>
+    <string name="drop_now">Unlock and add it now</string>
+    <string name="drop_later">Later</string>
+    <string name="drop_where">Which vault should it go in?</string>
+    <string name="drop_add">Add to vault</string>
+    <string name="drop_added">It\'s in %1$s, tagged Dropped in.</string>
     <string name="drop_more">Add something else</string>
     <string name="drop_not_ready">Unlock BlackBoxus once first. After that you can drop things in while it\'s locked.</string>
     <string name="drop_camera">BlackBoxus needs the camera to scan a QR code.</string>

@@ -3,6 +3,7 @@
 // menu and save offers on websites on or off.
 
 import type { AddressChoice, CardChoice, LoginChoice, Offer, PairingState, Upgraded, View } from "./background.js";
+import { saveTo, unpicked } from "./save-to.js";
 
 /** The access the website features need; see background.ts. */
 const SITES: chrome.permissions.Permissions = { origins: ["https://*/*", "http://*/*"] };
@@ -303,9 +304,15 @@ async function renderOffer() {
   }
   const save = el("button", offer.update ? "Update" : "Save", "primary");
   const later = el("button", "Not now");
+  const vault = saveTo(offer.vaults, offer.chosen);
   const answer = async (keep: boolean) => {
+    if (keep && unpicked(vault)) return;
     save.disabled = later.disabled = true;
-    const result = await send<{ saved?: boolean; vault_name?: string; error?: string }>({ cmd: "save_answer", keep });
+    const result = await send<{ saved?: boolean; vault_name?: string; error?: string }>({
+      cmd: "save_answer",
+      keep,
+      vault: vault?.value,
+    });
     if (keep && result?.saved) {
       offerBox.replaceChildren(el("p", `Saved in ${result.vault_name ?? "BlackBoxus"}.`, "small"));
       void refresh();
@@ -321,6 +328,7 @@ async function renderOffer() {
   save.addEventListener("click", () => void answer(true));
   later.addEventListener("click", () => void answer(false));
   const row = el("div", undefined, "row");
+  if (vault) row.append(vault);
   row.append(later, save);
   offerBox.replaceChildren(
     el("p", offer.update ? `Update the password for ${offer.site}?` : `Save this login for ${offer.site}?`, "offer-title"),

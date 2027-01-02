@@ -229,6 +229,7 @@ private struct Confirm: View {
                 default:
                     EmptyView()
                 }
+                whichVault
                 ErrorText(text: model.error)
             }
             .frame(maxWidth: 560, alignment: .leading)
@@ -242,7 +243,7 @@ private struct Confirm: View {
                         if case .register = model.mode { await model.register() } else { await model.save() }
                     }
                 }
-                .disabled(model.busy)
+                .disabled(model.busy || (model.saveTo.all.count > 1 && model.into == nil))
                 SheetButton(title: "Not now", prominent: false) { model.cancel() }
                     .disabled(model.busy)
             }
@@ -251,6 +252,26 @@ private struct Confirm: View {
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity)
             .background(Color.bbBackground.ignoresSafeArea(edges: .bottom))
+        }
+    }
+
+    /// The vault it goes in: a choice when there are several, and a word
+    /// when others see what is saved there.
+    @ViewBuilder private var whichVault: some View {
+        if case .save = model.mode, let name = model.saveTo.update {
+            Text("You have this login already. Its password is updated in \(name).").font(.footnote).foregroundStyle(Color.bbSoft)
+        } else {
+            if model.saveTo.all.count > 1 {
+                Dropdown("Save to", selection: $model.into, options: model.saveTo.all.map { Optional($0.id) }) { id in
+                    model.saveTo.target(id)?.name ?? "Choose a vault"
+                }
+                .foregroundStyle(Color.bbText)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(Color.bbPanel, in: .rect(cornerRadius: 12))
+            }
+            if let into = model.saveTo.target(model.into), into.shared {
+                Text("\(into.name) is shared: everyone in it will see this.").font(.footnote).foregroundStyle(Color.bbSoft)
+            }
         }
     }
 

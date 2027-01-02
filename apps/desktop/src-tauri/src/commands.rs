@@ -1190,6 +1190,27 @@ pub(crate) async fn recover_account(
     .await
 }
 
+/// The vaults new things can go to, and the usual one.
+#[tauri::command]
+pub(crate) async fn save_to(app: AppHandle) -> Result<app_core::save_to::SaveTo, AppError> {
+    blocking(app, |state| {
+        app_core::save_to::targets(state, "", "", None, None)
+    })
+    .await
+}
+
+/// Sets the vault new things go to unless another is chosen.
+#[tauri::command]
+pub(crate) async fn set_save_to(
+    app: AppHandle,
+    vault: String,
+) -> Result<app_core::save_to::SaveTo, AppError> {
+    blocking(app, move |state| {
+        app_core::save_to::set_usual(state, &vault)
+    })
+    .await
+}
+
 /// Creates a vault with a name. Needs a connection.
 #[tauri::command]
 pub(crate) async fn create_vault(app: AppHandle, name: String) -> Result<NewVault, AppError> {

@@ -39,10 +39,17 @@ enum Api {
     static func autofillCode(_ vault: String, _ item: String, page: String?) async throws -> AutofillCode {
         try await Core.request("autofill", ["ask": ["kind": "code", "vault": vault, "item": item, "page": (page as Any?) ?? NSNull()] as [String: Any]])
     }
-    static func autofillSave(title: String, username: String, password: String, page: String?) async throws -> SavedLogin {
+    static func autofillSaveTo(title: String, username: String, page: String?) async throws -> SaveTo {
+        try await Core.request("autofill", ["ask": [
+            "kind": "save_to", "title": title, "username": username,
+            "page": (page as Any?) ?? NSNull(), "app": NSNull(),
+        ] as [String: Any]])
+    }
+    static func autofillSave(title: String, username: String, password: String, page: String?, vault: String?) async throws -> SavedLogin {
         try await Core.request("autofill", ["ask": [
             "kind": "save", "title": title, "username": username, "password": password,
             "page": (page as Any?) ?? NSNull(), "app": NSNull(),
+            "vault": (vault as Any?) ?? NSNull(),
         ] as [String: Any]])
     }
     /// A passkey question (crates/app-core/src/passkey.rs). `request` is the
@@ -59,10 +66,10 @@ enum Api {
             "client_data_hash": hash, "vault": vault, "item": item,
         ] as [String: Any]])
     }
-    static func autofillPasskeyCreate(rp: String, request: String, hash: String) async throws -> PasskeyAnswer {
+    static func autofillPasskeyCreate(rp: String, request: String, hash: String, vault: String?) async throws -> PasskeyAnswer {
         try await Core.request("autofill", ["ask": [
             "kind": "passkey_create", "request": request, "caller": ["origin": "https://" + rp],
-            "client_data_hash": hash, "vault": NSNull(),
+            "client_data_hash": hash, "vault": (vault as Any?) ?? NSNull(),
         ] as [String: Any]])
     }
     static func autofillCards() async throws -> CardList {
@@ -255,6 +262,9 @@ enum Api {
     }
     static func removeTrustedContact() async throws -> EmergencyView { try await Core.request("remove_trusted_contact") }
 
+    /// The vaults new things can go to, and the usual one.
+    static func saveTo() async throws -> SaveTo { try await Core.request("save_to") }
+    static func setSaveTo(_ vault: String) async throws -> SaveTo { try await Core.request("set_save_to", ["vault": vault]) }
     static func createVault(_ name: String) async throws -> NewVault { try await Core.request("create_vault", ["name": name]) }
     static func renameVault(_ vault: String, _ name: String) async throws -> [VaultSummary] {
         try await Core.request("rename_vault", ["vault": vault, "name": name])

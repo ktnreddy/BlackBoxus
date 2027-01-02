@@ -1,7 +1,5 @@
 package io.github.ktnreddy.blackboxus.autofill
 
-import io.github.ktnreddy.blackboxus.R
-import io.github.ktnreddy.blackboxus.hideOverlays
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
@@ -17,9 +15,12 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
-import org.json.JSONObject
+import io.github.ktnreddy.blackboxus.R
+import io.github.ktnreddy.blackboxus.hideOverlays
 import java.util.concurrent.Executors
+import org.json.JSONObject
 
 /**
  * Asks before saving a login typed into another app, after the person
@@ -37,6 +38,14 @@ class AutofillSaveActivity : Activity() {
   private var busy = false
   private lateinit var unlock: BackAfterUnlock
 
+  /** Where the login can go; null until the vaults are open. */
+  private var to: JSONObject? = null
+  /** The vault chosen, when there's more than one for a new login. */
+  private var into: String? = null
+  private lateinit var vault: TextView
+  private lateinit var vaultRow: View
+  private lateinit var vaultNote: TextView
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     hideOverlays()
@@ -51,6 +60,7 @@ class AutofillSaveActivity : Activity() {
     // Not closed by a stray tap above it: what was typed would be lost.
     setFinishOnTouchOutside(false)
     buildScreen(pending)
+    askWhere(pending)
   }
 
   override fun onResume() {
@@ -143,6 +153,23 @@ class AutofillSaveActivity : Activity() {
       text(13f, SOFT, getString(R.string.save_password, pending.password.size)),
       full(14),
     )
+    // Which vault, once they're open: a dropdown, or where it is already.
+    vault = text(16f, TEXT).apply {
+      background = rounded(PANEL)
+      setPadding(dp(14), dp(12), dp(14), dp(12))
+      compoundDrawablePadding = dp(8)
+      setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_choose, 0)
+      setOnClickListener { chooseVault() }
+    }
+    vaultRow = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      addView(text(13f, SOFT, getString(R.string.save_vault)))
+      addView(vault, full(6))
+      visibility = View.GONE
+    }
+    root.addView(vaultRow, full(14))
+    vaultNote = text(13f, SOFT).apply { visibility = View.GONE }
+    root.addView(vaultNote, full(8))
     root.addView(text(13f, MUTED, getString(R.string.save_explain)), full(14))
 
     status = text(14f, WARN).apply {
@@ -207,7 +234,76 @@ class AutofillSaveActivity : Activity() {
     status.visibility = View.VISIBLE
   }
 
-  /** Hands the login to the app to save. */
+  /** The parts of a question about this login that say what it's for. On the worker. */
+  private fun about(pending: PendingSave, title: String): JSONObject {
+    // Saved in an app that's proven to be a website's own: the login
+    // gets that site's address, so it's offered there too.
+    val page = pending.page ?: AppLinks.verified(this, pending.packageName).firstOrNull()?.let { "https://$it" }
+    val question = JSONObject()
+      .put("title", title)
+      .put("username", pending.username)
+      .put("page", page ?: JSONObject.NULL)
+    // Saved in an app: kept under it too, so it's offered there next time.
+    if (pending.page == null && !AutofillFields.isBrowser(pending.packageName)) {
+      question.put("app", AppLinks.identity(this, pending.packageName))
+    }
+    return question
+  }
+
+  private fun title(pending: PendingSave) = name.text.toString().trim().ifEmpty { pending.title }
+
+  /** Finds out which vaults there are, if they're open, then goes on. */
+  private fun askWhere(pending: PendingSave, then: (() -> Unit)? = null) {
+    val title = title(pending)
+    background {
+      val answer = AutofillBroker.ask(about(pending, title).put("kind", "save_to"), TIMEOUT_MS)
+      main.post {
+        if (isFinishing) return@post
+        if (answer != null && !answer.has("error")) {
+          showWhere(answer)
+        }
+        then?.invoke()
+      }
+    }
+  }
+
+  private fun vaults(): List<JSONObject> = to?.optJSONArray("vaults")?.let { all -> List(all.length()) { all.getJSONObject(it) } }.orEmpty()
+
+  /** Whether the person picks the vault: a new login, and more than one. */
+  private fun toChoose() = to?.isNull("update") != false && vaults().size > 1
+
+  private fun showWhere(now: JSONObject) {
+    to = now
+    if (!now.isNull("update")) {
+      into = null
+      vaultRow.visibility = View.GONE
+      vaultNote.text = getString(R.string.save_to_update, now.optString("update"))
+      vaultNote.visibility = View.VISIBLE
+      return
+    }
+    if (vaults().none { it.optString("id") == into }) into = if (now.isNull("chosen")) null else now.optString("chosen")
+    val chosen = vaults().firstOrNull { it.optString("id") == into }
+    val label = chosen?.optString("name") ?: getString(R.string.save_to_choose)
+    vault.text = label
+    vault.contentDescription = getString(R.string.save_to_label, label)
+    vaultRow.visibility = if (toChoose()) View.VISIBLE else View.GONE
+    val shared = chosen?.optBoolean("shared") == true
+    if (shared) vaultNote.text = getString(R.string.save_to_shared, label)
+    vaultNote.visibility = if (shared) View.VISIBLE else View.GONE
+  }
+
+  private fun chooseVault() {
+    PopupMenu(this, vault).apply {
+      vaults().forEachIndexed { i, v -> menu.add(0, i, i, v.optString("name")) }
+      setOnMenuItemClickListener { picked ->
+        into = vaults().getOrNull(picked.itemId)?.optString("id")
+        to?.let(::showWhere)
+        true
+      }
+    }.show()
+  }
+
+  /** Hands the login to the app to save, once it's known where. */
   private fun trySave() {
     if (busy) return
     val pending = PendingSave.get()
@@ -220,24 +316,34 @@ class AutofillSaveActivity : Activity() {
       locked()
       return
     }
+    save.setOnClickListener { trySave() }
+    // Just unlocked: saved by itself when there's nothing to choose.
+    if (to == null) {
+      busy = true
+      save.isEnabled = false
+      askWhere(pending) {
+        busy = false
+        save.isEnabled = true
+        save.text = getString(R.string.save_button)
+        when {
+          to == null -> locked()
+          toChoose() -> say(getString(R.string.save_to_ask), OK)
+          else -> trySave()
+        }
+      }
+      return
+    }
+    if (toChoose() && into == null) return chooseVault()
     busy = true
     save.isEnabled = false
     save.text = getString(R.string.save_saving)
-    save.setOnClickListener { trySave() }
-    val question = JSONObject()
-      .put("kind", "save")
-      .put("title", name.text.toString().trim().ifEmpty { pending.title })
-      .put("username", pending.username)
-      .put("password", String(pending.password))
+    val title = title(pending)
+    val chosen = into.takeIf { toChoose() }
     background {
-      // Saved in an app that's proven to be a website's own: the login
-      // gets that site's address, so it's offered there too.
-      val page = pending.page ?: AppLinks.verified(this, pending.packageName).firstOrNull()?.let { "https://$it" }
-      question.put("page", page ?: JSONObject.NULL)
-      // Saved in an app: kept under it too, so it's offered there next time.
-      if (pending.page == null && !AutofillFields.isBrowser(pending.packageName)) {
-        question.put("app", AppLinks.identity(this, pending.packageName))
-      }
+      val question = about(pending, title)
+        .put("kind", "save")
+        .put("password", String(pending.password))
+        .put("vault", chosen ?: JSONObject.NULL)
       val answer = AutofillBroker.ask(question, TIMEOUT_MS)
       main.post {
         busy = false
@@ -268,6 +374,7 @@ class AutofillSaveActivity : Activity() {
 
   /** The app is closed or locked: send the person to unlock it. */
   private fun locked() {
+    to = null
     say(getString(if (unlock.waiting) R.string.autofill_waiting else R.string.save_locked))
     save.text = getString(R.string.autofill_open)
     save.isEnabled = true

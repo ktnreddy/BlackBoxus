@@ -100,6 +100,9 @@ final class AutoFillModel: ObservableObject {
     @Published var lookalike: String?
     /// Every login, not just this site's: the person chose to look further.
     @Published var showingAll = false
+    /// Where a new login or passkey can go, and the vault chosen.
+    @Published var saveTo = SaveTo()
+    @Published var into: String?
     @Published var busy = false
     @Published var error = ""
     private(set) var mode: Mode = .configure
@@ -222,7 +225,7 @@ final class AutoFillModel: ObservableObject {
             guard parts.count == 2 else { return failed("not_found") }
             await signIn(vault: parts[0], item: parts[1], ask: ask)
         case .register, .save:
-            phase = .confirming
+            phase = await askWhere() ? .confirming : .locked
         case .text:
             await loadDetails()
         default:
@@ -306,6 +309,20 @@ final class AutoFillModel: ObservableObject {
         }
     }
 
+    /// Which vaults it could go in, starting with the one that has the
+    /// login already, or the usual one. False if they locked meanwhile.
+    private func askWhere() async -> Bool {
+        let found: SaveTo? = switch mode {
+        case .register(let new): try? await Api.autofillSaveTo(title: "", username: new.userName, page: "https://" + new.rp)
+        case .save(let login): try? await Api.autofillSaveTo(title: login.title, username: login.username, page: login.page)
+        default: nil
+        }
+        if found?.error == "locked" { return false }
+        saveTo = found ?? SaveTo()
+        into = saveTo.chosen
+        return true
+    }
+
     /// Makes the passkey the site asked for, once the person said yes.
     func register() async {
         guard case .register(let new) = mode else { return }
@@ -313,7 +330,7 @@ final class AutoFillModel: ObservableObject {
         error = ""
         defer { busy = false }
         do {
-            let answer = try await Api.autofillPasskeyCreate(rp: new.rp, request: new.request, hash: new.hash.base64url)
+            let answer = try await Api.autofillPasskeyCreate(rp: new.rp, request: new.request, hash: new.hash.base64url, vault: into)
             guard let text = answer.response, let site = Self.siteAnswer(text),
                   let id = site.id, let attestation = site.attestationObject
             else {
@@ -344,9 +361,11 @@ final class AutoFillModel: ObservableObject {
         defer { busy = false }
         do {
             let answer = try await Api.autofillSave(
-                title: login.title, username: login.username, password: login.password, page: login.page)
+                title: login.title, username: login.username, password: login.password, page: login.page,
+                // One there already is updated where it is.
+                vault: saveTo.update == nil ? into : nil)
             guard answer.saved == true else {
-                error = answer.error == "locked" ? "BlackBoxus locked. Unlock it again." : "The login couldn't be saved. Please try again."
+                error = answer.error == "locked" ? "BlackBoxus locked. Unlock it again." : answer.message ?? "The login couldn't be saved. Please try again."
                 if answer.error == "locked" { phase = .locked }
                 return
             }
